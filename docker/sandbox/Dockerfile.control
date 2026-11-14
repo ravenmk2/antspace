@@ -1,0 +1,5 @@
+ARG EXECD_BASE_IMAGE
+FROM ${EXECD_BASE_IMAGE}
+LABEL org.antspace.component="execution-control"
+COPY --chmod=0555 execd /execd
+COPY --chmod=0444 EXECD-LICENSE /antspace-licenses/EXECD-LICENSE

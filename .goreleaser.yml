@@ -1,0 +1,72 @@
+# .goreleaser.yml
+version: 2
+
+builds:
+  - id: antspace
+    main: ./cmd/antspace
+    binary: antspace
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    env: [CGO_ENABLED=0]
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      # Keep breaking changes, including maintenance commits with a ! marker.
+      - '^(docs|test|chore|ci|style|build)(\([^()]+\))?:'
+      - '^Merge pull request '
+  groups:
+    # GoReleaser matches subjects only; footer-only BREAKING CHANGE is not matched.
+    - title: Breaking Changes
+      regexp: '^[a-z]+(\([^()]+\))?!:'
+      order: 0
+    - title: Features
+      regexp: '^feat(\([^()]+\))?:'
+      order: 1
+    - title: Bug Fixes
+      regexp: '^fix(\([^()]+\))?:'
+      order: 2
+
+dockers:
+  - id: antspace-amd64
+    goarch: amd64
+    use: buildx
+    dockerfile: Dockerfile
+    image_templates:
+      - ghcr.io/ravenmk2/antspace:{{ .Version }}-amd64
+    build_flag_templates:
+      - --platform=linux/amd64
+      - --label=org.opencontainers.image.source=https://github.com/ravenmk2/antspace
+  - id: antspace-arm64
+    goarch: arm64
+    use: buildx
+    dockerfile: Dockerfile
+    image_templates:
+      - ghcr.io/ravenmk2/antspace:{{ .Version }}-arm64
+    build_flag_templates:
+      - --platform=linux/arm64
+      - --label=org.opencontainers.image.source=https://github.com/ravenmk2/antspace
+
+docker_manifests:
+  - name_template: ghcr.io/ravenmk2/antspace:{{ .Version }}
+    image_templates:
+      - ghcr.io/ravenmk2/antspace:{{ .Version }}-amd64
+      - ghcr.io/ravenmk2/antspace:{{ .Version }}-arm64
+  - name_template: ghcr.io/ravenmk2/antspace:latest
+    image_templates:
+      - ghcr.io/ravenmk2/antspace:{{ .Version }}-amd64
+      - ghcr.io/ravenmk2/antspace:{{ .Version }}-arm64
