@@ -12,6 +12,7 @@ import (
 	"github.com/ravenmk2/antspace/internal/agentcore"
 	"github.com/ravenmk2/antspace/internal/modules/cloudcomputers"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
+	"github.com/ravenmk2/antspace/internal/modules/sandboxes"
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
 	"github.com/ravenmk2/antspace/internal/sandboxcore"
 )
@@ -33,6 +34,7 @@ type CloudService struct {
 	ExecutionReconciler func(context.Context, uint64) error
 	skillMu             sync.Mutex
 	skillPreparations   map[string]chan struct{}
+	resourceRecovery    sandboxes.RecoveryCursor
 }
 
 // SandboxAccess is an internal capability for one exact computer generation.
