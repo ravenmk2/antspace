@@ -1,0 +1,114 @@
+package mysql
+
+import (
+	"encoding/json"
+	"strconv"
+	"testing"
+
+	core "github.com/ravenmk2/antspace/internal/agentcore"
+	"github.com/ravenmk2/antspace/internal/modelcore"
+	a "github.com/ravenmk2/antspace/internal/modules/agents"
+	m "github.com/ravenmk2/antspace/internal/modules/models"
+	"github.com/ravenmk2/antspace/internal/platform/cryptox"
+)
+
+func runtimeThinkingSelection(t *testing.T, f *agentIntegrationFixture) {
+	provider, err := f.Models.CreateProvider(f.Context, f.AdminToken, m.ProviderCreate{Name: "Thinking selection", Type: "ollama", Config: &m.Config{BaseURL: "http://127.0.0.1:11434/v1"}, Authentication: &m.AuthenticationWrite{Method: "none", Secret: m.SecretWrite{Operation: "clear"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	definition, err := f.Models.CreateDefinition(f.Context, f.AdminToken, m.DefinitionCreate{ProviderID: strconv.FormatUint(provider.Data.(*m.Provider).ID, 10), RemoteModelID: "thinking-selection", Name: "Thinking selection", Protocol: "chat_completions", Capabilities: m.Capabilities{Text: "supported", Tools: "supported", Image: "unsupported", Thinking: "supported", Streaming: "supported"}, ContextWindow: 32768, MaxOutput: 4096, Parameters: json.RawMessage(`{"temperature":0.2}`), Thinking: []m.ThinkingOption{{Key: "standard", Label: "标准", Parameters: json.RawMessage(`{}`)}, {Key: "low", Label: "低", Parameters: json.RawMessage(`{"reasoning_effort":"low"}`)}, {Key: "high", Label: "高", Parameters: json.RawMessage(`{"reasoning_effort":"high"}`)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	modelID := definition.Data.(*m.Definition).ID
+	agent := runtimeTestAgentModel(t, f, modelID)
+	bindings, err := f.Agents.GetModelBindings(f.Context, f.AdminToken, agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := strconv.FormatUint(modelID, 10)
+	_, err = f.Agents.PutModelBindings(f.Context, f.AdminToken, agent.ID, bindings.Tag, a.ModelBindingsWrite{Items: []a.ModelBindingWrite{{ModelID: model, ThinkingOptions: []string{"low", "high"}, DefaultThinking: "low", GenerationOverrides: json.RawMessage(`{}`)}}, DefaultModelID: model, DefaultThinking: "low"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := runtimeSession(t, f, agent.ID)
+	id := session.Configuration.ID
+	x := runtimeClaim(t, f, id, "start with low effort")
+	config, err := f.Agents.GetSessionConfiguration(f.Context, f.AdminToken, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection := config.Data.(a.SessionConfiguration).Selection
+	selection.Thinking = "high"
+	patch := a.SessionPatch{Selection: a.Field[a.ModelSelection]{Set: true, Value: selection}}
+	updated, err := f.Agents.PatchSessionConfiguration(f.Context, f.AdminToken, id, config.Tag, patch)
+	if err != nil {
+		t.Fatal("locked session must accept thinking changes", err)
+	}
+	if updated.Data.(a.SessionConfiguration).ModelLockedAt == nil {
+		t.Fatal("model was unlocked")
+	}
+	_, err = f.Agents.PatchSessionConfiguration(f.Context, f.AdminToken, id, config.Tag, patch)
+	modelsExpectCode(t, err, "VERSION_CONFLICT")
+	selection.BindingID = "1"
+	if selection.BindingID == config.Data.(a.SessionConfiguration).Selection.BindingID {
+		selection.BindingID = "2"
+	}
+	_, err = f.Agents.PatchSessionConfiguration(f.Context, f.AdminToken, id, updated.Tag, a.SessionPatch{Selection: a.Field[a.ModelSelection]{Set: true, Value: selection}})
+	modelsExpectCode(t, err, "MODEL_SELECTION_LOCKED")
+	selection = patch.Selection.Value
+	selection.Thinking = "invalid"
+	_, err = f.Agents.PatchSessionConfiguration(f.Context, f.AdminToken, id, updated.Tag, a.SessionPatch{Selection: a.Field[a.ModelSelection]{Set: true, Value: selection}})
+	modelsExpectCode(t, err, "VALIDATION_FAILED")
+	active, err := f.Agents.AuthorizeExecution(f.Context, x.Ref)
+	if err != nil || active.Model.ThinkingKey != "low" || active.Model.SelectionHash != x.Model.SelectionHash {
+		t.Fatal("active run changed", err)
+	}
+	detail, err := f.Agents.GetSession(f.Context, f.AdminToken, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := detail.Data.(a.SessionDetail)
+	if current.Selection.Thinking != "high" || current.Selection.Hash == x.Model.SelectionHash {
+		t.Fatal("effective selection was not persisted")
+	}
+	_, err = f.Agents.SubmitInput(f.Context, f.AdminToken, id, cryptox.ID(), a.InputCreate{Content: []core.TextBlock{{Type: "text", Text: "stale selection"}}, ExpectedHash: x.Model.SelectionHash})
+	modelsExpectCode(t, err, "MODEL_SELECTION_CHANGED")
+	commit := runtimeAttempt(t, f, x, 1, modelcore.Message{Role: "assistant", ToolCalls: []modelcore.ToolCall{{ID: "thinking-child", Name: "delegate", Arguments: `{"task":"verify inherited thinking","file_refs":[]}`}}})
+	permit, err := f.Agents.PrepareDispatch(f.Context, x.Ref, commit.Calls[0].ID)
+	if err != nil || permit.Kind != "execute" {
+		t.Fatal("prepare child", err)
+	}
+	child, err := f.Agents.CreateChild(f.Context, core.ChildRequest{Parent: commit.Calls[0], Content: []core.TextBlock{{Type: "text", Text: "verify inherited thinking"}}})
+	if err != nil || !child.Created || child.Execution.Model.ThinkingKey != "low" {
+		t.Fatal("child did not inherit the active run", err)
+	}
+	childDetail, err := f.Agents.GetSession(f.Context, f.AdminToken, uint64(child.Execution.Ref.SessionID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if childDetail.Data.(a.SessionDetail).Selection.Thinking != "low" || childDetail.Data.(a.SessionDetail).Selection.Hash != x.Model.SelectionHash {
+		t.Fatal("child metadata diverged from its execution")
+	}
+	runtimeAttempt(t, f, child.Execution, 1, modelcore.Message{Role: "assistant", Content: "inherited low effort"})
+	if _, err = f.Agents.EndChild(f.Context, child.Execution.Ref, core.ChildEnd{End: core.RunEnd{Status: core.Succeeded}}); err != nil {
+		t.Fatal(err)
+	}
+	runtimeEnd(t, f, x)
+	next := runtimeClaim(t, f, id, "next turn uses high effort")
+	if next.Model.ThinkingKey != "high" || string(next.Model.Parameters["reasoning_effort"]) != `"high"` || next.Model.RemoteModelID != x.Model.RemoteModelID || string(next.Model.Connection) != string(x.Model.Connection) || string(next.Model.Parameters["temperature"]) != "0.2" {
+		t.Fatal("next run did not preserve model and apply thinking")
+	}
+	runtimeEnd(t, f, next)
+	latest, err := f.Agents.GetSessionConfiguration(f.Context, f.AdminToken, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived, err := f.Agents.ArchiveSession(f.Context, f.AdminToken, id, latest.Tag, cryptox.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.Agents.PatchSessionConfiguration(f.Context, f.AdminToken, id, archived.Tag, patch)
+	modelsExpectCode(t, err, "SESSION_ARCHIVED")
+}
