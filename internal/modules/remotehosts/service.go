@@ -13,13 +13,15 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ravenmk2/antspace/internal/platform/resourcecode"
+
 	c "github.com/ravenmk2/antspace/internal/modules/collaboration"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
 	"golang.org/x/crypto/ssh"
 )
 
-var credentialCodePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+var credentialCodePattern = resourcecode.Pattern
 var strongTagPattern = regexp.MustCompile(`^"[a-f0-9]{64}"$`)
 
 type Service struct {
@@ -198,11 +200,7 @@ func (s *Service) access(ctx context.Context, raw string, owner CredentialOwners
 		if owner.Type != "robot" {
 			return nil, nil
 		}
-		id, err := identity.RobotAccountID(tx, owner.Owner, false)
-		if err != nil {
-			return nil, err
-		}
-		return []uint64{id}, nil
+		return []uint64{owner.Owner}, nil
 	}, func(tx identity.Tx, a *identity.Auth) error {
 		if _, ok := adapters[s.serviceType()]; !ok {
 			return fail()
@@ -223,7 +221,7 @@ func (s *Service) access(ctx context.Context, raw string, owner CredentialOwners
 		case "personal":
 			owner.Owner = a.User.ID
 		case "robot":
-			robot, err := identity.AuthorizeRobotManagement(tx, a, owner.Owner)
+			robot, err := identity.AuthorizeRobotAccount(tx, a, owner.Owner)
 			if err != nil {
 				return err
 			}
