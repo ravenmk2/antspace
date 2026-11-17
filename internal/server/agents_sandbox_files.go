@@ -1,13 +1,26 @@
 package server
 
 import (
+	"io"
+	"mime"
+	"net/http"
+	"strconv"
+
 	"github.com/gin-gonic/gin"
 	"github.com/ravenmk2/antspace/internal/modules/agents"
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
+	"github.com/ravenmk2/antspace/internal/sandboxcore"
 )
 
 func registerSandboxFiles(u *gin.RouterGroup, o Options) {
 	s := o.Sandboxes
+	u.POST("/cloud-computers/:id/home", agentJSON[struct{}](o, 64<<10, func(c *gin.Context, _ struct{}) (*agents.Result, error) {
+		id, ok := agentID(c, "id")
+		if !ok {
+			return nil, nil
+		}
+		return s.EnsureWorkspaceHome(c.Request.Context(), rawSession(c), id, c.GetHeader("Idempotency-Key"))
+	}))
 	u.GET("/cloud-computers/:id/entries", agentRead(o, func(c *gin.Context) (*agents.Result, error) {
 		id, ok := agentID(c, "id")
 		if !ok {
@@ -41,7 +54,12 @@ func registerSandboxFiles(u *gin.RouterGroup, o Options) {
 			httpx.Write(c, httpx.Invalid("disposition", "unsupported"))
 			return
 		}
-		out, content, err := s.OpenWorkspaceFile(c.Request.Context(), rawSession(c), id, q.Get("path"))
+		ranges := c.Request.Header.Values("Range")
+		if len(ranges) > 1 || !sandboxcore.ValidFileRange(c.GetHeader("Range")) {
+			c.Status(http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		out, content, err := s.OpenWorkspaceFile(c.Request.Context(), rawSession(c), id, q.Get("path"), c.GetHeader("Range"))
 		if err != nil {
 			httpx.Write(c, err)
 			return
@@ -52,7 +70,7 @@ func registerSandboxFiles(u *gin.RouterGroup, o Options) {
 		}
 		defer func() { _ = content.Reader.Close() }()
 		setSession(c, o, rawSession(c), out.Auth)
-		serveAgentFile(c, &agents.FileContent{Reader: content.Reader, Filename: content.Filename, MediaType: "application/octet-stream", Size: content.Size, Preview: false}, "attachment")
+		serveWorkspaceStream(c, content)
 	})
 	u.POST("/cloud-computers/:id/directories", agentJSON[agents.WorkspaceDirectoryWrite](o, 64<<10, func(c *gin.Context, w agents.WorkspaceDirectoryWrite) (*agents.Result, error) {
 		id, ok := agentID(c, "id")
@@ -68,4 +86,42 @@ func registerSandboxFiles(u *gin.RouterGroup, o Options) {
 		}
 		return s.RemoveWorkspaceFiles(c.Request.Context(), rawSession(c), id, c.GetHeader("If-Match"), c.GetHeader("Idempotency-Key"), w)
 	}))
+}
+
+func serveWorkspaceStream(c *gin.Context, content *agents.WorkspaceFileContent) {
+	c.Header("Cache-Control", "no-store")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "sandbox")
+	c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": content.Filename}))
+	c.Header("Content-Type", "application/octet-stream")
+	c.Header("Accept-Ranges", "bytes")
+	if content.ContentRange != "" {
+		c.Header("Content-Range", content.ContentRange)
+	}
+	if content.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		c.Status(content.StatusCode)
+		c.Writer.WriteHeaderNow()
+		return
+	}
+	if content.ContentLength >= 0 {
+		c.Header("Content-Length", strconv.FormatInt(content.ContentLength, 10))
+	}
+	c.Status(content.StatusCode)
+	c.Writer.Flush()
+	n, err := io.Copy(workspaceStreamWriter{c.Writer}, content.Reader)
+	if err != nil || content.ContentLength >= 0 && n != content.ContentLength {
+		// Headers/body may already be on the wire. Abort rather than presenting
+		// a truncated download as a successful response or appending JSON to it.
+		panic(http.ErrAbortHandler)
+	}
+}
+
+type workspaceStreamWriter struct{ http.ResponseWriter }
+
+func (w workspaceStreamWriter) Write(p []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(p)
+	if err == nil {
+		err = http.NewResponseController(w.ResponseWriter).Flush()
+	}
+	return n, err
 }

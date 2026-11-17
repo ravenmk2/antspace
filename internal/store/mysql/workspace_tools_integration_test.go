@@ -3,6 +3,8 @@ package mysql
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"strings"
 	"testing"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/ravenmk2/antspace/internal/modelcore"
 	a "github.com/ravenmk2/antspace/internal/modules/agents"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
+	"github.com/ravenmk2/antspace/internal/platform/cryptox"
 	sb "github.com/ravenmk2/antspace/internal/sandboxcore"
 )
 
@@ -20,7 +23,28 @@ func init() {
 	}{"workspace_tools", workspaceToolsIntegration})
 }
 
-type workspaceToolProvider struct{ *environmentMemoryProvider }
+type workspaceToolProvider struct {
+	*environmentMemoryProvider
+	stats, downloads int
+}
+
+func (p *workspaceToolProvider) StatFile(ctx context.Context, ref sb.ResourceRef, name string) (sb.FileInfo, error) {
+	p.stats++
+	return p.environmentMemoryProvider.StatFile(ctx, ref, name)
+}
+
+func (p *workspaceToolProvider) OpenFile(ctx context.Context, ref sb.ResourceRef, q sb.FileRequest) (io.ReadCloser, error) {
+	p.downloads++
+	return p.environmentMemoryProvider.OpenFile(ctx, ref, q)
+}
+
+func (p *workspaceToolProvider) StreamFile(ctx context.Context, ref sb.ResourceRef, q sb.FileRequest, _ string) (*sb.FileStream, error) {
+	r, err := p.OpenFile(ctx, ref, q)
+	if err != nil {
+		return nil, err
+	}
+	return &sb.FileStream{Reader: r, ContentLength: -1, StatusCode: 200}, nil
+}
 
 type workspaceToolFactory struct{ provider *workspaceToolProvider }
 
@@ -40,7 +64,7 @@ func workspaceToolsIntegration(t *testing.T, f *agentIntegrationFixture) {
 	}, AuthorizeTool: func(context.Context, identity.Tx, core.ExecutionContext, a.ToolDescriptor, json.RawMessage, json.RawMessage) (json.RawMessage, error) {
 		return json.RawMessage(`{}`), nil
 	}}
-	remote := &workspaceToolProvider{&environmentMemoryProvider{sandboxMemoryProvider: &sandboxMemoryProvider{resources: map[string]sb.Observation{}}, executions: map[string]sb.ExecResult{}, outputs: map[string]string{}, files: map[string][]byte{}}}
+	remote := &workspaceToolProvider{environmentMemoryProvider: &environmentMemoryProvider{sandboxMemoryProvider: &sandboxMemoryProvider{resources: map[string]sb.Observation{}}, executions: map[string]sb.ExecResult{}, outputs: map[string]string{}, files: map[string][]byte{}}}
 	svc := &a.CloudService{Host: host, Epoch: host.Epoch, Factory: workspaceToolFactory{remote}, Cipher: f.Models.Cipher, InstallationID: func() (string, error) { return f.Installation, nil }, EndpointTargets: func(string) ([]string, error) { return []string{"192.0.2.21"}, nil }}
 	svc.PrepareWorkspace, svc.VerifyEnvironment = svc.InitializeComputer, svc.VerifyWorkspaceEnvironment
 	host.Sandboxes = svc
@@ -62,8 +86,8 @@ func workspaceToolsIntegration(t *testing.T, f *agentIntegrationFixture) {
 		t.Fatal(err)
 	}
 	x.Binding = binding
-	if binding.CWD != "/data/platform" {
-		t.Fatal("platform binding used a different CWD", binding.CWD)
+	if binding.CWD != fmt.Sprintf("/data/sessions/%d", x.ContentSessionID) {
+		t.Fatal("binding used a different session CWD", binding.CWD)
 	}
 	if err = svc.PrepareTurn(ctx, x); err != nil {
 		t.Fatal("prepare frozen working directory", err)
@@ -106,9 +130,59 @@ func workspaceToolsIntegration(t *testing.T, f *agentIntegrationFixture) {
 	if !ok || len(entries) != 1 || entries[0].Name != "note.md" || entries[0].EntryToken == "" || listing.Pagination == nil || listing.Pagination.Page != 1 || listing.Pagination.PageSize != 20 || listing.Pagination.Total != 1 {
 		t.Fatal("workspace list must use the shared array and pagination contract", listing)
 	}
+	workspacePreviewIntegration(t, f, svc, remote, uint64(binding.ComputerID), binding.CWD)
 	var held int
 	if err = f.Store.db.GetContext(ctx, &held, "SELECT COUNT(*) FROM agent_resource_reference WHERE holder_kind='workspace_operation' AND resource_kind='binding' AND resource_id=? AND state IN ('active','unknown')", uint64(binding.ID)); err != nil || held != 0 {
 		t.Fatal("completed native operation kept resources", held, err)
 	}
+	// Existing home remains readable while the root lease is active.
+	before = remote.launches
+	if _, err = svc.EnsureWorkspaceHome(ctx, f.AdminToken, uint64(binding.ComputerID), cryptox.ID()); err != nil || remote.launches != before {
+		t.Fatal("existing home should not mutate a busy computer", err)
+	}
+	var homeKey string
+	for key := range remote.files {
+		if strings.HasSuffix(key, "home") {
+			homeKey = key
+			break
+		}
+	}
+	if homeKey == "" {
+		t.Fatal("computer initialization did not prepare home")
+	}
+	delete(remote.files, homeKey)
+	if _, err = svc.EnsureWorkspaceHome(ctx, f.AdminToken, uint64(binding.ComputerID), cryptox.ID()); err == nil || remote.launches != before {
+		t.Fatal("missing home was created during an active lease", err)
+	}
 	runtimeEnd(t, f, x)
+	if err = svc.ProcessPending(ctx, 50); err != nil {
+		t.Fatal(err)
+	}
+	key := cryptox.ID()
+	result, err := svc.EnsureWorkspaceHome(ctx, f.AdminToken, uint64(binding.ComputerID), key)
+	if err != nil {
+		t.Fatal("ensure home", err)
+	}
+	encoded, _ := json.Marshal(result.Data)
+	if !strings.Contains(string(encoded), `"status":"succeeded"`) {
+		t.Fatal("home preparation did not finish", string(encoded))
+	}
+	if data, exists := remote.files[homeKey]; !exists || data != nil {
+		t.Fatal("home directory not created")
+	}
+	before = remote.launches
+	if _, err = svc.EnsureWorkspaceHome(ctx, f.AdminToken, uint64(binding.ComputerID), key); err != nil || remote.launches != before {
+		t.Fatal("duplicate home preparation mutated directory", err)
+	}
+	delete(remote.files, homeKey)
+	if _, err = svc.EnsureWorkspaceHome(ctx, f.AdminToken, uint64(binding.ComputerID), cryptox.ID()); err != nil || remote.launches != before+1 {
+		t.Fatal("next visit did not recreate home", err)
+	}
+	remote.files[homeKey] = []byte("keep this file")
+	if _, err = svc.EnsureWorkspaceHome(ctx, f.AdminToken, uint64(binding.ComputerID), cryptox.ID()); err == nil || string(remote.files[homeKey]) != "keep this file" {
+		t.Fatal("conflicting file was overwritten", err)
+	}
+	if err = f.Store.db.GetContext(ctx, &held, "SELECT COUNT(*) FROM agent_resource_reference WHERE holder_kind='cloud_file_operation' AND resource_kind='cloud_computer' AND resource_id=? AND state IN ('active','unknown')", uint64(binding.ComputerID)); err != nil || held != 0 {
+		t.Fatal("home preparation leaked references", held, err)
+	}
 }

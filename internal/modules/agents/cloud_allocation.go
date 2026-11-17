@@ -14,24 +14,18 @@ import (
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
 )
 
-func agentCWD(agent *Definition) (string, error) {
-	if agent == nil {
+func sessionCWD(session *SessionRow) (string, error) {
+	if session == nil || session.ID == 0 {
 		return "", integrity()
 	}
-	if agent.ScopeKind == "platform" && agent.ScopeID == nil {
-		return "/data/platform", nil
+	id := session.ID
+	if session.RootSessionID != nil {
+		id = *session.RootSessionID
 	}
-	if agent.ScopeID == nil || *agent.ScopeID == 0 {
+	if id == 0 {
 		return "", integrity()
 	}
-	switch agent.ScopeKind {
-	case "team":
-		return "/data/teams/" + idString(*agent.ScopeID), nil
-	case "project":
-		return "/data/projects/" + idString(*agent.ScopeID), nil
-	default:
-		return "", integrity()
-	}
+	return "/data/sessions/" + idString(id), nil
 }
 func newComputer(cr CloudRepository, connection *SandboxConnectionRow, owner uint64, agent *uint64, now time.Time) (*CloudComputerRow, error) {
 	v := &CloudComputerRow{OwnerUserID: owner, PoolAgentID: agent, State: "uninitialized", BackendGeneration: connection.BackendGeneration, StorageGeneration: 1, VolumeState: "absent", VolumeCleanupState: "not_requested", EffectiveEnvironment: json.RawMessage(`null`), Capabilities: json.RawMessage(`null`), IdleSince: now, LastActivityAt: now, FenceVersion: 1, RowVersion: 1, CreatedAt: now, UpdatedAt: now}
