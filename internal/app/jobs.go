@@ -1,16 +1,26 @@
 package app
 
 import (
+	"context"
+
 	"github.com/ravenmk2/antspace/internal/jobadapters/sobek"
+	"github.com/ravenmk2/antspace/internal/modules/agents"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
 	"github.com/ravenmk2/antspace/internal/modules/install"
 	"github.com/ravenmk2/antspace/internal/modules/jobs"
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
+	"github.com/ravenmk2/antspace/internal/platform/resourcecode"
 	"github.com/ravenmk2/antspace/internal/statestore"
 )
 
-func newJobService(installer *install.Service, accounts *identity.Service) *jobs.Service {
-	return &jobs.Service{Identity: accounts, Executor: sobek.Executor{}, Cipher: installer.DingTalkSecret, Store: func() (identity.Store, error) {
+func newJobService(installer *install.Service, accounts *identity.Service, agentService *agents.Service) *jobs.Service {
+	return &jobs.Service{Identity: accounts, AgentChat: func(ctx context.Context, project, run uint64, path string, opts jobs.AgentChatOptions) (any, error) {
+		locator, err := resourcecode.Parse(path)
+		if err != nil {
+			return nil, httpx.Invalid("path", "invalid")
+		}
+		return agentService.ChatAutomation(ctx, agents.AutomationChat{JobRun: true, ProjectID: project, CallerID: run, Path: locator, Message: opts.Message, Title: opts.Title, RequestKey: opts.RequestKey})
+	}, Executor: sobek.Executor{}, Cipher: installer.DingTalkSecret, Store: func() (identity.Store, error) {
 		if store, ok := installer.Backend().(identity.Store); ok {
 			return store, nil
 		}
