@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"strconv"
 	"strings"
@@ -17,7 +19,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-func verifyRemoteHosts(t *testing.T, db *Store, installer *install.Service, admin, member, other *apiClient) {
+func verifyRemoteHosts(t *testing.T, db *Store, installer *install.Service, admin, member, other *apiClient, memberID string) {
 	t.Helper()
 	tag := func(c *apiClient, path string) map[string]string {
 		c.call(t, "GET", path, nil, 200, nil)
@@ -62,14 +64,16 @@ func verifyRemoteHosts(t *testing.T, db *Store, installer *install.Service, admi
 		t.Fatal("trust survived address change")
 	}
 	personal := "/me/remote-hosts/" + id + "/credentials"
-	auth := map[string]any{"auth_method": "ssh_password", "identity_config": map[string]any{"username": "deploy"}, "secret": map[string]any{"token": "ssh-test-password"}}
-	cr := testData(member.call(t, "POST", personal, map[string]any{"name": "个人 SSH", "authentication": auth}, 201, tag(member, personal)))
+	catalog := "/me/credentials"
+	cr := testData(member.call(t, "POST", catalog, map[string]any{"name": "个人 SSH", "kind": "username_password", "identifier": "deploy", "material": map[string]string{"value": "ssh-test-password"}}, 201, nil))
 	cid := cr["id"].(string)
-	other.call(t, "GET", personal+"/"+cid, nil, 404, nil)
-	admin.call(t, "GET", personal+"/"+cid, nil, 404, nil)
-	admin.call(t, "DELETE", path, nil, 409, tag(admin, path))
+	cp := catalog + "/" + cid
+	other.call(t, "GET", cp, nil, 404, nil)
+	admin.call(t, "GET", cp, nil, 404, nil)
+	member.call(t, "PUT", personal+"/preferred", map[string]string{"credential_id": cid}, 200, tag(member, personal+"/preferred"))
+	member.call(t, "DELETE", cp, nil, 409, tag(member, cp))
 	var ciphertext string
-	if err := db.db.GetContext(context.Background(), &ciphertext, "SELECT secret_ciphertext FROM remote_host_credential WHERE id=?", cid); err != nil {
+	if err := db.db.GetContext(context.Background(), &ciphertext, "SELECT ciphertext FROM credential WHERE id=?", cid); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(ciphertext, "ssh-test-password") || strings.Contains(fmt.Sprint(cr), "ssh-test-password") {
@@ -77,7 +81,7 @@ func verifyRemoteHosts(t *testing.T, db *Store, installer *install.Service, admi
 	}
 
 	store := func() (identity.Store, error) { return db, nil }
-	svc := &remotehosts.Service{Identity: identity.New(store), Cipher: installer.RemoteHostSecret, ETag: installer.RemoteHostETag}
+	svc := &remotehosts.Service{Identity: identity.New(store), Cipher: installer.CredentialSecret, ETag: installer.RemoteHostETag}
 	hid, _ := strconv.ParseUint(id, 10, 64)
 	credID, _ := strconv.ParseUint(cid, 10, 64)
 	svc.Probe = func(_ context.Context, _ *remotehosts.Config, material string, started time.Time) remotehosts.Diagnostic {
@@ -88,39 +92,74 @@ func verifyRemoteHosts(t *testing.T, db *Store, installer *install.Service, admi
 	}
 	verify := func() {
 		t.Helper()
-		if _, _, err := svc.Verify(context.Background(), member.cookies["antspace_session"].Value, hid, credID, remotehosts.CredentialOwnership{Type: "personal"}, tag(member, personal+"/"+cid)["If-Match"]); err != nil {
+		if _, _, err := svc.Verify(context.Background(), member.cookies["antspace_session"].Value, hid, credID, remotehosts.CredentialOwnership{Type: "user"}, tag(member, cp)["If-Match"]); err != nil {
 			t.Fatal(err)
 		}
 	}
 	verify()
-	newPurpose := fmt.Sprintf("remote-hosts/ssh/credential/%s/%s/ssh_password/v1", id, cid)
-	plain, err := installer.RemoteHostSecret(newPurpose, ciphertext, false)
-	if err != nil {
+	purpose := "credential/" + cid + "/username_password/v1"
+	if _, err := installer.CredentialSecret(purpose, ciphertext, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = installer.IntegrationSecret(newPurpose, ciphertext, false); err == nil {
+	if _, err := installer.IntegrationSecret(purpose, ciphertext, false); err == nil {
 		t.Fatal("independent key derivation missing")
 	}
-	legacyPurpose := fmt.Sprintf("service-integrations/ssh/credential/%s/%s/ssh_password/v1", id, cid)
-	legacy, err := installer.IntegrationSecret(legacyPurpose, plain, true)
-	if err != nil {
-		t.Fatal(err)
+	// Two hosts use the same project key. Both must resolve the replacement material.
+	project := testData(admin.call(t, "POST", "/projects", map[string]any{"name": "SSH 轮换", "code": "ssh-rotation", "admin_user_ids": []string{memberID}}, 201, nil))["id"].(string)
+	projectBase := "/projects/" + project
+	second := testData(admin.call(t, "POST", base, map[string]any{"name": "第二台 SSH 主机", "config": map[string]string{"host": "second.example.com"}}, 201, nil))["id"].(string)
+	makeKey := func(pass string) string {
+		_, k, e := ed25519.GenerateKey(rand.Reader)
+		if e != nil {
+			t.Fatal(e)
+		}
+		block, e := ssh.MarshalPrivateKeyWithPassphrase(k, "fixture", []byte(pass))
+		if e != nil {
+			t.Fatal(e)
+		}
+		return string(pem.EncodeToMemory(block))
 	}
-	if _, err = db.db.ExecContext(context.Background(), "UPDATE remote_host_credential SET secret_ciphertext=?,secret_format_version=1 WHERE id=?", legacy, cid); err != nil {
-		t.Fatal(err)
+	currentKey := makeKey("first")
+	keyBody := func(value, pass string) map[string]string {
+		return map[string]string{"value": value, "passphrase": pass}
 	}
-	verify()
-	// Replacing migrated authentication writes the independent v2 envelope.
-	member.call(t, "PUT", personal+"/"+cid+"/authentication", auth, 200, tag(member, personal+"/"+cid))
-	var format int
-	if err = db.db.GetContext(context.Background(), &format, "SELECT secret_format_version FROM remote_host_credential WHERE id=?", cid); err != nil || format != 2 {
-		t.Fatal("legacy rewrite failed", err)
+	entry := testData(admin.call(t, "POST", projectBase+"/credentials", map[string]any{"name": "项目发布", "code": "deploy", "kind": "ssh_private_key", "identifier": "deploy", "material": keyBody(currentKey, "first")}, 201, nil))
+	keyID := entry["id"].(string)
+	catalogKey := projectBase + "/credentials/" + keyID
+	// An AccessKey pair can be managed independently but cannot be used for SSH.
+	ak := testData(admin.call(t, "POST", projectBase+"/credentials", map[string]any{"name": "云服务", "kind": "access_key_pair", "identifier": "test-id", "material": map[string]string{"value": "test-secret"}}, 201, nil))
+	for _, host := range []string{id, second} {
+		pref := projectBase + "/remote-hosts/" + host + "/credentials/preferred"
+		admin.call(t, "PUT", pref, map[string]any{"credential_id": ak["id"]}, 404, tag(admin, pref))
+		admin.call(t, "PUT", pref, map[string]string{"credential_id": keyID}, 200, tag(admin, pref))
 	}
-	verify()
+	svc.Probe = func(_ context.Context, _ *remotehosts.Config, material string, started time.Time) remotehosts.Diagnostic {
+		var decoded struct {
+			Secret remotehosts.TokenSecret `json:"secret"`
+		}
+		if json.Unmarshal([]byte(material), &decoded) != nil || decoded.Secret.PrivateKey != currentKey {
+			t.Fatal("wrong project key after rotation")
+		}
+		return remotehosts.Diagnostic{ID: "project-key", Kind: "credential_verification", StartedAt: started, Status: "succeeded", FinishedAt: time.Now()}
+	}
+	pid, _ := strconv.ParseUint(project, 10, 64)
+	kid, _ := strconv.ParseUint(keyID, 10, 64)
+	verifyBoth := func() {
+		for _, host := range []string{id, second} {
+			hid, _ := strconv.ParseUint(host, 10, 64)
+			if _, _, err := svc.Verify(t.Context(), admin.cookies["antspace_session"].Value, hid, kid, remotehosts.CredentialOwnership{Type: "project", Owner: pid}, tag(admin, catalogKey)["If-Match"]); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	verifyBoth()
+	currentKey = makeKey("second")
+	admin.call(t, "PATCH", catalogKey, map[string]any{"material": keyBody(currentKey, "second")}, 200, tag(admin, catalogKey))
+	verifyBoth()
+	admin.call(t, "DELETE", catalogKey, nil, 409, tag(admin, catalogKey))
+	admin.call(t, "GET", "/teams/"+project+"/credentials", nil, 404, nil)
 	admin.call(t, "PATCH", path, map[string]any{"enabled": false}, 200, tag(admin, path))
-	member.call(t, "POST", personal+"/"+cid+"/verify", map[string]any{}, 409, tag(member, personal+"/"+cid))
-	deleteTag := tag(member, personal+"/"+cid)
-	deleteTag["X-Collection-If-Match"] = tag(member, personal)["If-Match"]
-	member.call(t, "DELETE", personal+"/"+cid, nil, 204, deleteTag)
+	member.call(t, "POST", personal+"/"+cid+"/verify", map[string]any{}, 409, tag(member, cp))
 	admin.call(t, "DELETE", path, nil, 204, tag(admin, path))
+	member.call(t, "DELETE", cp, nil, 204, tag(member, cp))
 }
