@@ -17,6 +17,7 @@ import (
 	"github.com/ravenmk2/antspace/internal/modeladapters"
 	"github.com/ravenmk2/antspace/internal/modelcore"
 	a "github.com/ravenmk2/antspace/internal/modules/agents"
+	"github.com/ravenmk2/antspace/internal/modules/agents/workspace"
 	"github.com/ravenmk2/antspace/internal/modules/collaboration"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
 	"github.com/ravenmk2/antspace/internal/modules/install"
@@ -378,7 +379,7 @@ func agentScopeLifecycle(t *testing.T, f *agentIntegrationFixture, sourceAgent u
 		t.Fatal(err)
 	}
 	session := conversation.Data.(a.SessionDetail)
-	if session.State.Workspace.CWD != "/data/sessions/"+strconv.FormatUint(session.Configuration.ID, 10) {
+	if session.State.Workspace.CWD != workspace.SessionCWD(session.Configuration.ID) {
 		t.Fatal("project agent did not use its session directory", session.State.Workspace.CWD)
 	}
 	_, err = svc.GetSession(ctx, admin, session.Configuration.ID)

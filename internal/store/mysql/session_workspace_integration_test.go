@@ -11,6 +11,7 @@ import (
 	core "github.com/ravenmk2/antspace/internal/agentcore"
 	"github.com/ravenmk2/antspace/internal/modelcore"
 	a "github.com/ravenmk2/antspace/internal/modules/agents"
+	"github.com/ravenmk2/antspace/internal/modules/agents/workspace"
 	"github.com/ravenmk2/antspace/internal/platform/cryptox"
 	sb "github.com/ravenmk2/antspace/internal/sandboxcore"
 )
@@ -88,7 +89,7 @@ func testSessionWorkspaceUpload(t *testing.T, f *agentIntegrationFixture, svc *a
 	if err != nil {
 		t.Fatal(err)
 	}
-	cwd := fmt.Sprintf("sessions/%d", id)
+	cwd := strings.TrimPrefix(workspace.SessionCWD(id), "/data/")
 	assertSessionUploadPath(t, result.Data, cwd+"/sales.csv")
 	bound, err := svc.GetPersonal(ctx, token)
 	if err != nil {

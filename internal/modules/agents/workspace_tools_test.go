@@ -9,14 +9,14 @@ import (
 )
 
 func TestWorkspaceToolPathsStayWithinPublicData(t *testing.T) {
-	for raw, want := range map[string]string{"": "sessions/11", ".": "sessions/11", "note.txt": "sessions/11/note.txt", "/data/storage/note.txt": "storage/note.txt", "/data": "."} {
-		got, err := workspaceToolPath("/data/sessions/11", raw)
+	for raw, want := range map[string]string{"": "sessions/0/b", ".": "sessions/0/b", "note.txt": "sessions/0/b/note.txt", "/data/storage/note.txt": "storage/note.txt", "/data": "."} {
+		got, err := workspaceToolPath("/data/sessions/0/b", raw)
 		if err != nil || got != want {
 			t.Fatalf("%q => %q %v", raw, got, err)
 		}
 	}
 	for _, raw := range []string{"../other", "/etc/passwd", "/data/../etc", "/data/.system/staging/a", "/data/.system/skills/1/a", "x\\y", "/data/workspace/../../x"} {
-		if _, err := workspaceToolPath("/data/sessions/11", raw); err == nil {
+		if _, err := workspaceToolPath("/data/sessions/0/b", raw); err == nil {
 			t.Fatalf("accepted %q", raw)
 		}
 	}
@@ -55,7 +55,7 @@ func TestWorkspaceToolRejectsEncodedOversizeBeforeDispatch(t *testing.T) {
 }
 
 func TestWorkspaceSearchPathsRoundTripThroughRead(t *testing.T) {
-	result, err := workspaceToolContent("glob", json.RawMessage(`{"paths":["sessions/11/workspace/note.md"],"matches":[],"truncated":false,"visited_entries":2}`))
+	result, err := workspaceToolContent("glob", json.RawMessage(`{"paths":["sessions/0/b/workspace/note.md"],"matches":[],"truncated":false,"visited_entries":2}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,8 +65,8 @@ func TestWorkspaceSearchPathsRoundTripThroughRead(t *testing.T) {
 	if json.Unmarshal([]byte(result), &found) != nil || len(found.Paths) != 1 {
 		t.Fatal(result)
 	}
-	name, err := workspaceToolPath("/data/sessions/11/workspace", found.Paths[0])
-	if err != nil || name != "sessions/11/workspace/note.md" {
+	name, err := workspaceToolPath("/data/sessions/0/b/workspace", found.Paths[0])
+	if err != nil || name != "sessions/0/b/workspace/note.md" {
 		t.Fatalf("tool path did not round trip: %q %v", name, err)
 	}
 }

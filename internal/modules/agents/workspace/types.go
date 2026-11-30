@@ -5,6 +5,7 @@ package workspace
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"path"
 	"strconv"
 	"strings"
@@ -19,17 +20,34 @@ const MaxWriteBytes = 32 << 10
 const MaxFileBytes int64 = 100 << 20
 const MaxWalkEntries = 10000
 
+const sessionDirectoryPrefix = "/data/sessions/"
+const sessionsPerGroup = 500
+
+// SessionCWD returns the working directory for a nonzero root session ID.
+func SessionCWD(rootID uint64) string {
+	return sessionDirectoryPrefix + strconv.FormatUint(rootID/sessionsPerGroup, 16) + "/" + strconv.FormatUint(rootID%sessionsPerGroup, 16)
+}
+
 // ValidCWD accepts the computer home and canonical root-session directories.
 func ValidCWD(cwd string) bool {
 	if cwd == "/data/home" {
 		return true
 	}
-	value, ok := strings.CutPrefix(cwd, "/data/sessions/")
+	value, ok := strings.CutPrefix(cwd, sessionDirectoryPrefix)
 	if !ok {
 		return false
 	}
-	id, err := strconv.ParseUint(value, 10, 64)
-	return err == nil && id != 0 && strconv.FormatUint(id, 10) == value
+	groupText, offsetText, ok := strings.Cut(value, "/")
+	if !ok {
+		return false
+	}
+	group, groupErr := strconv.ParseUint(groupText, 16, 64)
+	offset, offsetErr := strconv.ParseUint(offsetText, 16, 64)
+	if groupErr != nil || offsetErr != nil || offset >= sessionsPerGroup || group > (math.MaxUint64-offset)/sessionsPerGroup {
+		return false
+	}
+	id := group*sessionsPerGroup + offset
+	return id != 0 && SessionCWD(id) == cwd
 }
 
 // Paths are relative to the Agent workspace mount. Provider APIs govern IO semantics.

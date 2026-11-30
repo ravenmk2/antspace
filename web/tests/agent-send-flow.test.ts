@@ -195,7 +195,7 @@ it("prepares the first workspace, submits verified upload keys separately from t
       .mockResolvedValueOnce(
         ok({
           status: "succeeded",
-          result: { path: "sessions/10/sales (2).csv" },
+          result: { path: "sessions/0/a/sales (2).csv" },
         }),
       );
     mock.mockResolvedValueOnce(ok({ input_id: "11" }));
@@ -261,7 +261,7 @@ it("recovers a lost workspace receipt and skips a failed file without uploading 
       ok({
         response_data: {
           status: "succeeded",
-          result: { path: "sessions/10/saved.txt" },
+          result: { path: "sessions/0/a/saved.txt" },
         },
       }),
     )

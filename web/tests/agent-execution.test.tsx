@@ -24,7 +24,7 @@ const execution: SandboxExecution = {
   task_id: "41",
   cloud_computer_id: "9",
   command: "printf 'public test'",
-  cwd: "/data/sessions/10",
+  cwd: "/data/sessions/0/a",
   background: true,
   state: "running",
   exit_code: null,

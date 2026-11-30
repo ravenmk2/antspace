@@ -30,7 +30,7 @@ func (m metadataTx) CloudState() CloudRepository { return m.repo }
 
 func metadataFixture(t *testing.T) (SandboxExecutionMetadata, metadataTx, executionRows, *ToolCallRow) {
 	t.Helper()
-	meta := SandboxExecutionMetadata{ExecutionID: 7, ComputerID: 2, Command: "echo ok", CWD: "/data/sessions/4", State: "running", Background: true}
+	meta := SandboxExecutionMetadata{ExecutionID: 7, ComputerID: 2, Command: "echo ok", CWD: "/data/sessions/0/4", State: "running", Background: true}
 	raw, err := json.Marshal(meta)
 	if err != nil {
 		t.Fatal(err)

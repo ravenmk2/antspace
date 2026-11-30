@@ -1809,7 +1809,7 @@ it("shows the saved filename for upload-only submissions and durable messages", 
   const upload = {
     operation_id: "42",
     filename: "notes (2).txt",
-    path: "/data/sessions/10/notes (2).txt",
+    path: "/data/sessions/0/a/notes (2).txt",
   };
   const record: DurableRecord = {
     ...first,
@@ -1860,7 +1860,7 @@ it("places a mixed attachment strip above the text and opens the full list from 
   const files = ["report.pdf", "table.csv", "code.ts", "extra.zip"].map(
     (filename, index) => ({
       filename,
-      path: "/data/sessions/10/" + filename,
+      path: "/data/sessions/0/a/" + filename,
       operation_id: String(index + 1),
     }),
   );

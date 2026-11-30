@@ -3,7 +3,6 @@ package mysql
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -11,6 +10,7 @@ import (
 	core "github.com/ravenmk2/antspace/internal/agentcore"
 	"github.com/ravenmk2/antspace/internal/modelcore"
 	a "github.com/ravenmk2/antspace/internal/modules/agents"
+	"github.com/ravenmk2/antspace/internal/modules/agents/workspace"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
 	"github.com/ravenmk2/antspace/internal/platform/cryptox"
 	sb "github.com/ravenmk2/antspace/internal/sandboxcore"
@@ -86,7 +86,7 @@ func workspaceToolsIntegration(t *testing.T, f *agentIntegrationFixture) {
 		t.Fatal(err)
 	}
 	x.Binding = binding
-	if binding.CWD != fmt.Sprintf("/data/sessions/%d", x.ContentSessionID) {
+	if binding.CWD != workspace.SessionCWD(uint64(x.ContentSessionID)) {
 		t.Fatal("binding used a different session CWD", binding.CWD)
 	}
 	if err = svc.PrepareTurn(ctx, x); err != nil {

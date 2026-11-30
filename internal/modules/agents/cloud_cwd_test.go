@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -27,8 +28,13 @@ func TestRootSessionPreparesWorkingDirectory(t *testing.T) {
 		session SessionRow
 		cwd     string
 	}{
-		{"root", SessionRow{ID: 12}, "/data/sessions/12"},
-		{"child", SessionRow{ID: 34, RootSessionID: new(uint64(12))}, "/data/sessions/12"},
+		{"root", SessionRow{ID: 12}, "/data/sessions/0/c"},
+		{"last in first group", SessionRow{ID: 499}, "/data/sessions/0/1f3"},
+		{"first in second group", SessionRow{ID: 500}, "/data/sessions/1/0"},
+		{"second in second group", SessionRow{ID: 501}, "/data/sessions/1/1"},
+		{"child", SessionRow{ID: 6501, RootSessionID: new(uint64(501))}, "/data/sessions/1/1"},
+		{"hex group", SessionRow{ID: 5010}, "/data/sessions/a/a"},
+		{"largest ID", SessionRow{ID: math.MaxUint64}, "/data/sessions/83126e978d4fdf/73"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cwd, err := sessionCWD(&tc.session)
@@ -69,7 +75,12 @@ func TestWorkingDirectoryRejectsInvalidSessionBeforeIO(t *testing.T) {
 			t.Fatalf("invalid session resolved to %q", cwd)
 		}
 	}
-	for _, path := range []string{"", ".", "home/", "platform", "teams/1", "projects/1", "sessions/0", "sessions/01", "sessions/-1", "sessions/18446744073709551616", "sessions/1/child", "sessions/1/../2", "agents/1/skills", "../etc"} {
+	for _, path := range []string{
+		"", ".", "home/", "platform", "teams/1", "projects/1", "agents/1/skills", "../etc",
+		"sessions/501", "sessions/0", "sessions/01", "sessions/-1", "sessions/0/0",
+		"sessions/00/1", "sessions/0/01", "sessions/A/1", "sessions/0/A", "sessions/0/1f4",
+		"sessions/83126e978d4fdf/74", "sessions/18446744073709551616", "sessions/1/child", "sessions/1/../2",
+	} {
 		p := &cwdProvider{}
 		if _, err := runNativeRequest(t.Context(), &SandboxAccess{Provider: p}, workspace.Request{Operation: "initialize", Path: path}); err == nil || len(p.directories) != 0 {
 			t.Fatalf("invalid CWD %q touched filesystem: %v", path, err)

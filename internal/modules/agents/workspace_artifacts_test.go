@@ -13,12 +13,12 @@ import (
 )
 
 func TestFilePublicationPathsStayInsideCurrentSession(t *testing.T) {
-	got, e := fileCWDPath("/data/sessions/42", "reports/result.txt")
-	if e != nil || got != "sessions/42/reports/result.txt" {
+	got, e := fileCWDPath("/data/sessions/0/2a", "reports/result.txt")
+	if e != nil || got != "sessions/0/2a/reports/result.txt" {
 		t.Fatal(got, e)
 	}
 	for _, name := range []string{"/data/storage/a", "../other/a", "a/../b", "a\\b", "agents/../../x", "a\x00b"} {
-		if _, e = fileCWDPath("/data/sessions/42", name); e == nil {
+		if _, e = fileCWDPath("/data/sessions/0/2a", name); e == nil {
 			t.Fatalf("unsafe import path accepted %q", name)
 		}
 	}

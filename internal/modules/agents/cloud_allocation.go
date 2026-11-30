@@ -7,6 +7,7 @@ import (
 
 	"github.com/ravenmk2/antspace/internal/agentcore"
 	"github.com/ravenmk2/antspace/internal/diagnostic"
+	"github.com/ravenmk2/antspace/internal/modules/agents/workspace"
 	"github.com/ravenmk2/antspace/internal/modules/cloudcomputers"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
 	"github.com/ravenmk2/antspace/internal/modules/sandboxes"
@@ -26,7 +27,7 @@ func sessionCWD(session *SessionRow) (string, error) {
 	if id == 0 {
 		return "", integrity()
 	}
-	return "/data/sessions/" + idString(id), nil
+	return workspace.SessionCWD(id), nil
 }
 func newComputer(cr CloudRepository, connection *SandboxConnection, owner uint64, kind string, chatUser *uint64, now time.Time) (*CloudComputerRow, error) {
 	v := &CloudComputerRow{OwnerUserID: owner, AllocationKind: kind, WorkspaceUserID: chatUser, State: "uninitialized", BackendGeneration: connection.BackendGeneration, StorageGeneration: 1, VolumeState: "absent", VolumeCleanupState: "not_requested", EffectiveEnvironment: json.RawMessage(`null`), Capabilities: json.RawMessage(`null`), IdleSince: now, LastActivityAt: now, FenceVersion: 1, RowVersion: 1, CreatedAt: now, UpdatedAt: now}

@@ -85,7 +85,7 @@ function setup(fixed: boolean) {
     if (url === "/agents/sessions/10/workspace/file-uploads")
       return response({
         status: "succeeded",
-        result: { path: "sessions/10/notes (2).txt" },
+        result: { path: "sessions/0/a/notes (2).txt" },
       });
     throw new Error(`Unexpected request: ${url}`);
   });
