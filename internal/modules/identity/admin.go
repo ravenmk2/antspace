@@ -368,6 +368,9 @@ func (s *Service) UpdateSettings(ctx context.Context, raw, etag string, p Settin
 			values["auth.registration_enabled"] = *p.Registration
 		}
 		if p.Days != nil {
+			if *p.Days != before.Values.SessionDays && !settings.IsSessionDaysPreset(*p.Days) {
+				return httpx.Invalid("session_ttl_days", "invalid_value")
+			}
 			values["auth.session_ttl_days"] = *p.Days
 		}
 		if len(values) == 0 {

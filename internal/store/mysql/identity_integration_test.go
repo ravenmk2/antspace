@@ -245,16 +245,29 @@ func TestHTTPIdentityLifecycle(t *testing.T) {
 	if err != nil || expiry.Sub(now) < 29*24*time.Hour {
 		t.Fatal("valid access did not renew the session")
 	}
+	// Simulate an installation that chose a custom window before presets were introduced.
+	if _, err = backend.db.ExecContext(context.Background(), "UPDATE system_setting SET value=CAST('14' AS JSON), row_version=row_version+1 WHERE name='auth.session_ttl_days'"); err != nil {
+		t.Fatal(err)
+	}
 	settings := testData(founder.call(t, "GET", "/admin/settings", nil, 200, nil))
 	settingsTag := founder.last.Header().Get("ETag")
+	if settings["session_ttl_days"] != float64(14) {
+		t.Fatal("existing custom session window was lost")
+	}
+	founder.call(t, "PATCH", "/admin/settings", map[string]any{"session_ttl_days": 14}, 200, map[string]string{"If-Match": settingsTag})
+	expectCode(t, founder.call(t, "PATCH", "/admin/settings", map[string]any{"session_ttl_days": 15}, 422, map[string]string{"If-Match": settingsTag}), "VALIDATION_FAILED")
 	expectCode(t, visitor.call(t, "POST", "/auth/register", map[string]any{"username": "visitor", "display_name": "新用户", "password": "visitor-password"}, 409, nil), "REGISTRATION_CLOSED")
-	founder.call(t, "PATCH", "/admin/settings", map[string]any{"registration_enabled": true, "session_ttl_days": 1}, 200, map[string]string{"If-Match": settingsTag})
+	founder.call(t, "PATCH", "/admin/settings", map[string]any{"registration_enabled": true, "session_ttl_days": 365}, 200, map[string]string{"If-Match": settingsTag})
 	if settings["registration_enabled"] != false {
 		t.Fatal("registration default is not closed")
 	}
 	registered := testData(visitor.call(t, "POST", "/auth/register", map[string]any{"username": "visitor", "display_name": "新用户", "password": "visitor-password"}, 201, nil))
-	if registered["user"].(map[string]any)["role"] != "user" || registered["session_ttl_days"] != float64(1) {
+	if registered["user"].(map[string]any)["role"] != "user" || registered["session_ttl_days"] != float64(365) {
 		t.Fatal("registration did not use a normal account and new session policy")
+	}
+	visitor.call(t, "GET", "/auth/session", nil, 200, nil)
+	if maxAge := visitor.cookies["antspace_session"].MaxAge; maxAge < 364*86400 || maxAge > 365*86400 {
+		t.Fatalf("renewed annual session cookie has max age %d", maxAge)
 	}
 	if testData(member.call(t, "GET", "/auth/session", nil, 200, nil))["session_ttl_days"] != float64(30) {
 		t.Fatal("settings retroactively changed an existing session window")

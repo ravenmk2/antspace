@@ -30,6 +30,14 @@ type Snapshot struct {
 
 var names = []string{"auth.registration_enabled", "auth.session_ttl_days", "site.name", "site.timezone"}
 
+func IsSessionDaysPreset(days int) bool {
+	switch days {
+	case 1, 7, 30, 180, 365:
+		return true
+	}
+	return false
+}
+
 func Defaults(name, timezone string) []Entry {
 	values := map[string]any{"site.name": name, "site.timezone": timezone, "auth.registration_enabled": false, "auth.session_ttl_days": 30}
 	entries := make([]Entry, 0, len(names))
@@ -91,7 +99,9 @@ func Parse(entries []Entry) (Snapshot, error) {
 			if err := json.Unmarshal(entry.Value, &result.Values.SessionDays); err != nil {
 				return Snapshot{}, err
 			}
-			if result.Values.SessionDays < 1 || result.Values.SessionDays > 30 {
+			// Older installations may still have a custom window from 1 to 30 days.
+			days := result.Values.SessionDays
+			if (days < 1 || days > 30) && !IsSessionDaysPreset(days) {
 				return Snapshot{}, errors.New("invalid session window")
 			}
 			value = result.Values.SessionDays
