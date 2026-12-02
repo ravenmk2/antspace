@@ -132,43 +132,6 @@ func TestInitialMigration(t *testing.T) {
 			t.Fatal("seeding legacy chat data", err)
 		}
 	}
-	if !t.Run("GitLab grant project rename", func(t *testing.T) {
-		if _, err := p.UpTo(ctx, 17); err != nil {
-			t.Fatal(err)
-		}
-		const oldSchema = `{"properties":{"iid":{"maximum":9007199254740993},"repo":{"enum":["team/repo"]}},"required":["repo"]}`
-		const conflict = `{"properties":{"repo":{},"project":{}}}`
-		const insert = `INSERT INTO agent_papi_grant (agent_id,api_code,parameter_constraints,created_at,updated_at)
-			SELECT id,?,JSON_OBJECT('args_schema_json',?),UTC_TIMESTAMP(3),UTC_TIMESTAMP(3) FROM agent WHERE code='chat'`
-		for code, schema := range map[string]string{"gitlab.branch.list": oldSchema, "gitlab.mr.get": conflict, "git_repo.list": oldSchema} {
-			if _, err := s.db.ExecContext(ctx, insert, code, schema); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if _, err := p.UpTo(ctx, 18); err == nil || !strings.Contains(err.Error(), "references both repo and project") {
-			t.Fatalf("expected conflicting grant to block migration: %v", err)
-		}
-		const read = `SELECT parameter_constraints->>'$.args_schema_json' FROM agent_papi_grant WHERE api_code=?`
-		var got string
-		if err := s.db.GetContext(ctx, &got, read, "gitlab.branch.list"); err != nil || got != oldSchema {
-			t.Fatal("grant changed on failed migration", got, err)
-		}
-		if _, err := s.db.ExecContext(ctx, "DELETE FROM agent_papi_grant WHERE api_code='gitlab.mr.get'"); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := p.UpTo(ctx, 18); err != nil {
-			t.Fatal(err)
-		}
-		const want = `{"properties":{"iid":{"maximum":9007199254740993},"project":{"enum":["team/repo"]}},"required":["project"]}`
-		if err := s.db.GetContext(ctx, &got, read, "gitlab.branch.list"); err != nil || got != want {
-			t.Fatal("migrated grant", got, err)
-		}
-		if err := s.db.GetContext(ctx, &got, read, "git_repo.list"); err != nil || got != oldSchema {
-			t.Fatal("unrelated grant changed", got, err)
-		}
-	}) {
-		return
-	}
 	if err = s.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}

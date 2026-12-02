@@ -149,7 +149,7 @@ func (s *Store) Lock(ctx context.Context) (func(), error) {
 }
 
 func (s *Store) migrationProvider() (*goose.Provider, error) {
-	return goose.NewProvider(goose.DialectMySQL, s.db.DB, migrations.FS, goose.WithGoMigrations(migrations.GitLabProjectGrants()), goose.WithDisableGlobalRegistry(true), goose.WithLogger(discardGooseLogger{}))
+	return goose.NewProvider(goose.DialectMySQL, s.db.DB, migrations.FS, goose.WithDisableGlobalRegistry(true), goose.WithLogger(discardGooseLogger{}))
 }
 
 func (s *Store) Migrate(ctx context.Context) error {
