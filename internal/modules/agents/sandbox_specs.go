@@ -26,7 +26,7 @@ type BindingWrite struct {
 type SpecBinding struct {
 	PoolCapacity *int         `db:"pool_capacity" json:"pool_capacity"`
 	ID           uint64       `db:"id" json:"-"`
-	RobotUserID  *uint64      `db:"robot_user_id" json:"robot_user_id,string"`
+	AgentID      *uint64      `db:"agent_id" json:"agent_id,string"`
 	SpecID       *uint64      `db:"spec_id" json:"spec_id,string"`
 	RowVersion   uint64       `db:"row_version" json:"-"`
 	Spec         *SandboxSpec `json:"spec"`
@@ -187,15 +187,11 @@ func (s *CloudService) bindingResult(out *Result, b *SpecBinding) {
 }
 func (s *CloudService) GetBinding(ctx context.Context, raw string, agent *uint64) (*Result, error) {
 	return s.cloudAccess(ctx, raw, true, func(_ identity.Tx, r Repository, _ StateRepository, cr CloudRepository, _ *identity.Auth, out *Result) error {
-		definition, e := robotPoolDefinition(r, agent, false)
+		_, e := robotPoolDefinition(r, agent, false)
 		if e != nil {
 			return e
 		}
-		var robot *uint64
-		if definition != nil {
-			robot = definition.RobotUserID
-		}
-		b, e := cr.SpecBinding(robot, false)
+		b, e := cr.SpecBinding(agent, false)
 		if e != nil {
 			return e
 		}
@@ -242,11 +238,7 @@ func (s *CloudService) SaveBinding(ctx context.Context, raw, tag, key string, ag
 			}
 			s.specTag(spec)
 		}
-		var robot *uint64
-		if definition != nil {
-			robot = definition.RobotUserID
-		}
-		b, e := cr.SpecBinding(robot, true)
+		b, e := cr.SpecBinding(agent, true)
 		if e != nil {
 			return e
 		}
@@ -292,5 +284,5 @@ func insertRobotSpecBinding(tx identity.Tx, agent *Definition, spec *uint64) err
 			return e
 		}
 	}
-	return cr.InsertSpecBinding(agent.RobotUserID, spec, agent.PoolCapacity, agent.Creator)
+	return cr.InsertSpecBinding(&agent.ID, spec, agent.PoolCapacity, agent.Creator)
 }

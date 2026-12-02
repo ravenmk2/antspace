@@ -14,6 +14,10 @@ export interface User {
   updated_at: string;
 }
 
+export interface RobotAccount extends User {
+  bound_agent_count: number;
+}
+
 export interface Session {
   user: User;
   expires_at: string;

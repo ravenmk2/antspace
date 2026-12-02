@@ -101,6 +101,7 @@ import { AgentToolBindings } from "./management/tool-bindings";
 import { AgentPapiGrants } from "@/features/agents/resources/papi-grants";
 import { AgentRuntimePolicy } from "./management/runtime-policy";
 import { ResourcePicker } from "./management/resource-picker";
+import type { RobotAccount } from "@/types/auth";
 import type { Resource } from "@/types/collaboration";
 import { AgentSkillBindings } from "./management/skill-bindings";
 import { RobotResources } from "@/features/agents/resources/robot-resources";
@@ -400,6 +401,13 @@ export function AgentCreatePage() {
   const navigate = useNavigate(),
     errors = useFormErrors();
   const [specID, setSpecID] = useState("");
+  const [existingRobot, setExistingRobot] = useState(false);
+  const [robot, setRobot] = useState<RobotAccount>();
+  const [pickingRobot, setPickingRobot] = useState(false);
+  function resetRobot() {
+    setExistingRobot(false);
+    setRobot(undefined);
+  }
   const [draft, setDraft] = useState({
     code: "",
     executor_kind: "chat_user" as AgentDefinition["executor_kind"],
@@ -438,6 +446,10 @@ export function AgentCreatePage() {
         code: resourceCodeSchema.safeParse(draft.code).success
           ? ""
           : "请输入 1–64 位小写字母、数字、_ 或 - 的编码",
+        robot_user_id:
+          draft.executor_kind === "robot" && existingRobot && !robot
+            ? "请选择运行机器人"
+            : "",
         name: draft.name.trim() ? "" : "请输入助手名称",
         scope_id:
           draft.scope_kind !== "platform" && !draft.scope_id
@@ -455,6 +467,9 @@ export function AgentCreatePage() {
         method: "POST",
         body: {
           ...draft,
+          ...(draft.executor_kind === "robot" && existingRobot && robot
+            ? { robot_user_id: robot.id }
+            : {}),
           greeting: draft.agent_type === "chat" ? draft.greeting : undefined,
           ...(draft.executor_kind === "robot" && specID
             ? { sandbox_spec_id: specID }
@@ -468,6 +483,7 @@ export function AgentCreatePage() {
         "code",
         "name",
         "description",
+        "robot_user_id",
         "greeting",
         "scope_id",
         "scope_kind",
@@ -557,15 +573,16 @@ export function AgentCreatePage() {
                       name="agent_type"
                       value={value}
                       checked={draft.agent_type === value}
-                      onChange={() =>
+                      onChange={() => {
+                        resetRobot();
                         setDraft({
                           ...draft,
                           agent_type: value,
                           executor_kind:
                             value === "service" ? "robot" : "chat_user",
                           use_policy: "scope",
-                        })
-                      }
+                        });
+                      }}
                     />
                     <Icon aria-hidden />
                     <span>
@@ -581,16 +598,17 @@ export function AgentCreatePage() {
               <Field label="运行账号">
                 <Select
                   value={draft.executor_kind}
-                  onValueChange={(value) =>
+                  onValueChange={(value) => {
+                    resetRobot();
                     setDraft({
                       ...draft,
                       executor_kind: value === "robot" ? "robot" : "chat_user",
                       use_policy: value === "robot" ? "allowlist" : "scope",
-                    })
-                  }
+                    });
+                  }}
                 >
                   <option value="chat_user">对话用户 · 个人云电脑</option>
-                  <option value="robot">机器人 · 机器人云电脑池</option>
+                  <option value="robot">机器人 · 助手独立云电脑池</option>
                 </Select>
               </Field>
             )}
@@ -610,9 +628,35 @@ export function AgentCreatePage() {
             </Field>
             {draft.executor_kind === "robot" && (
               <>
-                <p className={styles.hint}>
-                  创建助手时会自动创建同名机器人并绑定为运行账号。
-                </p>
+                <Field label="运行机器人">
+                  <Select
+                    value={existingRobot ? "existing" : "new"}
+                    onValueChange={(value) =>
+                      setExistingRobot(value === "existing")
+                    }
+                  >
+                    <option value="new">新建同名机器人</option>
+                    <option value="existing">使用已有机器人</option>
+                  </Select>
+                </Field>
+                {existingRobot && (
+                  <Field
+                    label="已有机器人"
+                    required
+                    error={errors.fields.robot_user_id}
+                    hint="共用账号的助手复用其邮箱、账号权限和凭据。每个助手拥有独立云电脑池。"
+                  >
+                    <Button
+                      variant="outline"
+                      name="robot_user_id"
+                      onClick={() => setPickingRobot(true)}
+                    >
+                      {robot
+                        ? `${robot.display_name} · ${robot.username}`
+                        : "选择机器人"}
+                    </Button>
+                  </Field>
+                )}
                 <SpecPicker value={specID} onChange={setSpecID} />
               </>
             )}
@@ -674,6 +718,22 @@ export function AgentCreatePage() {
             )}
           </fieldset>
         </form>
+        {pickingRobot && (
+          <ResourcePicker<RobotAccount>
+            title="选择运行机器人"
+            path="/admin/robots?status=active"
+            identify={(item) => item.id}
+            label={(item) => item.display_name}
+            description={(item) =>
+              `${item.username} · 已绑定 ${item.bound_agent_count} 个助手`
+            }
+            onChoose={(item) => {
+              setRobot(item);
+              setPickingRobot(false);
+            }}
+            onClose={() => setPickingRobot(false)}
+          />
+        )}
         {picking && (
           <ResourcePicker<Resource>
             title={draft.scope_kind === "team" ? "选择团队" : "选择项目"}

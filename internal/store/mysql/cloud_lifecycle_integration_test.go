@@ -169,6 +169,13 @@ func cloudLifecycleIntegration(t *testing.T, f *agentIntegrationFixture) {
 			t.Fatal("reuse oldest available computer", err)
 		}
 		finish(second)
+		peer := sandboxChatAgentWithRobot(t, f, "shared", agent.RobotUserID)
+		execution := runtimeClaim(t, f, runtimeSession(t, f, peer.ID).Configuration.ID, "use own pool")
+		machine := readComputer(execution.Binding.ComputerID)
+		if execution.Binding.ComputerID == second.Binding.ComputerID || machine.PoolAgentID == nil || *machine.PoolAgentID != peer.ID || machine.OwnerUserID != *agent.RobotUserID {
+			t.Fatal("shared robot reused another assistant pool")
+		}
+		finish(execution)
 		detail, err := host.GetSession(ctx, f.AdminToken, oneSession)
 		if err != nil {
 			t.Fatal(err)

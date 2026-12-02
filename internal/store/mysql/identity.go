@@ -79,7 +79,7 @@ type identityTx struct {
 	tx  *sqlx.Tx
 }
 
-const userColumns = "id,account_type,username,display_name,email,email_verified_at,role,status,avatar_file_id,auth_version,row_version,last_login_at,created_at,updated_at,deleted_at,(SELECT a.id FROM agent a WHERE a.robot_user_id=`user`.id) AS managed_agent_id"
+const userColumns = "id,account_type,username,display_name,email,email_verified_at,role,status,avatar_file_id,auth_version,row_version,last_login_at,created_at,updated_at,deleted_at,(SELECT IF(COUNT(*)=1,MIN(a.id),NULL) FROM agent a WHERE a.robot_user_id=`user`.id AND a.deleted_at IS NULL) AS managed_agent_id,(SELECT COUNT(*) FROM agent a WHERE a.robot_user_id=`user`.id AND a.deleted_at IS NULL) AS bound_agent_count"
 
 func (t *identityTx) FounderID() (uint64, error) {
 	var id uint64
@@ -273,7 +273,7 @@ func (t *identityTx) ListUsers(f identity.Filter) ([]identity.User, int, error) 
 	where := "deleted_at IS NULL AND account_type=?"
 	args := []any{f.AccountType}
 	if f.Unbound {
-		where += " AND NOT EXISTS (SELECT 1 FROM agent a WHERE a.robot_user_id=`user`.id)"
+		where += " AND NOT EXISTS (SELECT 1 FROM agent a WHERE a.robot_user_id=`user`.id AND a.deleted_at IS NULL)"
 	}
 	if f.Query != "" {
 		q := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(f.Query)

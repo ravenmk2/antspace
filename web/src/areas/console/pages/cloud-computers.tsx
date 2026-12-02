@@ -47,13 +47,13 @@ export function CloudComputersPage() {
   const [terminal, setTerminal] = useState<string | null>(null);
   const { params, page, size, change } = useListParams();
   const state = params.get("state") ?? "all",
-    pool = params.get("pool_robot_id") ?? "",
+    pool = params.get("pool_agent_id") ?? "",
     owner = params.get("owner_user_id") ?? "";
   const queryString = agentQuery({
     page,
     page_size: size,
     state,
-    pool_robot_id: pool,
+    pool_agent_id: pool,
     owner_user_id: owner,
   });
   const query = useApiQuery<CloudComputer[]>(
@@ -82,7 +82,7 @@ export function CloudComputersPage() {
         onReset={() =>
           change({
             state: "",
-            pool_robot_id: "",
+            pool_agent_id: "",
             owner_user_id: "",
             page: "1",
           })
@@ -112,12 +112,12 @@ export function CloudComputersPage() {
           }
         />
         <StandaloneInput
-          aria-label="机器人账号 ID"
-          placeholder="机器人账号 ID"
+          aria-label="助手池 ID"
+          placeholder="助手池 ID"
           value={pool}
           onChange={(e) =>
             change({
-              pool_robot_id: e.target.value.replace(/\D/g, ""),
+              pool_agent_id: e.target.value.replace(/\D/g, ""),
               page: "1",
             })
           }
@@ -156,7 +156,7 @@ export function CloudComputersPage() {
               <td>{v.owner_user_id}</td>
               <td>
                 {v.allocation_kind === "robot_pool"
-                  ? `机器人 #${v.owner_user_id}`
+                  ? `助手 #${v.pool_agent_id}`
                   : "个人电脑"}
               </td>
               <td>

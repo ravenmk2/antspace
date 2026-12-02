@@ -119,11 +119,16 @@ func (f sandboxMemoryFactory) Open(context.Context, sb.Connection) (sb.Provider,
 
 func sandboxRobotChatAgent(t *testing.T, f *agentIntegrationFixture, mode string) *a.Definition {
 	t.Helper()
+	return sandboxChatAgentWithRobot(t, f, mode, nil)
+}
+
+func sandboxChatAgentWithRobot(t *testing.T, f *agentIntegrationFixture, mode string, robot *uint64) *a.Definition {
+	t.Helper()
 	binding, e := f.Agents.Sandboxes.GetBinding(f.Context, f.AdminToken, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
-	created, e := f.Agents.CreateDefinition(f.Context, f.AdminToken, cryptox.ID(), a.DefinitionCreate{Code: cryptox.ID(), Name: "Robot computer " + mode, Mode: "chat", ExecutorKind: "robot", UsePolicy: "scope", ScopeKind: "platform", SandboxSpecID: binding.Data.(*a.SpecBinding).SpecID})
+	created, e := f.Agents.CreateDefinition(f.Context, f.AdminToken, cryptox.ID(), a.DefinitionCreate{Code: cryptox.ID(), RobotUserID: robot, Name: "Robot computer " + mode, Mode: "chat", ExecutorKind: "robot", UsePolicy: "scope", ScopeKind: "platform", SandboxSpecID: binding.Data.(*a.SpecBinding).SpecID})
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -33,6 +33,14 @@ export function useCloudSave<T extends Versioned>({
     [reading, setReading] = useState(false);
   const conflict = isVersionConflict(action.state.error);
   const blocked = action.uncertain || conflict || !etag;
+  const [observedTag, setObservedTag] = useState(initial.etag);
+  if (initial.etag !== observedTag) {
+    setObservedTag(initial.etag);
+    if (!dirty && !action.pending && !blocked) {
+      setEtag(initial.etag);
+      adopt(initial.data);
+    }
+  }
   const release = useUnsaved(dirty, action.pending || blocked);
   useCommandResult(action.state, (value) => {
     setEtag(

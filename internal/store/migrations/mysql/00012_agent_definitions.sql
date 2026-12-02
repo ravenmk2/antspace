@@ -27,7 +27,7 @@ CREATE TABLE `agent` (
     deleted_at DATETIME(3) NULL,
     PRIMARY KEY (id),
     UNIQUE KEY uq_agent_scope_code (scope_kind,scope_key,code),
-    UNIQUE KEY uq_agent_robot (robot_user_id),
+    KEY idx_agent_robot (robot_user_id),
     KEY idx_agent_catalog (agent_type, enabled, deleted_at, id),
     KEY idx_agent_scope (scope_kind, scope_id, deleted_at, id),
     KEY idx_agent_model (default_model_binding_id)

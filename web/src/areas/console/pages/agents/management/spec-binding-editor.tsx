@@ -37,7 +37,7 @@ export function CloudSpecBindingEditor({
     <div className="space-y-6">
       {agent &&
         (readOnly ? (
-          <Panel title="专属机器人云电脑池" bodyClassName="p-6">
+          <Panel title="助手云电脑池" bodyClassName="p-6">
             <dl className="agent-read-facts">
               <div>
                 <dt>池容量</dt>
@@ -46,13 +46,13 @@ export function CloudSpecBindingEditor({
             </dl>
             <Link
               className="mt-4 inline-block text-sm text-primary"
-              to={`/admin/cloud-computers?pool_robot_id=${agent.data.robot_user_id}`}
+              to={`/admin/cloud-computers?pool_agent_id=${agent.data.id}`}
             >
               查看云电脑
             </Link>
           </Panel>
         ) : (
-          <PoolCapacity initial={agent} onSaved={onSaved} />
+          <PoolCapacity initial={agent} onSaved={refresh} />
         ))}
       <AsyncBoundary
         loading={query.isPending}
@@ -108,7 +108,7 @@ function PoolCapacity({
         {save.recovery}
         <div className="flex items-start justify-between">
           <div>
-            <h2 className="font-semibold">专属机器人云电脑池</h2>
+            <h2 className="font-semibold">助手云电脑池</h2>
             <p className="mt-1 text-sm text-muted">
               电脑按需创建，每轮独占。新会话优先使用空闲最久的电脑，继续会话等待原电脑。
             </p>
@@ -116,7 +116,7 @@ function PoolCapacity({
           <Button
             render={
               <Link
-                to={`/admin/cloud-computers?pool_robot_id=${initial.data.robot_user_id}`}
+                to={`/admin/cloud-computers?pool_agent_id=${initial.data.id}`}
               >
                 查看云电脑
               </Link>

@@ -54,7 +54,7 @@ func userDTO(u *identity.User, founder uint64) gin.H {
 	if u.ManagedAgentID != nil {
 		managedAgentID = new(strconv.FormatUint(*u.ManagedAgentID, 10))
 	}
-	return gin.H{"id": strconv.FormatUint(u.ID, 10), "account_type": u.AccountType, "managed_agent_id": managedAgentID, "username": u.Username, "display_name": u.DisplayName, "email": u.Email, "email_verified": u.EmailVerifiedAt != nil, "role": u.Role, "is_founder": u.ID == founder, "status": u.Status, "avatar": avatar, "version": strconv.FormatUint(u.Version, 10), "last_login_at": optionalTime(u.LastLoginAt), "created_at": timestamp(u.CreatedAt), "updated_at": timestamp(u.UpdatedAt)}
+	return gin.H{"id": strconv.FormatUint(u.ID, 10), "account_type": u.AccountType, "bound_agent_count": u.BoundAgentCount, "managed_agent_id": managedAgentID, "username": u.Username, "display_name": u.DisplayName, "email": u.Email, "email_verified": u.EmailVerifiedAt != nil, "role": u.Role, "is_founder": u.ID == founder, "status": u.Status, "avatar": avatar, "version": strconv.FormatUint(u.Version, 10), "last_login_at": optionalTime(u.LastLoginAt), "created_at": timestamp(u.CreatedAt), "updated_at": timestamp(u.UpdatedAt)}
 }
 func authDTO(a *identity.Auth) gin.H {
 	return gin.H{"user": userDTO(a.User, a.FounderID), "expires_at": timestamp(a.Session.ExpiresAt), "session_ttl_days": a.Session.Days, "require_password_change": a.RequireChange}

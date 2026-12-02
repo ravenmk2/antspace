@@ -23,7 +23,9 @@ import { TableToolbar } from "@/components/table-toolbar";
 import { useApiQuery } from "@/hooks/use-api";
 import { useDebouncedSearch } from "@/hooks/use-search";
 import { useListParams } from "@/features/agents/resources/admin-shared";
-import type { User } from "@/types/auth";
+import type { AgentSummary } from "@/types/agents";
+import { agentAdminRoot } from "@/features/agents/data/agent-api";
+import type { RobotAccount } from "@/types/auth";
 
 export function RobotsPage() {
   const [edit, setEdit] = useState<string>();
@@ -32,7 +34,7 @@ export function RobotsPage() {
   const search = useDebouncedSearch(q, (value) =>
     change({ q: value, page: "1" }),
   );
-  const query = useApiQuery<(User & { managed_agent_id: string | null })[]>(
+  const query = useApiQuery<RobotAccount[]>(
     ["robots", q, page, size],
     `/admin/robots?${new URLSearchParams({ q, page: String(page), page_size: String(size) })}`,
   );
@@ -105,18 +107,7 @@ export function RobotsPage() {
                   {user.status === "active" ? "已启用" : "已停用"}
                 </StatusBadge>
               </td>
-              <td>
-                {user.managed_agent_id ? (
-                  <Link
-                    className="text-primary"
-                    to={`/admin/agents/${user.managed_agent_id}?tab=resources`}
-                  >
-                    管理所属助手
-                  </Link>
-                ) : (
-                  "—"
-                )}
-              </td>
+              <td>{user.bound_agent_count}</td>
               <td>
                 <Button
                   variant="outline"
@@ -160,9 +151,13 @@ function RobotEditor({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const query = useApiQuery<User>(["robot", id], `/admin/robots/${id}`, {
-    enabled: id !== "new",
-  });
+  const query = useApiQuery<RobotAccount>(
+    ["robot", id],
+    `/admin/robots/${id}`,
+    {
+      enabled: id !== "new",
+    },
+  );
   return (
     <Drawer
       open
@@ -189,6 +184,7 @@ function RobotEditor({
                 }}
                 onClose={onClose}
               />
+              <BoundAgents robotId={id} />
               <RobotResources robotId={id} />
             </>
           )}
@@ -198,13 +194,54 @@ function RobotEditor({
   );
 }
 
+function BoundAgents({ robotId }: { robotId: string }) {
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(10);
+  const query = useApiQuery<AgentSummary[]>(
+    ["robot-agents", robotId, page, size],
+    `${agentAdminRoot}/definitions?robot_user_id=${robotId}&page=${page}&page_size=${size}`,
+  );
+  return (
+    <section className="mb-6 space-y-3">
+      <h3 className="font-semibold">绑定助手</h3>
+      <AsyncBoundary
+        loading={query.isPending}
+        error={query.error}
+        onRetry={() => query.refetch()}
+        empty={query.data?.data.length === 0}
+        emptyTitle="暂无绑定助手"
+      >
+        <ul>
+          {query.data?.data.map((agent) => (
+            <li key={agent.id}>
+              <Link className="text-primary" to={`/admin/agents/${agent.id}`}>
+                {agent.name}
+              </Link>{" "}
+              · {agent.enabled ? "已启用" : "已停用"}
+            </li>
+          ))}
+        </ul>
+        <Pagination
+          page={page}
+          size={size}
+          total={query.data?.pagination?.total}
+          pending={query.isFetching}
+          onChange={(p, s) => {
+            setPage(p);
+            setSize(s);
+          }}
+        />
+      </AsyncBoundary>
+    </section>
+  );
+}
 function RobotProfile({
   user,
   etag,
   onSaved,
   onClose,
 }: {
-  user?: User;
+  user?: RobotAccount;
   etag?: string;
   onSaved: () => void;
   onClose: () => void;
@@ -288,6 +325,11 @@ function RobotProfile({
           onChange={setEmail}
         />
       </fieldset>
+      {user && user.status === "active" && user.bound_agent_count > 0 && (
+        <p className="text-sm text-muted">
+          停用此账号会影响 {user.bound_agent_count} 个绑定助手。
+        </p>
+      )}
       <div className="flex gap-2">
         <Button type="submit" pending={pending}>
           {user ? "保存资料" : "创建"}

@@ -73,11 +73,16 @@ func TestToolProjectUsesActualTargetAndPrincipal(t *testing.T) {
 }
 
 func TestRobotPoolWorkspaceBelongsToOneRequester(t *testing.T) {
-	session := &SessionRow{ExecutorKind: "robot", RunAsUserID: 8, ChatUserID: new(uint64(7))}
-	computer := &CloudComputerRow{OwnerUserID: 8, AllocationKind: "robot_pool", WorkspaceUserID: new(uint64(7))}
+	session := &SessionRow{AgentID: 11, ExecutorKind: "robot", RunAsUserID: 8, ChatUserID: new(uint64(7))}
+	computer := &CloudComputerRow{PoolAgentID: new(uint64(11)), OwnerUserID: 8, AllocationKind: "robot_pool", WorkspaceUserID: new(uint64(7))}
 	if !sessionMatchesComputer(session, computer) {
 		t.Fatal("requester's private workspace rejected")
 	}
+	session.AgentID++
+	if sessionMatchesComputer(session, computer) {
+		t.Fatal("another assistant reused the computer")
+	}
+	session.AgentID--
 	for _, other := range []*uint64{new(uint64(9)), nil} {
 		session.ChatUserID = other
 		if sessionMatchesComputer(session, computer) {

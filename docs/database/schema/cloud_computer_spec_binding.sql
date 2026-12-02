@@ -3,6 +3,7 @@
 CREATE TABLE `cloud_computer_spec_binding` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     `agent_id` BIGINT UNSIGNED NULL,
+    `pool_capacity` SMALLINT UNSIGNED NULL,
     `spec_id` BIGINT UNSIGNED NULL,
     `row_version` BIGINT UNSIGNED NOT NULL,
     `updated_by_user_id` BIGINT UNSIGNED NULL,

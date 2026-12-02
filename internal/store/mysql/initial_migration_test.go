@@ -369,11 +369,11 @@ func verifyPhysicalConstraints(t *testing.T, store *Store) {
 		Kind  string `db:"CONSTRAINT_TYPE"`
 		Name  string `db:"CONSTRAINT_NAME"`
 	}
-	err := store.db.Select(&constraints, "SELECT TABLE_NAME,CONSTRAINT_TYPE,CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA=DATABASE() AND CONSTRAINT_TYPE IN ('FOREIGN KEY','CHECK')")
+	err := store.db.Select(&constraints, "SELECT TABLE_NAME,CONSTRAINT_TYPE,CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA=DATABASE() AND CONSTRAINT_TYPE IN ('FOREIGN KEY','CHECK') ORDER BY TABLE_NAME")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(constraints) != 1 || constraints[0].Table != "job_schedule" || constraints[0].Kind != "CHECK" || constraints[0].Name != "chk_job_schedule_mode" {
+	if len(constraints) != 2 || constraints[0].Table != "cloud_computer" || constraints[0].Kind != "CHECK" || constraints[0].Name != "ck_cloud_pool_agent" || constraints[1].Table != "job_schedule" || constraints[1].Kind != "CHECK" || constraints[1].Name != "chk_job_schedule_mode" {
 		t.Fatalf("unexpected schema constraints: %+v", constraints)
 	}
 }

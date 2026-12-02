@@ -308,7 +308,19 @@ func (s *Service) CreateDefinition(ctx context.Context, raw, key string, w Defin
 		if !exists {
 			return httpx.Invalid("scope_id", "unavailable")
 		}
-		if v.ExecutorKind == "robot" {
+		if w.RobotUserID != nil {
+			if v.ExecutorKind != "robot" {
+				return httpx.Invalid("robot_user_id", "robot_executor_required")
+			}
+			robot, err := identity.AuthorizeRobotAccount(tx, a, *w.RobotUserID)
+			if err != nil {
+				return err
+			}
+			if robot.Status != "active" {
+				return httpx.Invalid("robot_user_id", "unavailable")
+			}
+			v.RobotUserID = &robot.ID
+		} else if v.ExecutorKind == "robot" {
 			meta, _ := ctx.Value(metadataKey{}).(identity.Metadata)
 			robot, err := s.Identity.CreateAgentRobot(tx, a, v.Name, meta)
 			if err != nil {
@@ -399,7 +411,7 @@ func (s *Service) PatchDefinition(ctx context.Context, raw string, id uint64, ta
 				if err != nil {
 					return err
 				}
-				b, err := cr.SpecBinding(v.RobotUserID, true)
+				b, err := cr.SpecBinding(&v.ID, true)
 				if err != nil {
 					return err
 				}
@@ -470,7 +482,7 @@ func (s *Service) DeleteDefinition(ctx context.Context, raw string, id uint64, t
 			if err != nil {
 				return err
 			}
-			binding, err := cr.SpecBinding(v.RobotUserID, true)
+			binding, err := cr.SpecBinding(&v.ID, true)
 			if err != nil {
 				return err
 			}

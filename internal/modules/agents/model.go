@@ -124,6 +124,7 @@ type DefinitionSummary struct {
 	UpdatedAt             time.Time `json:"updated_at"`
 }
 type DefinitionCreate struct {
+	RobotUserID   *uint64        `json:"robot_user_id,string,omitempty"`
 	ExecutorKind  string         `json:"executor_kind"`
 	UsePolicy     string         `json:"use_policy"`
 	Code          string         `json:"code"`
@@ -155,6 +156,7 @@ type Query struct {
 	Q, Mode, ScopeKind string
 	Enabled            *bool
 	ProjectID          uint64
+	RobotUserID        uint64
 	CatalogUserID      uint64
 	CatalogAdmin       bool
 }

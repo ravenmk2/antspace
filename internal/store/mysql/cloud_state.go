@@ -10,7 +10,7 @@ import (
 
 func (t *identityTx) CloudState() a.CloudRepository { return &agentsTx{t.ctx, t.tx} }
 
-const computerColumns = "`id`,`owner_user_id`,`workspace_user_id`,`allocation_kind`,`state`,`backend_generation`,COALESCE(sandbox_instance_id,0) AS sandbox_instance_id,`storage_generation`,`volume_id`,`volume_name`,`volume_state`,`volume_cleanup_state`,`applied_spec_id`,`applied_spec_version`,`idle_since`,`last_activity_at`,`error_code`,`fence_version`,`row_version`,`deleted_at`,`created_at`,`updated_at`"
+const computerColumns = "`id`,`owner_user_id`,`pool_agent_id`,`workspace_user_id`,`allocation_kind`,`state`,`backend_generation`,COALESCE(sandbox_instance_id,0) AS sandbox_instance_id,`storage_generation`,`volume_id`,`volume_name`,`volume_state`,`volume_cleanup_state`,`applied_spec_id`,`applied_spec_version`,`idle_since`,`last_activity_at`,`error_code`,`fence_version`,`row_version`,`deleted_at`,`created_at`,`updated_at`"
 
 func (t *agentsTx) hydrateComputer(v *a.CloudComputerRow, lock bool) error {
 	if v.InstanceID == 0 {
@@ -47,7 +47,7 @@ func (t *agentsTx) Computer(id uint64, lock bool) (*a.CloudComputerRow, error) {
 	return v, e
 }
 func (t *agentsTx) InsertComputer(v *a.CloudComputerRow) error {
-	r, e := t.named("INSERT INTO cloud_computer(`owner_user_id`,`workspace_user_id`,`allocation_kind`,`state`,`backend_generation`,`sandbox_instance_id`,`storage_generation`,`volume_id`,`volume_name`,`volume_state`,`volume_cleanup_state`,`applied_spec_id`,`applied_spec_version`,`idle_since`,`last_activity_at`,`error_code`,`fence_version`,`row_version`,`deleted_at`,`created_at`,`updated_at`) VALUES(:owner_user_id,:workspace_user_id,:allocation_kind,:state,:backend_generation,NULLIF(:sandbox_instance_id,0),:storage_generation,:volume_id,:volume_name,:volume_state,:volume_cleanup_state,:applied_spec_id,:applied_spec_version,:idle_since,:last_activity_at,:error_code,:fence_version,:row_version,:deleted_at,:created_at,:updated_at)", v)
+	r, e := t.named("INSERT INTO cloud_computer(`owner_user_id`,`pool_agent_id`,`workspace_user_id`,`allocation_kind`,`state`,`backend_generation`,`sandbox_instance_id`,`storage_generation`,`volume_id`,`volume_name`,`volume_state`,`volume_cleanup_state`,`applied_spec_id`,`applied_spec_version`,`idle_since`,`last_activity_at`,`error_code`,`fence_version`,`row_version`,`deleted_at`,`created_at`,`updated_at`) VALUES(:owner_user_id,:pool_agent_id,:workspace_user_id,:allocation_kind,:state,:backend_generation,NULLIF(:sandbox_instance_id,0),:storage_generation,:volume_id,:volume_name,:volume_state,:volume_cleanup_state,:applied_spec_id,:applied_spec_version,:idle_since,:last_activity_at,:error_code,:fence_version,:row_version,:deleted_at,:created_at,:updated_at)", v)
 	return modelID(r, e, &v.ID)
 }
 func (t *agentsTx) SaveComputer(v *a.CloudComputerRow) error {

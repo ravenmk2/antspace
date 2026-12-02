@@ -3,14 +3,14 @@
 
 CREATE TABLE `cloud_computer_spec_binding` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    `robot_user_id` BIGINT UNSIGNED NULL,
+    `agent_id` BIGINT UNSIGNED NULL,
     `pool_capacity` SMALLINT UNSIGNED NULL,
     `spec_id` BIGINT UNSIGNED NULL,
     `row_version` BIGINT UNSIGNED NOT NULL,
     `updated_by_user_id` BIGINT UNSIGNED NULL,
     `created_at` DATETIME(3) NOT NULL,
     `updated_at` DATETIME(3) NOT NULL,
-    `owner_key` BIGINT UNSIGNED GENERATED ALWAYS AS (COALESCE(robot_user_id,0)) STORED,
+    `owner_key` BIGINT UNSIGNED GENERATED ALWAYS AS (COALESCE(agent_id,0)) STORED,
     PRIMARY KEY (id),
     UNIQUE KEY uq_cloud_spec_binding_owner (owner_key),
     KEY idx_cloud_binding_spec (spec_id,owner_key)
@@ -19,6 +19,7 @@ CREATE TABLE `cloud_computer_spec_binding` (
 CREATE TABLE `cloud_computer` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     `owner_user_id` BIGINT UNSIGNED NOT NULL,
+    `pool_agent_id` BIGINT UNSIGNED NULL,
     `workspace_user_id` BIGINT UNSIGNED NULL,
     `allocation_kind` VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     `state` VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -45,11 +46,12 @@ CREATE TABLE `cloud_computer` (
     UNIQUE KEY uq_cloud_volume_id (volume_id),
     UNIQUE KEY uq_cloud_volume_name (volume_name),
     UNIQUE KEY uq_cloud_instance (sandbox_instance_id),
-    KEY idx_cloud_pool (owner_user_id,allocation_kind,deleted_at,idle_since,id),
+    CONSTRAINT ck_cloud_pool_agent CHECK ((allocation_kind='personal' AND pool_agent_id IS NULL) OR (allocation_kind='robot_pool' AND pool_agent_id IS NOT NULL)),
+    KEY idx_cloud_pool (pool_agent_id,deleted_at,idle_since,id),
     KEY idx_cloud_owner (owner_user_id,deleted_at,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-INSERT INTO cloud_computer_spec_binding(robot_user_id,spec_id,row_version,created_at,updated_at) VALUES(NULL,NULL,1,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3));
+INSERT INTO cloud_computer_spec_binding(agent_id,spec_id,row_version,created_at,updated_at) VALUES(NULL,NULL,1,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3));
 
 -- +goose Down
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Restore matching database and data backups to downgrade';

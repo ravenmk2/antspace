@@ -8,9 +8,9 @@ import (
 )
 
 type CloudQuery struct {
-	Page, PageSize           int
-	OwnerUserID, PoolRobotID uint64
-	State                    string
+	Page, PageSize                        int
+	OwnerUserID, PoolRobotID, PoolAgentID uint64
+	State                                 string
 }
 
 type ConnectionView struct {
@@ -36,6 +36,7 @@ type CloudEnvironment struct {
 }
 
 type CloudView struct {
+	PoolAgentID            *uint64             `json:"pool_agent_id,string"`
 	TerminalSessions       int                 `json:"terminal_sessions"`
 	ID                     uint64              `json:"id,string"`
 	OwnerUserID            uint64              `json:"owner_user_id,string"`

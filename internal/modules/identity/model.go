@@ -16,6 +16,7 @@ import (
 type User struct {
 	ID              uint64     `db:"id"`
 	AccountType     string     `db:"account_type"`
+	BoundAgentCount int        `db:"bound_agent_count"`
 	ManagedAgentID  *uint64    `db:"managed_agent_id"`
 	Username        string     `db:"username"`
 	DisplayName     string     `db:"display_name"`

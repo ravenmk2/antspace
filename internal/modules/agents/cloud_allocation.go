@@ -29,8 +29,8 @@ func sessionCWD(session *SessionRow) (string, error) {
 	}
 	return workspace.SessionCWD(id), nil
 }
-func newComputer(cr CloudRepository, connection *SandboxConnection, owner uint64, kind string, chatUser *uint64, now time.Time) (*CloudComputerRow, error) {
-	v := &CloudComputerRow{OwnerUserID: owner, AllocationKind: kind, WorkspaceUserID: chatUser, State: "uninitialized", BackendGeneration: connection.BackendGeneration, StorageGeneration: 1, VolumeState: "absent", VolumeCleanupState: "not_requested", EffectiveEnvironment: json.RawMessage(`null`), Capabilities: json.RawMessage(`null`), IdleSince: now, LastActivityAt: now, FenceVersion: 1, RowVersion: 1, CreatedAt: now, UpdatedAt: now}
+func newComputer(cr CloudRepository, connection *SandboxConnection, owner uint64, kind string, poolAgent, chatUser *uint64, now time.Time) (*CloudComputerRow, error) {
+	v := &CloudComputerRow{OwnerUserID: owner, AllocationKind: kind, PoolAgentID: poolAgent, WorkspaceUserID: chatUser, State: "uninitialized", BackendGeneration: connection.BackendGeneration, StorageGeneration: 1, VolumeState: "absent", VolumeCleanupState: "not_requested", EffectiveEnvironment: json.RawMessage(`null`), Capabilities: json.RawMessage(`null`), IdleSince: now, LastActivityAt: now, FenceVersion: 1, RowVersion: 1, CreatedAt: now, UpdatedAt: now}
 	if e := cr.InsertComputer(v); e != nil {
 		return nil, e
 	}
@@ -59,7 +59,7 @@ func (s *CloudService) allocateSession(cr CloudRepository, st StateRepository, c
 			return nil, e
 		}
 		if computer == nil {
-			computer, e = newComputer(cr, c, session.RunAsUserID, "personal", nil, now)
+			computer, e = newComputer(cr, c, session.RunAsUserID, "personal", nil, nil, now)
 			if e != nil {
 				return nil, e
 			}
@@ -68,14 +68,14 @@ func (s *CloudService) allocateSession(cr CloudRepository, st StateRepository, c
 		if agent.RobotUserID == nil || *agent.RobotUserID != session.RunAsUserID || agent.PoolCapacity == nil {
 			return nil, integrity()
 		}
-		binding, e := cr.SpecBinding(agent.RobotUserID, true)
+		binding, e := cr.SpecBinding(&agent.ID, true)
 		if e != nil {
 			return nil, e
 		}
 		if binding == nil || binding.PoolCapacity == nil {
 			return nil, integrity()
 		}
-		pool, e := cr.PoolComputers(session.RunAsUserID, true)
+		pool, e := cr.PoolComputers(agent.ID, true)
 		if e != nil {
 			return nil, e
 		}
@@ -99,7 +99,7 @@ func (s *CloudService) allocateSession(cr CloudRepository, st StateRepository, c
 			}
 		}
 		if computer == nil && len(pool) < *binding.PoolCapacity {
-			computer, e = newComputer(cr, c, session.RunAsUserID, "robot_pool", session.ChatUserID, now)
+			computer, e = newComputer(cr, c, session.RunAsUserID, "robot_pool", &agent.ID, session.ChatUserID, now)
 			if e != nil {
 				return nil, e
 			}
@@ -352,7 +352,7 @@ func (s *CloudService) queueCloudOperation(cr CloudRepository, connection *Sandb
 	op := &CloudOperationRow{ComputerID: v.ID, Kind: kind, Status: "queued", OperationToken: cryptox.ID(), CommandReceiptID: receipt, BackendGeneration: v.BackendGeneration, InstanceID: v.InstanceID, StorageGeneration: v.StorageGeneration, Intent: json.RawMessage(`{}`), Observation: json.RawMessage(`{}`), ActorKind: actorKind, ActorID: actorID, ExecutorEpoch: s.Epoch, FenceVersion: 1, CreatedAt: now, UpdatedAt: now, DeadlineAt: now.Add(5 * time.Minute)}
 	switch kind {
 	case "create", "rebuild":
-		spec, e := cr.BoundSandboxSpec(v.PoolOwner())
+		spec, e := cr.BoundSandboxSpec(v.PoolAgentID)
 		if e != nil {
 			return nil, e
 		}

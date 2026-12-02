@@ -273,7 +273,7 @@ it.each([
         await user.click(screen.getByRole("combobox", { name: "运行账号" }));
         await user.click(
           await screen.findByRole("option", {
-            name: "机器人 · 机器人云电脑池",
+            name: "机器人 · 助手独立云电脑池",
           }),
         );
       }
@@ -308,6 +308,108 @@ it.each([
       expect(first?.body).toHaveProperty("greeting", "欢迎开启对话");
   },
 );
+it("creates a service assistant with an already bound robot", async () => {
+  let submitted: unknown;
+  override = async (path, options) => {
+    if (path.startsWith("/admin/robots?status=active&"))
+      return response([
+        {
+          id: "9",
+          username: "review_bot",
+          display_name: "核查机器人",
+          bound_agent_count: 2,
+        },
+      ]);
+    if (path === "/admin/agents/definitions" && options.method === "POST") {
+      submitted = options.body;
+      return response(agent);
+    }
+  };
+  const { user, router } = mount("/admin/agents/new");
+  await user.type(screen.getByRole("textbox", { name: "编码" }), "reviewer");
+  await user.type(
+    screen.getByRole("textbox", { name: "助手名称" }),
+    "核查助手",
+  );
+  await user.click(
+    within(screen.getByRole("dialog", { name: "新建助手" })).getByRole(
+      "radio",
+      { name: /服务型/ },
+    ),
+  );
+  await user.click(screen.getByRole("combobox", { name: "运行机器人" }));
+  await user.click(
+    await screen.findByRole("option", { name: "使用已有机器人" }),
+  );
+  await user.click(screen.getByText("选择机器人"));
+  const picker = await screen.findByRole("dialog", { name: "选择运行机器人" });
+  expect(
+    await within(picker).findByText("review_bot · 已绑定 2 个助手"),
+  ).toBeVisible();
+  await user.click(within(picker).getByRole("button", { name: "选择" }));
+  await user.click(screen.getByRole("button", { name: "创建并配置" }));
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe("/admin/agents/4"),
+  );
+  expect(submitted).toMatchObject({
+    executor_kind: "robot",
+    robot_user_id: "9",
+  });
+});
+it("uses the refreshed spec binding version after saving pool capacity", async () => {
+  let capacity = 1;
+  let bindingVersion = 1;
+  let specWriteTag: string | undefined;
+  const spec = {
+    id: "7",
+    name: "构建规格",
+    config_version: "1",
+    image: "test/image",
+    cpu_millicores: 500,
+    memory_mib: 512,
+    network: {
+      default_action: "allow",
+      preset_ids: [],
+      allow_targets: [],
+      deny_targets: [],
+    },
+  };
+  override = async (path, options) => {
+    if (path.endsWith("/definitions/4")) {
+      if (options.method === "PATCH") {
+        capacity = 2;
+        bindingVersion++;
+      }
+      return response(
+        { ...agent, pool_capacity: capacity },
+        `"agent-${capacity}"`,
+      );
+    }
+    if (path.endsWith("/specs")) return response([spec]);
+    if (path.endsWith("/cloud-computer-spec")) {
+      if (options.method === "PUT") specWriteTag = options.etag;
+      return response(
+        {
+          agent_id: "4",
+          spec_id: specWriteTag ? "7" : null,
+          spec: specWriteTag ? spec : null,
+          version: String(bindingVersion),
+        },
+        `"binding-${bindingVersion}"`,
+      );
+    }
+  };
+  const { user } = mount("/admin/agents/4?tab=computer&view=edit");
+  const field = await screen.findByRole("spinbutton", { name: "池容量" });
+  await user.clear(field);
+  await user.type(field, "2");
+  await user.click(screen.getByRole("button", { name: "保存容量" }));
+  await waitFor(() => expect(bindingVersion).toBe(2));
+  await user.click(screen.getByRole("combobox", { name: "沙箱规格" }));
+  await user.click(await screen.findByRole("option", { name: "构建规格" }));
+  await user.click(screen.getByRole("button", { name: "保存规格选择" }));
+  await waitFor(() => expect(specWriteTag).toBe('"binding-2"'));
+});
 it("combines type and keyboard search filters and clears them from the empty state", async () => {
   const { router, user } = mount("/admin/agents?page=2");
   await user.click(screen.getByRole("button", { name: "服务型" }));

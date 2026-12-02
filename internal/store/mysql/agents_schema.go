@@ -81,7 +81,7 @@ var agentSchemaIndexes = []agentSchemaIndex{
 	{"agent_tool_call", "idx_agent_tool_mcp_server", 1, "mcp_server_id,id"},
 	{"agent", "PRIMARY", 0, "id"},
 	{"agent", "uq_agent_scope_code", 0, "scope_kind,scope_key,code"},
-	{"agent", "uq_agent_robot", 0, "robot_user_id"},
+	{"agent", "idx_agent_robot", 1, "robot_user_id"},
 	{"agent", "idx_agent_scope", 1, "scope_kind,scope_id,deleted_at,id"},
 	{"agent", "idx_agent_catalog", 1, "agent_type,enabled,deleted_at,id"},
 	{"agent", "idx_agent_model", 1, "default_model_binding_id"},

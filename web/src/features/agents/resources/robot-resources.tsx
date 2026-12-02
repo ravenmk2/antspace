@@ -29,7 +29,7 @@ export function RobotResources({
     <div className="space-y-5">
       <Notice>
         机器人账号：{robotId}
-        。权限修改对后续执行生效，已经开始的轮次继续完成。
+        。权限和凭据由使用该账号的助手共享，权限修改对后续执行生效。
       </Notice>
       <div className="flex gap-2">
         {(

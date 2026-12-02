@@ -94,6 +94,10 @@ func agentQuery(c *gin.Context, extra ...string) (agents.Query, bool) {
 		value := raw[0] == "true"
 		q.Enabled = &value
 	}
+	q.RobotUserID, ok = agentQueryID(c, values, "robot_user_id")
+	if !ok {
+		return q, false
+	}
 	q.ProjectID, ok = agentQueryID(c, values, "project_id")
 	return q, ok
 }
@@ -190,7 +194,7 @@ func registerAgents(api *gin.RouterGroup, o Options) {
 		return s.GetCatalog(c.Request.Context(), rawSession(c), id)
 	}))
 	a.GET("/definitions", agentRead(o, func(c *gin.Context) (*agents.Result, error) {
-		q, ok := agentQuery(c, "agent_type", "enabled", "scope_kind", "project_id")
+		q, ok := agentQuery(c, "agent_type", "enabled", "scope_kind", "project_id", "robot_user_id")
 		if !ok {
 			return nil, nil
 		}

@@ -21,7 +21,7 @@ type agentsTx struct {
 
 func (t *identityTx) Agents() a.Repository { return &agentsTx{t.ctx, t.tx} }
 
-const agentDefinitionColumns = "agent.id,agent.code,agent.name,agent.description,agent.greeting,agent.agent_type,agent.executor_kind,agent.use_policy,agent.scope_kind,agent.scope_id,agent.robot_user_id,agent.enabled,agent.system_prompt,agent.config_schema_version,agent.default_model_binding_id,agent.runtime_policy,agent.config_version,agent.row_version,agent.created_by_user_id,agent.created_at,agent.updated_at,agent.deleted_at,(SELECT b.pool_capacity FROM cloud_computer_spec_binding b WHERE b.robot_user_id=agent.robot_user_id) AS pool_capacity"
+const agentDefinitionColumns = "agent.id,agent.code,agent.name,agent.description,agent.greeting,agent.agent_type,agent.executor_kind,agent.use_policy,agent.scope_kind,agent.scope_id,agent.robot_user_id,agent.enabled,agent.system_prompt,agent.config_schema_version,agent.default_model_binding_id,agent.runtime_policy,agent.config_version,agent.row_version,agent.created_by_user_id,agent.created_at,agent.updated_at,agent.deleted_at,(SELECT b.pool_capacity FROM cloud_computer_spec_binding b WHERE b.agent_id=agent.id) AS pool_capacity"
 const agentModelBindingColumns = "id,agent_id,model_definition_id,thinking_options,COALESCE(default_thinking,'') AS default_thinking,generation_parameters,sort_order,created_at,updated_at,removed_at"
 
 func (t *agentsTx) DefinitionByPath(project uint64, path resourcecode.Locator) (*a.Definition, error) {
@@ -101,6 +101,10 @@ func (t *agentsTx) Definitions(q a.Query) ([]a.Definition, int, error) {
 		conditions = append(conditions, "(name LIKE ? ESCAPE '!' OR description LIKE ? ESCAPE '!')")
 		pattern := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(q.Q) + "%"
 		args = append(args, pattern, pattern)
+	}
+	if q.RobotUserID != 0 {
+		conditions = append(conditions, "robot_user_id=?")
+		args = append(args, q.RobotUserID)
 	}
 	if q.Mode != "" {
 		conditions = append(conditions, "agent_type=?")

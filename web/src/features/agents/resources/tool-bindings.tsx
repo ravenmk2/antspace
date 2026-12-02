@@ -220,7 +220,7 @@ function ToolBindingsForm({
         </div>
         {mode === "service" && (
           <Notice>
-            服务型使用专属机器人执行预授权动作，不支持人工批准。提问结束本轮，补充信息后开启新轮次。
+            服务型使用机器人执行预授权动作，不支持人工批准。提问结束本轮，补充信息后开启新轮次。
           </Notice>
         )}
         {save.recovery}

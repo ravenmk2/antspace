@@ -71,6 +71,27 @@ func agentRobotIdentity(t *testing.T, f *agentIntegrationFixture) {
 	if otherID == nil || *otherID == robot.ID || countRobots() != initial+2 {
 		t.Fatal("same-name assistants must own distinct robot accounts")
 	}
+	chat.Code, chat.RobotUserID, chat.PoolCapacity = cryptox.ID(), &robot.ID, new(3)
+	shared, err := svc.CreateDefinition(ctx, raw, cryptox.ID(), chat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := shared.Data.(*a.Definition)
+	if *peer.RobotUserID != robot.ID || *peer.PoolCapacity != 3 || countRobots() != initial+2 {
+		t.Fatal("existing robot was not reused with a separate pool")
+	}
+	account, _, err := f.Identity.User(ctx, raw, robot.ID)
+	if err != nil || account.BoundAgentCount != 2 || account.ManagedAgentID != nil {
+		t.Fatal("invalid shared robot projection", err)
+	}
+	filtered, err := svc.ListDefinitions(ctx, raw, a.Query{RobotUserID: robot.ID, Page: 1, PageSize: 10})
+	if err != nil || filtered.Pagination.Total != 2 {
+		t.Fatal("invalid robot filter", err)
+	}
+	chat.Code, chat.RobotUserID = cryptox.ID(), &actor.User.ID
+	if _, err = svc.CreateDefinition(ctx, raw, cryptox.ID(), chat); err == nil {
+		t.Fatal("human accepted as robot")
+	}
 	var passwords int
 	if err = f.Store.db.GetContext(ctx, &passwords, "SELECT COUNT(*) FROM user_password WHERE user_id=?", robot.ID); err != nil || passwords != 0 {
 		t.Fatalf("robot received login credentials: %d %v", passwords, err)
@@ -148,6 +169,14 @@ func agentRobotIdentity(t *testing.T, f *agentIntegrationFixture) {
 	}
 	if _, err = svc.DeleteDefinition(ctx, raw, agent.ID, updated.Tag, cryptox.ID()); err != nil {
 		t.Fatal(err)
+	}
+	account, _, err = f.Identity.User(ctx, raw, robot.ID)
+	if err != nil || account.BoundAgentCount != 1 || account.ManagedAgentID == nil || *account.ManagedAgentID != peer.ID {
+		t.Fatal("deleted assistant still counted", err)
+	}
+	remaining, err := svc.GetDefinition(ctx, raw, peer.ID)
+	if err != nil || *remaining.Data.(*a.Definition).PoolCapacity != 3 {
+		t.Fatal("removing assistant changed peer pool", err)
 	}
 	var retained bool
 	if err = f.Store.db.GetContext(ctx, &retained, "SELECT EXISTS(SELECT 1 FROM agent a JOIN `user` u ON u.id=a.robot_user_id WHERE a.id=? AND a.deleted_at IS NOT NULL AND u.deleted_at IS NULL AND u.status='active' AND a.robot_user_id=?)", agent.ID, robot.ID); err != nil || !retained {

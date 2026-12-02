@@ -45,7 +45,6 @@ func (t *identityTx) ConnectionGranted(id uint64, scope i.CredentialOwnership, a
 }
 
 // Membership yields personal credential visibility for humans and robots.
-// Existing active Agent scope grants remain compatible; admin editors convey no authority.
 func (t *identityTx) ConnectionUserScopes(uid uint64) ([]i.CredentialOwnership, error) {
 	rows := []i.CredentialOwnership{}
 	err := t.tx.SelectContext(t.ctx, &rows, `
@@ -59,9 +58,6 @@ func (t *identityTx) ConnectionUserScopes(uid uint64) ([]i.CredentialOwnership, 
                     JOIN team_member m ON m.team_id=tm.id AND m.user_id=u.id WHERE pt.project_id=p.id))
         UNION
         SELECT 'team', tm.id FROM team tm JOIN team_member m ON m.team_id=tm.id JOIN user u ON u.id=m.user_id
-            WHERE u.id=? AND u.deleted_at IS NULL AND u.account_type IN ('human','robot') AND tm.dissolved_at IS NULL
-        UNION
-        SELECT a.scope_kind, COALESCE(a.scope_id,0) FROM agent a JOIN user u ON u.id=a.robot_user_id
-            WHERE u.id=? AND u.deleted_at IS NULL AND u.account_type='robot' AND a.deleted_at IS NULL`, uid, uid, uid, uid)
+            WHERE u.id=? AND u.deleted_at IS NULL AND u.account_type IN ('human','robot') AND tm.dissolved_at IS NULL`, uid, uid, uid)
 	return rows, err
 }
