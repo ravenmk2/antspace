@@ -43,7 +43,7 @@ func (f *Failure) Content() string {
 	case DefinitionChanged:
 		message = "The AntSpace Platform API definition has changed. Start a new turn to use the updated definition."
 	case GrantIncompatible:
-		message = "此 GitLab API 的授权仍限制旧字段 project_repo_id。请将对应仓库的限制更新为 conn_id 和 repo。"
+		message = "此 GitLab API 的授权仍引用已移除的字段。请更新该操作的参数限制。"
 	}
 	data, _ := json.Marshal(struct {
 		Error   *Failure `json:"error"`
@@ -204,12 +204,28 @@ func grantSchema(grant agentcore.PAPIGrant) (json.RawMessage, *inputSchema, erro
 		return nil, nil, nil
 	}
 	restriction, err := compileSchema(constraints.ArgsSchema)
+	if err != nil {
+		return nil, nil, err
+	}
 	// An optional property restriction would otherwise silently stop applying
 	// when the operation no longer accepts that property.
-	if err == nil && strings.HasPrefix(grant.Code, "gitlab.") && (restriction.props["project_repo_id"] != nil || slices.Contains(restriction.required, "project_repo_id")) {
-		return nil, nil, &Failure{Code: GrantIncompatible}
+	references := func(field string) bool {
+		return restriction.props[field] != nil || slices.Contains(restriction.required, field)
 	}
-	return constraints.ArgsSchema, restriction, err
+	if strings.HasPrefix(grant.Code, "gitlab.") && references("project_repo_id") {
+		return nil, nil, &Failure{Code: GrantIncompatible, Field: "/project_repo_id"}
+	}
+	if grant.Code == "gitlab.mr.merge" && references("review_token") {
+		return nil, nil, &Failure{Code: GrantIncompatible, Field: "/review_token"}
+	}
+	// SHA used to be required by the operation. Keep SHA-scoped grants
+	// scoped to a commit even when GitLab allows merging without a SHA.
+	if grant.Code == "gitlab.mr.merge" && restriction.props["sha"] != nil && !slices.Contains(restriction.required, "sha") {
+		restriction.required = append(restriction.required, "sha")
+		raw, err := json.Marshal(map[string][]json.RawMessage{"allOf": {constraints.ArgsSchema, json.RawMessage(`{"required":["sha"]}`)}})
+		return raw, restriction, err
+	}
+	return constraints.ArgsSchema, restriction, nil
 }
 
 func (op *Operation) describe(grant agentcore.PAPIGrant) (json.RawMessage, error) {

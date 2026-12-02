@@ -36,9 +36,6 @@ func gitLabHandler[Args, Result any](s *integrations.Service, resource integrati
 		if err != nil {
 			return nil, err
 		}
-		if resource == integrations.GitLabMergeRequests && x.Authorization.AccountType == "robot" {
-			client.BindReview(x, id, s.ETag)
-		}
 		result, err := run(client, ctx, args)
 		if err != nil {
 			return nil, err
@@ -57,7 +54,6 @@ type gitLabMRUpdateArgs struct {
 }
 
 type gitLabMRMergeArgs struct {
-	ReviewToken string `json:"review_token"`
 	gitLabMRTarget
 	SHA                string `json:"sha"`
 	Squash             *bool  `json:"squash"`
@@ -79,7 +75,7 @@ func gitLabMROperations(s *integrations.Service) papi.GitLabMROperations {
 		}),
 		Merge: gitLabHandler(s, integrations.GitLabMergeRequests, func(g *integrations.GitLabClient, ctx context.Context, in gitLabMRMergeArgs) (integrations.GitLabMR, error) {
 			return g.Merge(ctx, in.IID, integrations.GitLabMRMerge{
-				ReviewToken: in.ReviewToken, SHA: in.SHA, Squash: in.Squash, RemoveSourceBranch: in.RemoveSourceBranch,
+				SHA: in.SHA, Squash: in.Squash, RemoveSourceBranch: in.RemoveSourceBranch,
 			})
 		}),
 	}

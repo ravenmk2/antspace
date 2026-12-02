@@ -2,17 +2,13 @@ package integrations
 
 import (
 	"context"
-	"crypto/hmac"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
-
-	"github.com/ravenmk2/antspace/internal/agentcore"
 )
 
 type GitLabMRFields struct {
@@ -38,8 +34,7 @@ type GitLabMRUpdate struct {
 }
 
 type GitLabMRMerge struct {
-	ReviewToken        string `json:"-"`
-	SHA                string `json:"sha"`
+	SHA                string `json:"sha,omitempty"`
 	Squash             *bool  `json:"squash,omitempty"`
 	RemoveSourceBranch *bool  `json:"should_remove_source_branch,omitempty"`
 }
@@ -196,18 +191,10 @@ type MRDiffFile struct {
 }
 
 type MRDiff struct {
-	SHA         string       `json:"head_commit_sha"`
-	State       string       `json:"state"`
-	RealSize    string       `json:"real_size"`
-	ReviewToken string       `json:"review_token,omitempty"`
-	Files       []MRDiffFile `json:"diffs"`
-}
-
-// BindReview ties a diff read to this execution's robot and conversation.
-func (g *GitLabClient) BindReview(x agentcore.ExecutionContext, connID uint64, sign func(string) string) {
-	g.reviewToken = func(iid uint64, sha, branch string) string {
-		return sign(fmt.Sprintf("mr-review/v2/%d/%d/%d/%d/%s/%d/%s/%s", x.ContentSessionID, x.AgentID, x.Authorization.AccountID, connID, g.projectID, iid, sha, branch))
-	}
+	SHA      string       `json:"head_commit_sha"`
+	State    string       `json:"state"`
+	RealSize string       `json:"real_size"`
+	Files    []MRDiffFile `json:"diffs"`
 }
 
 func (g *GitLabClient) Diff(ctx context.Context, iid uint64) (MRDiff, error) {
@@ -239,11 +226,7 @@ func (g *GitLabClient) Diff(ctx context.Context, iid uint64) (MRDiff, error) {
 	if version.ID != versions[0].ID || version.SHA != mr.SHA {
 		return MRDiff{}, mrError("DIFF_NOT_READY", "MR 差异尚未对应当前提交，请稍后重新读取。")
 	}
-	result := MRDiff{SHA: version.SHA, State: version.State, RealSize: version.RealSize, Files: version.Files}
-	if g.reviewToken != nil {
-		result.ReviewToken = g.reviewToken(iid, version.SHA, mr.TargetBranch)
-	}
-	return result, nil
+	return MRDiff{SHA: version.SHA, State: version.State, RealSize: version.RealSize, Files: version.Files}, nil
 }
 
 func (g *GitLabClient) Update(ctx context.Context, iid uint64, input GitLabMRUpdate) (GitLabMR, error) {
@@ -260,18 +243,13 @@ func (g *GitLabClient) Update(ctx context.Context, iid uint64, input GitLabMRUpd
 }
 
 func (g *GitLabClient) Merge(ctx context.Context, iid uint64, input GitLabMRMerge) (GitLabMR, error) {
-	if _, err := hex.DecodeString(input.SHA); err != nil || (len(input.SHA) != 40 && len(input.SHA) != 64) {
-		return GitLabMR{}, mrError("INVALID_ARGUMENTS", "请提供已确认的完整源分支提交 SHA。")
-	}
-	mr, err := g.Get(ctx, iid)
-	if err != nil {
-		return GitLabMR{}, err
-	}
-	if g.reviewToken != nil {
-		expected := g.reviewToken(iid, input.SHA, mr.TargetBranch)
-		if expected == "" || mr.SHA != input.SHA || !hmac.Equal([]byte(expected), []byte(input.ReviewToken)) {
-			return GitLabMR{}, mrError("REVIEW_REQUIRED", "请在当前会话读取并审查此 MR 当前提交的差异。")
+	if input.SHA != "" {
+		if _, err := hex.DecodeString(input.SHA); err != nil || (len(input.SHA) != 40 && len(input.SHA) != 64) {
+			return GitLabMR{}, mrError("INVALID_ARGUMENTS", "请提供完整的源分支提交 SHA。")
 		}
+	}
+	if _, err := g.Get(ctx, iid); err != nil {
+		return GitLabMR{}, err
 	}
 	out, err := g.write(ctx, http.MethodPut, mrPath(iid)+"/merge", http.StatusOK, iid, input)
 	if err == nil && out.State != "merged" {

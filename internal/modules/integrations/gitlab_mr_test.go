@@ -10,8 +10,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-
-	"github.com/ravenmk2/antspace/internal/agentcore"
 )
 
 const mrTestPath = "/gitlab/api/v4/projects/97/merge_requests"
@@ -91,71 +89,27 @@ func TestGitLabMRWriteRequests(t *testing.T) {
 	}
 }
 
-func TestGitLabMRRobotReview(t *testing.T) {
-	var changed atomic.Bool
+func TestGitLabMRMergeWithoutSHA(t *testing.T) {
 	var writes atomic.Int32
-	server := gitLabTestServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.EscapedPath() == "/gitlab/api/v4/projects/engineering%2Fplatform%2Fservice" {
-			_, _ = io.WriteString(w, `{"id":97,"path_with_namespace":"engineering/platform/service"}`)
-			return
-		}
-		sha := mrTestSHA
-		if changed.Load() {
-			sha = strings.Repeat("a", 40)
-		}
-		switch strings.TrimPrefix(r.URL.Path, mrTestPath) {
-		case "/14":
-			_, _ = io.WriteString(w, strings.Replace(mrTestResponse, `"iid":14`, `"sha":"`+sha+`","target_branch":"main","iid":14`, 1))
-		case "/14/versions":
-			_, _ = io.WriteString(w, `[{"id":8,"head_commit_sha":"`+sha+`"}]`)
-		case "/14/versions/8":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id": 8, "state": "collected", "real_size": "1", "head_commit_sha": sha,
-				"diffs": []MRDiffFile{{OldPath: "Dockerfile", NewPath: "Dockerfile", NewMode: "100644", NewFile: true}},
-			})
-		case "/14/merge":
-			var body map[string]any
-			if r.Method != http.MethodPut || json.NewDecoder(r.Body).Decode(&body) != nil || body["sha"] != sha || body["review_token"] != nil {
-				t.Error("unexpected merge request")
+	g := mrTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == mrTestPath+"/14":
+			_, _ = io.WriteString(w, mrTestResponse)
+		case r.Method == http.MethodPut && r.URL.Path == mrTestPath+"/14/merge":
+			var body map[string]json.RawMessage
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body == nil || len(body) != 0 {
+				t.Errorf("expected empty merge payload, got %v (%v)", body, err)
 			}
 			writes.Add(1)
 			_, _ = io.WriteString(w, strings.Replace(mrTestResponse, "opened", "merged", 1))
 		default:
-			t.Errorf("unexpected path %s", r.URL.Path)
+			t.Errorf("unexpected GitLab request: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
 		}
 	})
-	byPath := gitLabTestTarget(t, server, GitLabMergeRequests, "engineering/platform/service")
-	g := gitLabTestTarget(t, server, GitLabMergeRequests, "97")
-	x := agentcore.ExecutionContext{ContentSessionID: 1, AgentID: 2, Authorization: agentcore.Authorization{AccountID: 3}}
-	sign := func(input string) string { return input }
-	g.BindReview(x, 5, sign)
-	byPath.BindReview(x, 5, sign)
-	ctx := t.Context()
-	_, err := g.Merge(ctx, 14, GitLabMRMerge{SHA: mrTestSHA})
-	requireMRFailure(t, err, "REVIEW_REQUIRED", false)
-	diff, err := byPath.Diff(ctx, 14)
-	if err != nil || diff.ReviewToken == "" || len(diff.Files) != 1 || !diff.Files[0].NewFile || diff.Files[0].Diff != "" {
-		t.Fatal(diff, err)
-	}
-	changed.Store(true)
-	for _, sha := range []string{mrTestSHA, strings.Repeat("a", 40)} {
-		_, err = g.Merge(ctx, 14, GitLabMRMerge{SHA: sha, ReviewToken: diff.ReviewToken})
-		requireMRFailure(t, err, "REVIEW_REQUIRED", false)
-	}
-	if writes.Load() != 0 {
-		t.Fatal("merged before fresh review")
-	}
-	fresh, err := byPath.Diff(ctx, 14)
-	if err != nil {
-		t.Fatal(err)
-	}
-	g.BindReview(x, 6, sign)
-	_, err = g.Merge(ctx, 14, GitLabMRMerge{SHA: fresh.SHA, ReviewToken: fresh.ReviewToken})
-	requireMRFailure(t, err, "REVIEW_REQUIRED", false)
-	g.BindReview(x, 5, sign)
-	_, err = g.Merge(ctx, 14, GitLabMRMerge{SHA: fresh.SHA, ReviewToken: fresh.ReviewToken})
-	if err != nil || writes.Load() != 1 {
-		t.Fatal("fresh review merge", err)
+	mr, err := g.Merge(t.Context(), 14, GitLabMRMerge{})
+	if err != nil || mr.State != "merged" || writes.Load() != 1 {
+		t.Fatal(mr, err, writes.Load())
 	}
 }
 
@@ -200,13 +154,12 @@ func TestGitLabMRDiffReturnsGitLabFileStatus(t *testing.T) {
 					t.Errorf("unexpected path %s", r.URL.Path)
 				}
 			})
-			g.BindReview(agentcore.ExecutionContext{}, 5, func(input string) string { return input })
 			diff, err := g.Diff(t.Context(), 14)
 			if tc.errorCode != "" {
 				requireMRFailure(t, err, tc.errorCode, false)
 				return
 			}
-			if err != nil || diff.SHA != mrTestSHA || diff.ReviewToken == "" || diff.State != tc.state || diff.RealSize != tc.size || diff.Files == nil || !slices.Equal(diff.Files, tc.files) {
+			if err != nil || diff.SHA != mrTestSHA || diff.State != tc.state || diff.RealSize != tc.size || diff.Files == nil || !slices.Equal(diff.Files, tc.files) {
 				t.Fatalf("unexpected diff: %+v, %v", diff, err)
 			}
 		})

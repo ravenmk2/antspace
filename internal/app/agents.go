@@ -73,7 +73,7 @@ func newAgentApplication(dataDir string, installer *install.Service, accounts *i
 	sandboxes.VerifyEnvironment = sandboxes.VerifyWorkspaceEnvironment
 	sandboxes.ExecutionReconciler = sandboxes.ReconcileExecutions
 	service.Sandboxes = sandboxes
-	gitAPIs := &gitPlatformAPI{sandbox: sandboxes, integrations: &integrations.Service{Store: store, ETag: installer.IntegrationETag, CredentialCipher: installer.CredentialSecret, Cipher: installer.IntegrationSecret}}
+	gitAPIs := &gitPlatformAPI{sandbox: sandboxes, integrations: &integrations.Service{Store: store, CredentialCipher: installer.CredentialSecret, Cipher: installer.IntegrationSecret}}
 	robotAPI := &agentDingTalk{service: &dingtalk.Service{Store: store, Cipher: installer.DingTalkSecret}}
 	service.PAPI, err = papi.NewWithOperations(papi.GitOperations{
 		List: gitAPIs.list, Init: gitAPIs.initRepo, Ensure: gitAPIs.ensure,

@@ -47,7 +47,7 @@ func TestPlatformAPIsUseGrantedOperationAndOriginalCall(t *testing.T) {
 		{"gitlab.mr.get", `{"conn_id":"17","repo":"engineering/platform/service","iid":2}`, "read", false},
 		{"gitlab.mr.diff", `{"conn_id":"17","repo":"97","iid":2}`, "read", false},
 		{"gitlab.mr.update", `{"conn_id":"17","repo":"engineering/platform/service","iid":2,"description":""}`, "write", false},
-		{"gitlab.mr.merge", `{"conn_id":"17","repo":"engineering/platform/service","iid":2,"sha":"0123456789abcdef0123456789abcdef01234567"}`, "write", false},
+		{"gitlab.mr.merge", `{"conn_id":"17","repo":"engineering/platform/service","iid":2}`, "write", false},
 	} {
 		op := r.Operation(test.code)
 		if op == nil || op.Effect != test.effect || op.RequiresSandbox() != test.sandbox {
@@ -90,7 +90,7 @@ func TestGitLabRepositoryArgumentsAndGrants(t *testing.T) {
 			t.Fatal(code)
 		}
 		x := agentcore.ExecutionContext{PAPIGrants: []agentcore.PAPIGrant{grant}}
-		_, err := r.Prepare(t.Context(), x, CallTool, `{"api":"gitlab.branch.list","args":`+args+`}`)
+		_, err := r.Prepare(t.Context(), x, CallTool, `{"api":"`+code+`","args":`+args+`}`)
 		return err
 	}
 	for _, args := range []string{`{"project_repo_id":"7"}`, `{"conn_id":"2"}`, `{"repo":"97"}`, `{"conn_id":"2","repo":97}`, `{"conn_id":"2","repo":"97","project_repo_id":"7"}`} {
@@ -113,6 +113,22 @@ func TestGitLabRepositoryArgumentsAndGrants(t *testing.T) {
 	}
 	if err := call(`{"conn_id":"2","repo":"98"}`, constraints); err == nil {
 		t.Fatal("accepted another repository")
+	}
+	code = "gitlab.mr.merge"
+	if err := call(`{"conn_id":"2","repo":"97","iid":1,"review_token":"old"}`, "{}"); !errors.As(err, &failure) || failure.Code != InvalidArguments {
+		t.Fatalf("retired merge argument: %v", err)
+	}
+	legacy = `{"args_schema":{"properties":{"review_token":{"enum":["old"]}}}}`
+	if err := call(`{"conn_id":"2","repo":"97","iid":1}`, legacy); !errors.As(err, &failure) || failure.Code != GrantIncompatible {
+		t.Fatalf("retired merge restriction: %v", err)
+	}
+	sha := strings.Repeat("a", 40)
+	scoped := `{"args_schema":{"properties":{"sha":{"enum":["` + sha + `"]}}}}`
+	if err := call(`{"conn_id":"2","repo":"97","iid":1}`, scoped); !errors.As(err, &failure) || failure.Code != InvalidArguments {
+		t.Fatalf("missing SHA on a SHA-scoped grant: %v", err)
+	}
+	if err := call(`{"conn_id":"2","repo":"97","iid":1,"sha":"`+sha+`"}`, scoped); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -28,12 +28,11 @@ const (
 )
 
 type GitLabClient struct {
-	resource    GitLabResource
-	reviewToken func(uint64, string, string) string
-	client      *http.Client
-	endpoint    string
-	projectID   string
-	token       string
+	resource  GitLabResource
+	client    *http.Client
+	endpoint  string
+	projectID string
+	token     string
 }
 
 func (s *Service) AgentGitLabClient(ctx context.Context, auth agentcore.Authorization, connID uint64, repo string, resource GitLabResource) (*GitLabClient, error) {

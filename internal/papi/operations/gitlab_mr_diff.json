@@ -35,5 +35,5 @@
     "repo": "engineering/platform/service",
     "iid": 42
   },
-  "result_description": "head_commit_sha, state, real_size, diffs and a conversation-scoped review_token for robots. The token identifies the diff read for this commit. GitLab can return empty or partial diff text."
+  "result_description": "head_commit_sha, state, real_size and diffs for the current commit. GitLab can return empty or partial diff text."
 }

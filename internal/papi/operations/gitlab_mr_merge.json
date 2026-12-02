@@ -1,8 +1,8 @@
 {
   "api_code": "gitlab.mr.merge",
   "title": "合并 GitLab 合并请求",
-  "summary": "使用已确认的源分支提交 SHA，立即合并指定 MR。",
-  "description": "Use conn_id for the GitLab connection and repo for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Only merge requests whose source and target are in this GitLab project are supported. Use the full source commit SHA you have reviewed, as returned by gitlab.mr.get. Re-read and confirm the new commit on SHA mismatch. If the outcome is unknown, read the MR before retrying. GitLab applies its own permissions and merge checks. Robot execution requires the review_token from gitlab.mr.diff for this MR and SHA. Merge only after inspecting the changes and deciding they pass review.",
+  "summary": "在 GitLab 权限和合并规则允许时，立即合并指定 MR。",
+  "description": "Use conn_id for the GitLab connection and repo for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Only merge requests whose source and target are in this GitLab project are supported. Supply sha to require the source HEAD to match that commit. GitLab can require sha through group or instance settings. GitLab enforces its permissions and merge checks. If the outcome is unknown, read the MR before retrying.",
   "effect": "write",
   "input_schema": {
     "type": "object",
@@ -32,17 +32,12 @@
       },
       "remove_source_branch": {
         "type": "boolean"
-      },
-      "review_token": {
-        "type": "string",
-        "maxLength": 128
       }
     },
     "required": [
       "conn_id",
       "repo",
-      "iid",
-      "sha"
+      "iid"
     ],
     "additionalProperties": false
   },
