@@ -14,6 +14,11 @@ import (
 
 func gitLabTestClient(t *testing.T, resource GitLabResource, handler http.HandlerFunc) *GitLabClient {
 	t.Helper()
+	return gitLabTestTarget(t, gitLabTestServer(t, handler), resource, "97")
+}
+
+func gitLabTestServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("PRIVATE-TOKEN") != "fixture" || r.Header.Get("Accept") != "application/json" {
 			t.Error("missing GitLab headers")
@@ -21,7 +26,16 @@ func gitLabTestClient(t *testing.T, resource GitLabResource, handler http.Handle
 		handler(w, r)
 	}))
 	t.Cleanup(server.Close)
-	return &GitLabClient{resource: resource, client: server.Client(), endpoint: server.URL + "/gitlab/api/v4/projects/97" + string(resource), projectID: "97", token: "fixture"}
+	return server
+}
+
+func gitLabTestTarget(t *testing.T, server *httptest.Server, resource GitLabResource, repo string) *GitLabClient {
+	t.Helper()
+	g := &GitLabClient{resource: resource, client: server.Client(), endpoint: server.URL + "/gitlab/api/v4/projects", token: "fixture"}
+	if err := g.selectProject(t.Context(), repo); err != nil {
+		t.Fatal(err)
+	}
+	return g
 }
 
 func requireRefFailure(t *testing.T, err error, code string, unknown bool) {
@@ -29,6 +43,42 @@ func requireRefFailure(t *testing.T, err error, code string, unknown bool) {
 	var failure *GitLabFailure
 	if !errors.As(err, &failure) || failure.Code != "GITLAB_REF_"+code || failure.Unknown != unknown {
 		t.Fatalf("expected %s, unknown=%v; got %v", code, unknown, err)
+	}
+}
+
+func TestGitLabProjectSelector(t *testing.T) {
+	for _, repo := range []string{"", "0", "01", "18446744073709551616", "service", "group/", "/group/service", "group//service", "group/../service", "group%2Fservice", "https://host/group/service", "group/service?x", " group/service"} {
+		g := &GitLabClient{resource: GitLabTags}
+		requireRefFailure(t, g.selectProject(t.Context(), repo), "INVALID_ARGUMENTS", false)
+	}
+	for _, tc := range []struct {
+		name, body, code string
+		status           int
+	}{
+		{"id preserved", `{"id":9223372036854775800,"path_with_namespace":"group/subgroup/service"}`, "", 200},
+		{"invalid id", `{"id":0,"path_with_namespace":"group/subgroup/service"}`, "INVALID_RESPONSE", 200},
+		{"wrong project", `{"id":97,"path_with_namespace":"other/service"}`, "INVALID_RESPONSE", 200},
+		{"invisible", "", "NOT_FOUND", 404},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := gitLabTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.EscapedPath() != "/gitlab/api/v4/projects/group%2Fsubgroup%2Fservice" {
+					t.Errorf("unexpected resolution request: %s %s", r.Method, r.URL)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			})
+			base := server.URL + "/gitlab/api/v4/projects"
+			g := &GitLabClient{resource: GitLabTags, client: server.Client(), endpoint: base, token: "fixture"}
+			err := g.selectProject(t.Context(), "group/subgroup/service")
+			if tc.code != "" {
+				requireRefFailure(t, err, tc.code, false)
+				return
+			}
+			if err != nil || g.projectID != "9223372036854775800" || g.endpoint != base+"/9223372036854775800/repository/tags" {
+				t.Fatal(g.endpoint, err)
+			}
+		})
 	}
 }
 

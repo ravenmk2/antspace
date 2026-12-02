@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/ravenmk2/antspace/internal/agentcore"
 )
 
 const ProjectAgentRequired = "PAPI_PROJECT_AGENT_REQUIRED"
+const GrantIncompatible = "PAPI_GRANT_INCOMPATIBLE"
 
 func (op *Operation) checkScope(auth agentcore.Authorization) error {
 	if op.binding.projectOnly && (auth.AgentScopeKind != "project" || auth.AgentScopeID == 0) {
@@ -40,6 +42,8 @@ func (f *Failure) Content() string {
 		message = "The AntSpace Platform API arguments did not pass validation."
 	case DefinitionChanged:
 		message = "The AntSpace Platform API definition has changed. Start a new turn to use the updated definition."
+	case GrantIncompatible:
+		message = "此 GitLab API 的授权仍限制旧字段 project_repo_id。请将对应仓库的限制更新为 conn_id 和 repo。"
 	}
 	data, _ := json.Marshal(struct {
 		Error   *Failure `json:"error"`
@@ -200,6 +204,11 @@ func grantSchema(grant agentcore.PAPIGrant) (json.RawMessage, *inputSchema, erro
 		return nil, nil, nil
 	}
 	restriction, err := compileSchema(constraints.ArgsSchema)
+	// An optional property restriction would otherwise silently stop applying
+	// when the operation no longer accepts that property.
+	if err == nil && strings.HasPrefix(grant.Code, "gitlab.") && (restriction.props["project_repo_id"] != nil || slices.Contains(restriction.required, "project_repo_id")) {
+		return nil, nil, &Failure{Code: GrantIncompatible}
+	}
 	return constraints.ArgsSchema, restriction, err
 }
 

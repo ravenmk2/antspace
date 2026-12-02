@@ -5,11 +5,14 @@ import (
 	"crypto/hmac"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/ravenmk2/antspace/internal/agentcore"
 )
 
 type GitLabMRFields struct {
@@ -201,7 +204,11 @@ type MRDiff struct {
 }
 
 // BindReview ties a diff read to this execution's robot and conversation.
-func (g *GitLabClient) BindReview(sign func(uint64, string, string) string) { g.reviewToken = sign }
+func (g *GitLabClient) BindReview(x agentcore.ExecutionContext, connID uint64, sign func(string) string) {
+	g.reviewToken = func(iid uint64, sha, branch string) string {
+		return sign(fmt.Sprintf("mr-review/v2/%d/%d/%d/%d/%s/%d/%s/%s", x.ContentSessionID, x.AgentID, x.Authorization.AccountID, connID, g.projectID, iid, sha, branch))
+	}
+}
 
 func (g *GitLabClient) Diff(ctx context.Context, iid uint64) (MRDiff, error) {
 	mr, err := g.Get(ctx, iid)

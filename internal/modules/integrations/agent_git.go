@@ -21,6 +21,7 @@ type agentRepoStore interface {
 }
 
 type AgentRepoSummary struct {
+	RepoID     string  `json:"repo_id"`
 	ID         uint64  `json:"project_repo_id,string"`
 	Connection uint64  `json:"conn_id,string"`
 	Name       string  `json:"name"`
@@ -69,18 +70,18 @@ func (s *Service) agentAccess(ctx context.Context, auth agentcore.Authorization,
 	})
 }
 
-func agentProjectAccess(tx identity.Tx, user *identity.User, auth agentcore.Authorization, pid uint64) error {
-	if pid == 0 || !auth.Allows("project", agentcore.ID(pid), "member") {
+func agentCollaborationAccess(tx identity.Tx, user *identity.User, auth agentcore.Authorization, kind c.Kind, id uint64) error {
+	if id == 0 || !auth.Allows(string(kind), agentcore.ID(id), "member") {
 		return fail()
 	}
 	cr, ok := tx.(c.Repository)
 	if !ok {
 		return integrity()
 	}
-	if err := cr.LockCollaboration(c.Project, pid, 0); err != nil {
+	if err := cr.LockCollaboration(kind, id, 0); err != nil {
 		return err
 	}
-	p, err := cr.Resource(c.Project, pid, user.ID)
+	p, err := cr.Resource(kind, id, user.ID)
 	if err != nil {
 		return err
 	}
@@ -103,7 +104,7 @@ func (s *Service) AgentRepoList(ctx context.Context, auth agentcore.Authorizatio
 		if err != nil {
 			return err
 		}
-		if err = agentProjectAccess(tx, user, auth, pid); err != nil {
+		if err = agentCollaborationAccess(tx, user, auth, c.Project, pid); err != nil {
 			return err
 		}
 		page, err := r.ProjectRepos(pid, q)
@@ -112,7 +113,7 @@ func (s *Service) AgentRepoList(ctx context.Context, auth agentcore.Authorizatio
 		}
 		out = AgentRepoPage{Items: make([]AgentRepoSummary, 0, len(page.Items)), Page: q.Page, Size: q.Size, Total: page.Total}
 		for _, v := range page.Items {
-			out.Items = append(out.Items, AgentRepoSummary{ID: v.ID, Connection: v.ConnectionID, Name: v.Name, FullPath: v.FullPath, Branch: v.Branch, Enabled: v.ConnectionEnabled})
+			out.Items = append(out.Items, AgentRepoSummary{ID: v.ID, RepoID: v.RepoID, Connection: v.ConnectionID, Name: v.Name, FullPath: v.FullPath, Branch: v.Branch, Enabled: v.ConnectionEnabled})
 		}
 		return nil
 	})
@@ -180,7 +181,7 @@ func agentRepoConnection(tx identity.Tx, user *identity.User, r Repository, auth
 	if err != nil {
 		return nil, nil, err
 	}
-	if err = agentProjectAccess(tx, user, auth, pid); err != nil {
+	if err = agentCollaborationAccess(tx, user, auth, c.Project, pid); err != nil {
 		return nil, nil, err
 	}
 	row, err := pr.ProjectRepo(pid, id)

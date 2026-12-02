@@ -11,10 +11,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/ravenmk2/antspace/internal/agentcore"
 	c "github.com/ravenmk2/antspace/internal/modules/collaboration"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
+	"github.com/ravenmk2/antspace/internal/platform/httpx"
 )
 
 type GitLabResource string
@@ -34,15 +36,48 @@ type GitLabClient struct {
 	token       string
 }
 
-func (s *Service) AgentGitLabClient(ctx context.Context, auth agentcore.Authorization, id uint64, resource GitLabResource) (*GitLabClient, error) {
+func (s *Service) AgentGitLabClient(ctx context.Context, auth agentcore.Authorization, connID uint64, repo string, resource GitLabResource) (*GitLabClient, error) {
 	var client *GitLabClient
 	err := s.agentAccess(ctx, auth, func(tx identity.Tx, user *identity.User, r Repository) error {
-		row, conn, err := agentRepoConnection(tx, user, r, auth, id)
+		scope := CredentialOwnership{Type: auth.AgentScopeKind, Owner: uint64(auth.AgentScopeID)}
+		switch scope.Type {
+		case "team", "project":
+			if err := agentCollaborationAccess(tx, user, auth, c.Kind(scope.Type), scope.Owner); err != nil {
+				return err
+			}
+		case "platform":
+			if scope.Owner != 0 {
+				return fail()
+			}
+		default:
+			return fail()
+		}
+		conn, err := r.Connection(connID)
 		if err != nil {
 			return err
 		}
-		if _, err = c.ID(row.RepoID); err != nil {
-			return integrity()
+		if conn == nil || conn.Type != "gitlab" {
+			return fail()
+		}
+		allowed, err := ConnectionAllowed(r, conn, scope)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return fail()
+		}
+		// A platform assistant still acts with its execution account's connection access.
+		if scope.Type == "platform" {
+			allowed, err = userConnectionAllowed(r, conn, user.ID)
+			if err != nil {
+				return err
+			}
+			if !allowed {
+				return fail()
+			}
+		}
+		if !conn.Enabled {
+			return httpx.E(409, "RESOURCE_DISABLED", "服务连接已停用")
 		}
 		snap, err := s.preferredRepoSnapshot(r, conn, true, CredentialOwnership{Type: "user", Owner: user.ID})
 		if err != nil {
@@ -63,13 +98,51 @@ func (s *Service) AgentGitLabClient(ctx context.Context, auth agentcore.Authoriz
 				Timeout:       10 * time.Second,
 				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 			},
-			endpoint:  strings.TrimRight(base.String(), "/") + "/api/v4/projects/" + row.RepoID + string(resource),
-			projectID: row.RepoID,
-			token:     snap.Token,
+			endpoint: strings.TrimRight(base.String(), "/") + "/api/v4/projects",
+			token:    snap.Token,
 		}
 		return nil
 	})
-	return client, err
+	if err != nil {
+		return nil, err
+	}
+	// Resolve outside the transaction. All subsequent operations use the pinned numeric ID.
+	if err := client.selectProject(ctx, repo); err != nil {
+		return nil, err
+	}
+	return client, nil
+}
+
+func validGitLabProjectPath(path string) bool {
+	if !validRepoText(path, 2048) || !strings.Contains(path, "/") || strings.ContainsAny(path, "%?#:\\") || strings.ContainsFunc(path, unicode.IsSpace) {
+		return false
+	}
+	for part := range strings.SplitSeq(path, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func (g *GitLabClient) selectProject(ctx context.Context, repo string) error {
+	id := repo
+	if _, err := c.ID(id); err != nil {
+		if !validGitLabProjectPath(repo) {
+			return g.failure("INVALID_ARGUMENTS", "repo 需要是 GitLab 数字项目 ID 或未编码的完整命名空间路径。")
+		}
+		var project gitLabRepo
+		if _, err := g.request(ctx, http.MethodGet, "/"+url.PathEscape(repo), nil, http.StatusOK, nil, &project); err != nil {
+			return err
+		}
+		id = project.ID.String()
+		if _, err := c.ID(id); err != nil || !strings.EqualFold(project.Path, repo) {
+			return g.invalidResponse()
+		}
+	}
+	g.projectID = id
+	g.endpoint += "/" + id + string(g.resource)
+	return nil
 }
 
 type GitLabFailure struct {

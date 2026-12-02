@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 
 	"github.com/ravenmk2/antspace/internal/agentcore"
 	"github.com/ravenmk2/antspace/internal/modules/collaboration"
@@ -19,10 +18,11 @@ func gitLabHandler[Args, Result any](s *integrations.Service, resource integrati
 		if json.Unmarshal(raw, &input) != nil {
 			return nil, &papi.Failure{Code: papi.InvalidArguments}
 		}
-		projectRepoID, _ := input["project_repo_id"].(string)
-		id, err := collaboration.ID(projectRepoID)
+		connID, _ := input["conn_id"].(string)
+		repo, _ := input["repo"].(string)
+		id, err := collaboration.ID(connID)
 		if err != nil {
-			return nil, &papi.Failure{Code: papi.InvalidArguments, Field: "/project_repo_id", Constraint: "positiveDecimalID"}
+			return nil, &papi.Failure{Code: papi.InvalidArguments, Field: "/conn_id", Constraint: "positiveDecimalID"}
 		}
 		normalized, err := json.Marshal(input)
 		if err != nil {
@@ -32,14 +32,12 @@ func gitLabHandler[Args, Result any](s *integrations.Service, resource integrati
 		if json.Unmarshal(normalized, &args) != nil {
 			return nil, &papi.Failure{Code: papi.InvalidArguments}
 		}
-		client, err := s.AgentGitLabClient(ctx, x.Authorization, id, resource)
+		client, err := s.AgentGitLabClient(ctx, x.Authorization, id, repo, resource)
 		if err != nil {
 			return nil, err
 		}
 		if resource == integrations.GitLabMergeRequests && x.Authorization.AccountType == "robot" {
-			client.BindReview(func(iid uint64, sha, branch string) string {
-				return s.ETag(fmt.Sprintf("mr-review/%d/%d/%d/%d/%d/%s/%s", x.ContentSessionID, x.AgentID, x.Authorization.AccountID, id, iid, sha, branch))
-			})
+			client.BindReview(x, id, s.ETag)
 		}
 		result, err := run(client, ctx, args)
 		if err != nil {

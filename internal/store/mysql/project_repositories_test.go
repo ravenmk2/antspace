@@ -20,7 +20,7 @@ import (
 const repositoryTestProjectCode = "292001"
 
 // Return a check to repeat after the existing fixture unlinks the repository.
-func verifyAgentRepositoryAccess(t *testing.T, db *Store, user, project, connection, repository string) func() {
+func verifyAgentRepositoryAccess(t *testing.T, db *Store, user, project, otherProject, connection, repository string) func() {
 	t.Helper()
 	id := func(value string) uint64 {
 		v, err := strconv.ParseUint(value, 10, 64)
@@ -46,7 +46,7 @@ func verifyAgentRepositoryAccess(t *testing.T, db *Store, user, project, connect
 	checkCode(err, "NOT_FOUND")
 	auth.Grants = []agentcore.ResourceGrant{{Kind: "project", ID: agentcore.ID(id(project)), Role: "member"}}
 	page, err := svc.AgentRepoList(t.Context(), auth, repositoryTestProjectCode, query)
-	if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != id(repository) || page.Items[0].Connection != id(connection) {
+	if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != id(repository) || page.Items[0].Connection != id(connection) || page.Items[0].RepoID != "123" || page.Items[0].FullPath != "engineering/remote-service" {
 		t.Fatalf("repository page: %+v, %v", page, err)
 	}
 	for _, code := range []string{project, "missing-project-code"} {
@@ -57,9 +57,19 @@ func verifyAgentRepositoryAccess(t *testing.T, db *Store, user, project, connect
 	checkCode(err, "VALIDATION_FAILED")
 	_, err = svc.AgentGitCredential(t.Context(), auth, id(connection), true)
 	checkCode(err, "PERSONAL_PREFERRED_REQUIRED") // A project credential is configured.
+	// Both projects are accessible to the same user. Only one can use this connection.
+	otherScope := agentcore.ID(id(otherProject))
+	auth.AgentScopeKind, auth.AgentScopeID = "project", otherScope
+	auth.Grants = append(auth.Grants, agentcore.ResourceGrant{Kind: "project", ID: otherScope, Role: "member"})
+	_, err = svc.AgentGitLabClient(t.Context(), auth, id(connection), "123", integrations.GitLabTags)
+	checkCode(err, "NOT_FOUND")
+	auth.AgentScopeID = agentcore.ID(id(project))
 	return func() {
 		_, err := svc.AgentGitRemote(t.Context(), auth, id(repository))
 		checkCode(err, "NOT_FOUND")
+		// Resolving an unlinked GitLab target reaches personal credential selection.
+		_, err = svc.AgentGitLabClient(t.Context(), auth, id(connection), "engineering/remote-service", integrations.GitLabBranches)
+		checkCode(err, "PERSONAL_PREFERRED_REQUIRED")
 	}
 }
 
@@ -156,7 +166,8 @@ func verifyProjectRepositories(t *testing.T, db *Store, admin, member, other *ap
 	if strings.Contains(fmt.Sprint(diagnostic), "credential_id") {
 		t.Fatal("diagnostic leaked credential ID")
 	}
-	requireUnlinked := verifyAgentRepositoryAccess(t, db, memberID, pid, cid, linkedItem["id"].(string))
+	otherProject := testData(admin.call(t, "POST", "/projects", map[string]any{"code": "repo-connection-scope", "name": "仓库连接范围", "admin_user_ids": []string{memberID}}, 201, nil))
+	requireUnlinked := verifyAgentRepositoryAccess(t, db, memberID, pid, otherProject["id"].(string), cid, linkedItem["id"].(string))
 	verifyRepositoryLabels(t, db, admin, member, other, pid, linkedItem["id"].(string))
 	linkedTag := collection()
 	admin.call(t, "POST", base+"/batch-unlink", map[string]any{"ids": []string{linkedItem["id"].(string)}}, 200, map[string]string{"If-Match": linkedTag})

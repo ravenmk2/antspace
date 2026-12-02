@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/ravenmk2/antspace/internal/agentcore"
 )
 
 const mrTestPath = "/gitlab/api/v4/projects/97/merge_requests"
@@ -92,7 +94,11 @@ func TestGitLabMRWriteRequests(t *testing.T) {
 func TestGitLabMRRobotReview(t *testing.T) {
 	var changed atomic.Bool
 	var writes atomic.Int32
-	g := mrTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+	server := gitLabTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.EscapedPath() == "/gitlab/api/v4/projects/engineering%2Fplatform%2Fservice" {
+			_, _ = io.WriteString(w, `{"id":97,"path_with_namespace":"engineering/platform/service"}`)
+			return
+		}
 		sha := mrTestSHA
 		if changed.Load() {
 			sha = strings.Repeat("a", 40)
@@ -118,11 +124,16 @@ func TestGitLabMRRobotReview(t *testing.T) {
 			t.Errorf("unexpected path %s", r.URL.Path)
 		}
 	})
-	g.BindReview(func(_ uint64, sha, branch string) string { return sha + "-" + branch })
+	byPath := gitLabTestTarget(t, server, GitLabMergeRequests, "engineering/platform/service")
+	g := gitLabTestTarget(t, server, GitLabMergeRequests, "97")
+	x := agentcore.ExecutionContext{ContentSessionID: 1, AgentID: 2, Authorization: agentcore.Authorization{AccountID: 3}}
+	sign := func(input string) string { return input }
+	g.BindReview(x, 5, sign)
+	byPath.BindReview(x, 5, sign)
 	ctx := t.Context()
 	_, err := g.Merge(ctx, 14, GitLabMRMerge{SHA: mrTestSHA})
 	requireMRFailure(t, err, "REVIEW_REQUIRED", false)
-	diff, err := g.Diff(ctx, 14)
+	diff, err := byPath.Diff(ctx, 14)
 	if err != nil || diff.ReviewToken == "" || len(diff.Files) != 1 || !diff.Files[0].NewFile || diff.Files[0].Diff != "" {
 		t.Fatal(diff, err)
 	}
@@ -134,10 +145,14 @@ func TestGitLabMRRobotReview(t *testing.T) {
 	if writes.Load() != 0 {
 		t.Fatal("merged before fresh review")
 	}
-	fresh, err := g.Diff(ctx, 14)
+	fresh, err := byPath.Diff(ctx, 14)
 	if err != nil {
 		t.Fatal(err)
 	}
+	g.BindReview(x, 6, sign)
+	_, err = g.Merge(ctx, 14, GitLabMRMerge{SHA: fresh.SHA, ReviewToken: fresh.ReviewToken})
+	requireMRFailure(t, err, "REVIEW_REQUIRED", false)
+	g.BindReview(x, 5, sign)
 	_, err = g.Merge(ctx, 14, GitLabMRMerge{SHA: fresh.SHA, ReviewToken: fresh.ReviewToken})
 	if err != nil || writes.Load() != 1 {
 		t.Fatal("fresh review merge", err)
@@ -185,13 +200,13 @@ func TestGitLabMRDiffReturnsGitLabFileStatus(t *testing.T) {
 					t.Errorf("unexpected path %s", r.URL.Path)
 				}
 			})
-			g.BindReview(func(_ uint64, sha, _ string) string { return sha })
+			g.BindReview(agentcore.ExecutionContext{}, 5, func(input string) string { return input })
 			diff, err := g.Diff(t.Context(), 14)
 			if tc.errorCode != "" {
 				requireMRFailure(t, err, tc.errorCode, false)
 				return
 			}
-			if err != nil || diff.SHA != mrTestSHA || diff.ReviewToken != mrTestSHA || diff.State != tc.state || diff.RealSize != tc.size || diff.Files == nil || !slices.Equal(diff.Files, tc.files) {
+			if err != nil || diff.SHA != mrTestSHA || diff.ReviewToken == "" || diff.State != tc.state || diff.RealSize != tc.size || diff.Files == nil || !slices.Equal(diff.Files, tc.files) {
 				t.Fatalf("unexpected diff: %+v, %v", diff, err)
 			}
 		})

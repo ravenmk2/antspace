@@ -31,5 +31,5 @@
   "example_args": {
     "project_code": "delivery"
   },
-  "result_description": "items with project_repo_id, conn_id, name, full_path, default_branch and connection_enabled, plus page, page_size and total."
+  "result_description": "items with project_repo_id, conn_id, repo_id (GitLab numeric project ID as a string), name, full_path (GitLab namespace/project path), default_branch and connection_enabled, plus page, page_size and total."
 }
