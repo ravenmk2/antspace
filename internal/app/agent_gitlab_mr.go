@@ -11,7 +11,7 @@ import (
 	"github.com/ravenmk2/antspace/internal/papi"
 )
 
-func gitLabMRHandler[Args, Result any](s *integrations.Service, run func(*integrations.GitLabMRClient, context.Context, Args) (Result, error)) papi.OperationHandler {
+func gitLabHandler[Args, Result any](s *integrations.Service, resource integrations.GitLabResource, run func(*integrations.GitLabClient, context.Context, Args) (Result, error)) papi.OperationHandler {
 	return func(ctx context.Context, x agentcore.ExecutionContext, _ agentcore.ID, raw json.RawMessage) (json.RawMessage, error) {
 		// The schemas bound integers to the exact JSON number range. Normalize
 		// forms such as 42.0 and 4.2e1 before decoding the typed arguments.
@@ -32,11 +32,11 @@ func gitLabMRHandler[Args, Result any](s *integrations.Service, run func(*integr
 		if json.Unmarshal(normalized, &args) != nil {
 			return nil, &papi.Failure{Code: papi.InvalidArguments}
 		}
-		client, err := s.AgentGitLabMRClient(ctx, x.Authorization, id)
+		client, err := s.AgentGitLabClient(ctx, x.Authorization, id, resource)
 		if err != nil {
 			return nil, err
 		}
-		if x.Authorization.AccountType == "robot" {
+		if resource == integrations.GitLabMergeRequests && x.Authorization.AccountType == "robot" {
 			client.BindReview(func(iid uint64, sha, branch string) string {
 				return s.ETag(fmt.Sprintf("mr-review/%d/%d/%d/%d/%d/%s/%s", x.ContentSessionID, x.AgentID, x.Authorization.AccountID, id, iid, sha, branch))
 			})
@@ -68,21 +68,30 @@ type gitLabMRMergeArgs struct {
 
 func gitLabMROperations(s *integrations.Service) papi.GitLabMROperations {
 	return papi.GitLabMROperations{
-		Create: gitLabMRHandler(s, (*integrations.GitLabMRClient).Create),
-		List:   gitLabMRHandler(s, (*integrations.GitLabMRClient).List),
-		Get: gitLabMRHandler(s, func(g *integrations.GitLabMRClient, ctx context.Context, in gitLabMRTarget) (integrations.GitLabMR, error) {
+		Create: gitLabHandler(s, integrations.GitLabMergeRequests, (*integrations.GitLabClient).Create),
+		List:   gitLabHandler(s, integrations.GitLabMergeRequests, (*integrations.GitLabClient).List),
+		Get: gitLabHandler(s, integrations.GitLabMergeRequests, func(g *integrations.GitLabClient, ctx context.Context, in gitLabMRTarget) (integrations.GitLabMR, error) {
 			return g.Get(ctx, in.IID)
 		}),
-		Diff: gitLabMRHandler(s, func(g *integrations.GitLabMRClient, ctx context.Context, in gitLabMRTarget) (integrations.MRDiff, error) {
+		Diff: gitLabHandler(s, integrations.GitLabMergeRequests, func(g *integrations.GitLabClient, ctx context.Context, in gitLabMRTarget) (integrations.MRDiff, error) {
 			return g.Diff(ctx, in.IID)
 		}),
-		Update: gitLabMRHandler(s, func(g *integrations.GitLabMRClient, ctx context.Context, in gitLabMRUpdateArgs) (integrations.GitLabMR, error) {
+		Update: gitLabHandler(s, integrations.GitLabMergeRequests, func(g *integrations.GitLabClient, ctx context.Context, in gitLabMRUpdateArgs) (integrations.GitLabMR, error) {
 			return g.Update(ctx, in.IID, in.GitLabMRUpdate)
 		}),
-		Merge: gitLabMRHandler(s, func(g *integrations.GitLabMRClient, ctx context.Context, in gitLabMRMergeArgs) (integrations.GitLabMR, error) {
+		Merge: gitLabHandler(s, integrations.GitLabMergeRequests, func(g *integrations.GitLabClient, ctx context.Context, in gitLabMRMergeArgs) (integrations.GitLabMR, error) {
 			return g.Merge(ctx, in.IID, integrations.GitLabMRMerge{
 				ReviewToken: in.ReviewToken, SHA: in.SHA, Squash: in.Squash, RemoveSourceBranch: in.RemoveSourceBranch,
 			})
 		}),
+	}
+}
+
+func gitLabRefOperations(s *integrations.Service, resource integrations.GitLabResource) papi.GitLabRefOperations {
+	return papi.GitLabRefOperations{
+		List:   gitLabHandler(s, resource, (*integrations.GitLabClient).ListRefs),
+		Get:    gitLabHandler(s, resource, (*integrations.GitLabClient).GetRef),
+		Create: gitLabHandler(s, resource, (*integrations.GitLabClient).CreateRef),
+		Delete: gitLabHandler(s, resource, (*integrations.GitLabClient).DeleteRef),
 	}
 }

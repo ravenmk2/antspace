@@ -167,14 +167,14 @@ func (d *agentToolDispatcher) dispatchPlatformAPI(ctx context.Context, ref agent
 	if errors.As(err, &dingFailure) {
 		return dingFailure.observation, nil
 	}
-	var mrFailure *integrations.GitLabMRFailure
-	if errors.As(err, &mrFailure) {
+	var gitLabFailure *integrations.GitLabFailure
+	if errors.As(err, &gitLabFailure) {
 		executed := &no
-		if mrFailure.Unknown {
+		if gitLabFailure.Unknown {
 			executed = nil
 		}
-		observation := toolFailure(mrFailure.Code, executed)
-		observation.Content = mrFailure.Code + "\n" + mrFailure.Message
+		observation := toolFailure(gitLabFailure.Code, executed)
+		observation.Content = gitLabFailure.Code + "\n" + gitLabFailure.Message
 		return observation, nil
 	}
 	if err != nil {

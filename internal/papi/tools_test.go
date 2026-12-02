@@ -16,7 +16,9 @@ func TestPlatformAPIsUseGrantedOperationAndOriginalCall(t *testing.T) {
 		received = id
 		return args, nil
 	}
+	refs := GitLabRefOperations{List: handler, Get: handler, Create: handler, Delete: handler}
 	r, err := NewWithOperations(GitOperations{
+		Branches: refs, Tags: refs,
 		List: handler, Init: handler, Ensure: handler,
 		MergeRequests: GitLabMROperations{Create: handler, List: handler, Get: handler, Diff: handler, Update: handler, Merge: handler},
 	}, DingTalkOperations{List: handler, Send: handler})
@@ -32,6 +34,14 @@ func TestPlatformAPIsUseGrantedOperationAndOriginalCall(t *testing.T) {
 		{"svc_cred.ensure", `{"conn_id":"1"}`, "write", true},
 		{"dingtalk_robot.list", `{}`, "read", false},
 		{"dingtalk_robot.send", `{"robot_code":"notify","format":"text","body":"完成"}`, "write", false},
+		{"gitlab.branch.list", `{"project_repo_id":"1"}`, "read", false},
+		{"gitlab.branch.get", `{"project_repo_id":"1","name":"release/candidate"}`, "read", false},
+		{"gitlab.branch.create", `{"project_repo_id":"1","name":"release/candidate","ref":"main"}`, "write", false},
+		{"gitlab.branch.delete", `{"project_repo_id":"1","name":"release/candidate"}`, "write", false},
+		{"gitlab.tag.list", `{"project_repo_id":"1"}`, "read", false},
+		{"gitlab.tag.get", `{"project_repo_id":"1","name":"release/candidate"}`, "read", false},
+		{"gitlab.tag.create", `{"project_repo_id":"1","name":"release/candidate","ref":"main"}`, "write", false},
+		{"gitlab.tag.delete", `{"project_repo_id":"1","name":"release/candidate"}`, "write", false},
 		{"gitlab.mr.create", `{"project_repo_id":"1","source_branch":"feature","target_branch":"main","title":"Test"}`, "write", false},
 		{"gitlab.mr.list", `{"project_repo_id":"1"}`, "read", false},
 		{"gitlab.mr.get", `{"project_repo_id":"1","iid":2}`, "read", false},

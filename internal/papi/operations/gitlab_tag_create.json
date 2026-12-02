@@ -1,0 +1,44 @@
+{
+  "api_code": "gitlab.tag.create",
+  "title": "创建 GitLab Tag",
+  "summary": "从指定 ref 创建远程 Tag。",
+  "description": "Use project_repo_id from git_repo.list. Set ref to a commit SHA, branch or tag. Use the verified full commit SHA for a release. Omit message for a lightweight tag or supply annotation text. If the outcome is unknown, look up the name and verify the commit before retrying.",
+  "effect": "write",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "project_repo_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024
+      },
+      "ref": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024
+      },
+      "message": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 8192
+      }
+    },
+    "required": [
+      "project_repo_id",
+      "name",
+      "ref"
+    ],
+    "additionalProperties": false
+  },
+  "example_args": {
+    "project_repo_id": "17",
+    "name": "v1.2.0",
+    "ref": "0123456789abcdef0123456789abcdef01234567"
+  },
+  "result_description": "name, commit_sha and protected with message when annotated. commit_sha is the full commit ID."
+}

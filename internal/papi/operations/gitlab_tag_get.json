@@ -1,0 +1,32 @@
+{
+  "api_code": "gitlab.tag.get",
+  "title": "查看 GitLab Tag",
+  "summary": "按完整名称读取仓库中的 Tag。",
+  "description": "Use project_repo_id from git_repo.list. Supply the exact tag name, including any slashes.",
+  "effect": "read",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "project_repo_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024
+      }
+    },
+    "required": [
+      "project_repo_id",
+      "name"
+    ],
+    "additionalProperties": false
+  },
+  "example_args": {
+    "project_repo_id": "17",
+    "name": "v1.2.0"
+  },
+  "result_description": "name, commit_sha and protected with message when annotated. commit_sha is the full commit ID."
+}

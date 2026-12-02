@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -17,21 +16,14 @@ const mrTestPath = "/gitlab/api/v4/projects/97/merge_requests"
 const mrTestSHA = "0123456789abcdef0123456789abcdef01234567"
 const mrTestResponse = `{"iid":14,"source_project_id":97,"target_project_id":97,"state":"opened","draft":false,"description":"notes","head_pipeline":{"status":"success"},"web_url":"https://gitlab.example/team/project/-/merge_requests/14"}`
 
-func mrTestClient(t *testing.T, handler http.HandlerFunc) *GitLabMRClient {
+func mrTestClient(t *testing.T, handler http.HandlerFunc) *GitLabClient {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("PRIVATE-TOKEN") != "fixture" || r.Header.Get("Accept") != "application/json" {
-			t.Error("missing GitLab headers")
-		}
-		handler(w, r)
-	}))
-	t.Cleanup(server.Close)
-	return &GitLabMRClient{client: server.Client(), endpoint: server.URL + mrTestPath, projectID: "97", token: "fixture"}
+	return gitLabTestClient(t, GitLabMergeRequests, handler)
 }
 
 func requireMRFailure(t *testing.T, err error, code string, unknown bool) {
 	t.Helper()
-	var failure *GitLabMRFailure
+	var failure *GitLabFailure
 	if !errors.As(err, &failure) || failure.Code != "GITLAB_MR_"+code || failure.Unknown != unknown {
 		t.Fatalf("expected MR error %s, unknown=%v; got %v", code, unknown, err)
 	}
@@ -251,7 +243,7 @@ func TestGitLabMRProjectBoundaryAndPagination(t *testing.T) {
 }
 
 func TestGitLabMRRejectsUnsafeArgumentsBeforeNetwork(t *testing.T) {
-	g := &GitLabMRClient{}
+	g := &GitLabClient{}
 	for _, desc := range []string{"/merge", "Description\r/MERGE", "Description\r\n\t/approve\t ", "Description\n/label urgent"} {
 		_, err := g.Create(t.Context(), GitLabMRCreate{GitLabMRFields: GitLabMRFields{Description: &desc}})
 		requireMRFailure(t, err, "QUICK_ACTION_NOT_ALLOWED", false)

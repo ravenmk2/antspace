@@ -1,0 +1,40 @@
+{
+  "api_code": "gitlab.branch.list",
+  "title": "列出 GitLab 分支",
+  "summary": "按名称搜索并分页读取仓库中的分支。",
+  "description": "Use project_repo_id from git_repo.list. Page starts at 1 and page_size defaults to 20. Use next_page to continue.",
+  "effect": "read",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "project_repo_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20
+      },
+      "search": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "page": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000000
+      },
+      "page_size": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      }
+    },
+    "required": [
+      "project_repo_id"
+    ],
+    "additionalProperties": false
+  },
+  "example_args": {
+    "project_repo_id": "17"
+  },
+  "result_description": "items contains name, commit_sha, protected, default and can_push. The response includes page, page_size and nullable next_page."
+}

@@ -1,0 +1,32 @@
+{
+  "api_code": "gitlab.tag.delete",
+  "title": "删除 GitLab Tag",
+  "summary": "按完整名称删除一个远程 Tag。",
+  "description": "Use project_repo_id from git_repo.list. Deletes the exact name under GitLab permissions and protection rules. A concurrent change to the named ref can occur before deletion. If the outcome is unknown, look up the name before retrying.",
+  "effect": "write",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "project_repo_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024
+      }
+    },
+    "required": [
+      "project_repo_id",
+      "name"
+    ],
+    "additionalProperties": false
+  },
+  "example_args": {
+    "project_repo_id": "17",
+    "name": "v1.2.0"
+  },
+  "result_description": "name of the tag whose deletion GitLab confirmed."
+}

@@ -1,0 +1,39 @@
+{
+  "api_code": "gitlab.branch.create",
+  "title": "创建 GitLab 分支",
+  "summary": "从指定 ref 创建远程分支。",
+  "description": "Use project_repo_id from git_repo.list. Set ref to a branch name or commit SHA. If the outcome is unknown, look up the name and verify the commit before retrying.",
+  "effect": "write",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "project_repo_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024
+      },
+      "ref": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024
+      }
+    },
+    "required": [
+      "project_repo_id",
+      "name",
+      "ref"
+    ],
+    "additionalProperties": false
+  },
+  "example_args": {
+    "project_repo_id": "17",
+    "name": "feature/change",
+    "ref": "main"
+  },
+  "result_description": "name, commit_sha, protected, default and can_push. commit_sha is the full commit ID."
+}
