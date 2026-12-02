@@ -2,7 +2,7 @@
   "api_code": "gitlab.branch.create",
   "title": "创建 GitLab 分支",
   "summary": "从指定 ref 创建远程分支。",
-  "description": "Use conn_id for the GitLab connection and repo for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Set ref to a branch name or commit SHA. If the outcome is unknown, look up the name and verify the commit before retrying.",
+  "description": "Use conn_id for the GitLab connection and project for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Set ref to a branch name or commit SHA. If the outcome is unknown, look up the name and verify the commit before retrying.",
   "effect": "write",
   "input_schema": {
     "type": "object",
@@ -12,7 +12,7 @@
         "minLength": 1,
         "maxLength": 20
       },
-      "repo": {
+      "project": {
         "type": "string",
         "minLength": 1,
         "maxLength": 2048
@@ -30,7 +30,7 @@
     },
     "required": [
       "conn_id",
-      "repo",
+      "project",
       "name",
       "ref"
     ],
@@ -38,7 +38,7 @@
   },
   "example_args": {
     "conn_id": "17",
-    "repo": "97",
+    "project": "97",
     "name": "feature/change",
     "ref": "main"
   },

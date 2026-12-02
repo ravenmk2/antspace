@@ -2,7 +2,7 @@
   "api_code": "gitlab.mr.merge",
   "title": "合并 GitLab 合并请求",
   "summary": "在 GitLab 权限和合并规则允许时，立即合并指定 MR。",
-  "description": "Use conn_id for the GitLab connection and repo for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Only merge requests whose source and target are in this GitLab project are supported. Supply sha to require the source HEAD to match that commit. GitLab can require sha through group or instance settings. GitLab enforces its permissions and merge checks. If the outcome is unknown, read the MR before retrying.",
+  "description": "Use conn_id for the GitLab connection and project for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Only merge requests whose source and target are in this GitLab project are supported. Supply sha to require the source HEAD to match that commit. GitLab can require sha through group or instance settings. GitLab enforces its permissions and merge checks. If the outcome is unknown, read the MR before retrying.",
   "effect": "write",
   "input_schema": {
     "type": "object",
@@ -12,7 +12,7 @@
         "minLength": 1,
         "maxLength": 20
       },
-      "repo": {
+      "project": {
         "type": "string",
         "minLength": 1,
         "maxLength": 2048
@@ -36,14 +36,14 @@
     },
     "required": [
       "conn_id",
-      "repo",
+      "project",
       "iid"
     ],
     "additionalProperties": false
   },
   "example_args": {
     "conn_id": "17",
-    "repo": "97",
+    "project": "97",
     "iid": 42,
     "sha": "0123456789abcdef0123456789abcdef01234567"
   },

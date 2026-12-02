@@ -19,7 +19,7 @@ func gitLabHandler[Args, Result any](s *integrations.Service, resource integrati
 			return nil, &papi.Failure{Code: papi.InvalidArguments}
 		}
 		connID, _ := input["conn_id"].(string)
-		repo, _ := input["repo"].(string)
+		project, _ := input["project"].(string)
 		id, err := collaboration.ID(connID)
 		if err != nil {
 			return nil, &papi.Failure{Code: papi.InvalidArguments, Field: "/conn_id", Constraint: "positiveDecimalID"}
@@ -32,7 +32,7 @@ func gitLabHandler[Args, Result any](s *integrations.Service, resource integrati
 		if json.Unmarshal(normalized, &args) != nil {
 			return nil, &papi.Failure{Code: papi.InvalidArguments}
 		}
-		client, err := s.AgentGitLabClient(ctx, x.Authorization, id, repo, resource)
+		client, err := s.AgentGitLabClient(ctx, x.Authorization, id, project, resource)
 		if err != nil {
 			return nil, err
 		}

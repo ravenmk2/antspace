@@ -2,7 +2,7 @@
   "api_code": "gitlab.mr.get",
   "title": "查看 GitLab 合并请求",
   "summary": "按项目内 IID 查看合并请求详情。",
-  "description": "Use conn_id for the GitLab connection and repo for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Only merge requests whose source and target are in this GitLab project are supported. Use the MR iid from gitlab.mr.list or gitlab.mr.create.",
+  "description": "Use conn_id for the GitLab connection and project for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Only merge requests whose source and target are in this GitLab project are supported. Use the MR iid from gitlab.mr.list or gitlab.mr.create.",
   "effect": "read",
   "input_schema": {
     "type": "object",
@@ -12,7 +12,7 @@
         "minLength": 1,
         "maxLength": 20
       },
-      "repo": {
+      "project": {
         "type": "string",
         "minLength": 1,
         "maxLength": 2048
@@ -25,14 +25,14 @@
     },
     "required": [
       "conn_id",
-      "repo",
+      "project",
       "iid"
     ],
     "additionalProperties": false
   },
   "example_args": {
     "conn_id": "17",
-    "repo": "engineering/platform/service",
+    "project": "engineering/platform/service",
     "iid": 42
   },
   "result_description": "The MR with iid, title, state, draft, source_branch, target_branch, sha, web_url and detailed_merge_status. Includes description and pipeline_status when available."

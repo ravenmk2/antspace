@@ -2,7 +2,7 @@
   "api_code": "gitlab.mr.update",
   "title": "更新 GitLab 合并请求",
   "summary": "修改合并请求字段，或关闭、重新打开合并请求。",
-  "description": "Use conn_id for the GitLab connection and repo for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Only merge requests whose source and target are in this GitLab project are supported. Provide at least one update field. Omitted fields keep their values. An empty description or user list clears that field. Use a Draft: prefix in the supplied title to mark a draft. Description lines containing GitLab quick actions are rejected.",
+  "description": "Use conn_id for the GitLab connection and project for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Only merge requests whose source and target are in this GitLab project are supported. Provide at least one update field. Omitted fields keep their values. An empty description or user list clears that field. Use a Draft: prefix in the supplied title to mark a draft. Description lines containing GitLab quick actions are rejected.",
   "effect": "write",
   "input_schema": {
     "type": "object",
@@ -12,7 +12,7 @@
         "minLength": 1,
         "maxLength": 20
       },
-      "repo": {
+      "project": {
         "type": "string",
         "minLength": 1,
         "maxLength": 2048
@@ -70,14 +70,14 @@
     },
     "required": [
       "conn_id",
-      "repo",
+      "project",
       "iid"
     ],
     "additionalProperties": false
   },
   "example_args": {
     "conn_id": "17",
-    "repo": "97",
+    "project": "97",
     "iid": 42,
     "title": "Improve validation"
   },

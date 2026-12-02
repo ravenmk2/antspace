@@ -176,6 +176,9 @@ func (s *Service) writePAPIGrant(r Repository, id uint64, code string, current *
 		return "", httpx.Invalid("api_code", "unknown")
 	}
 	constraints, err := papi.ParseConstraints(input.Constraints)
+	if err == nil && strings.HasPrefix(code, "gitlab.") {
+		constraints.ArgsSchema, _, err = papi.MigrateGitLabProjectSchema(constraints.ArgsSchema)
+	}
 	if err != nil {
 		return "", httpx.Invalid("parameter_constraints", "invalid_schema")
 	}

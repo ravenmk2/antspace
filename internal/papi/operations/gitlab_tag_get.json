@@ -2,7 +2,7 @@
   "api_code": "gitlab.tag.get",
   "title": "查看 GitLab Tag",
   "summary": "按完整名称读取仓库中的 Tag。",
-  "description": "Use conn_id for the GitLab connection and repo for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Supply the exact tag name, including any slashes.",
+  "description": "Use conn_id for the GitLab connection and project for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Supply the exact tag name, including any slashes.",
   "effect": "read",
   "input_schema": {
     "type": "object",
@@ -12,7 +12,7 @@
         "minLength": 1,
         "maxLength": 20
       },
-      "repo": {
+      "project": {
         "type": "string",
         "minLength": 1,
         "maxLength": 2048
@@ -25,14 +25,14 @@
     },
     "required": [
       "conn_id",
-      "repo",
+      "project",
       "name"
     ],
     "additionalProperties": false
   },
   "example_args": {
     "conn_id": "17",
-    "repo": "engineering/platform/service",
+    "project": "engineering/platform/service",
     "name": "v1.2.0"
   },
   "result_description": "name, commit_sha and protected with message when annotated. commit_sha is the full commit ID."

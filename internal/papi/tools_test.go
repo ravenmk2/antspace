@@ -34,20 +34,20 @@ func TestPlatformAPIsUseGrantedOperationAndOriginalCall(t *testing.T) {
 		{"svc_cred.ensure", `{"conn_id":"1"}`, "write", true},
 		{"dingtalk_robot.list", `{}`, "read", false},
 		{"dingtalk_robot.send", `{"robot_code":"notify","format":"text","body":"完成"}`, "write", false},
-		{"gitlab.branch.list", `{"conn_id":"17","repo":"engineering/platform/service"}`, "read", false},
-		{"gitlab.branch.get", `{"conn_id":"17","repo":"engineering/platform/service","name":"release/candidate"}`, "read", false},
-		{"gitlab.branch.create", `{"conn_id":"17","repo":"engineering/platform/service","name":"release/candidate","ref":"main"}`, "write", false},
-		{"gitlab.branch.delete", `{"conn_id":"17","repo":"engineering/platform/service","name":"release/candidate"}`, "write", false},
-		{"gitlab.tag.list", `{"conn_id":"17","repo":"engineering/platform/service"}`, "read", false},
-		{"gitlab.tag.get", `{"conn_id":"17","repo":"engineering/platform/service","name":"release/candidate"}`, "read", false},
-		{"gitlab.tag.create", `{"conn_id":"17","repo":"engineering/platform/service","name":"release/candidate","ref":"main"}`, "write", false},
-		{"gitlab.tag.delete", `{"conn_id":"17","repo":"engineering/platform/service","name":"release/candidate"}`, "write", false},
-		{"gitlab.mr.create", `{"conn_id":"17","repo":"engineering/platform/service","source_branch":"feature","target_branch":"main","title":"Test"}`, "write", false},
-		{"gitlab.mr.list", `{"conn_id":"17","repo":"engineering/platform/service"}`, "read", false},
-		{"gitlab.mr.get", `{"conn_id":"17","repo":"engineering/platform/service","iid":2}`, "read", false},
-		{"gitlab.mr.diff", `{"conn_id":"17","repo":"97","iid":2}`, "read", false},
-		{"gitlab.mr.update", `{"conn_id":"17","repo":"engineering/platform/service","iid":2,"description":""}`, "write", false},
-		{"gitlab.mr.merge", `{"conn_id":"17","repo":"engineering/platform/service","iid":2}`, "write", false},
+		{"gitlab.branch.list", `{"conn_id":"17","project":"engineering/platform/service"}`, "read", false},
+		{"gitlab.branch.get", `{"conn_id":"17","project":"engineering/platform/service","name":"release/candidate"}`, "read", false},
+		{"gitlab.branch.create", `{"conn_id":"17","project":"engineering/platform/service","name":"release/candidate","ref":"main"}`, "write", false},
+		{"gitlab.branch.delete", `{"conn_id":"17","project":"engineering/platform/service","name":"release/candidate"}`, "write", false},
+		{"gitlab.tag.list", `{"conn_id":"17","project":"engineering/platform/service"}`, "read", false},
+		{"gitlab.tag.get", `{"conn_id":"17","project":"engineering/platform/service","name":"release/candidate"}`, "read", false},
+		{"gitlab.tag.create", `{"conn_id":"17","project":"engineering/platform/service","name":"release/candidate","ref":"main"}`, "write", false},
+		{"gitlab.tag.delete", `{"conn_id":"17","project":"engineering/platform/service","name":"release/candidate"}`, "write", false},
+		{"gitlab.mr.create", `{"conn_id":"17","project":"engineering/platform/service","source_branch":"feature","target_branch":"main","title":"Test"}`, "write", false},
+		{"gitlab.mr.list", `{"conn_id":"17","project":"engineering/platform/service"}`, "read", false},
+		{"gitlab.mr.get", `{"conn_id":"17","project":"engineering/platform/service","iid":2}`, "read", false},
+		{"gitlab.mr.diff", `{"conn_id":"17","project":"97","iid":2}`, "read", false},
+		{"gitlab.mr.update", `{"conn_id":"17","project":"engineering/platform/service","iid":2,"description":""}`, "write", false},
+		{"gitlab.mr.merge", `{"conn_id":"17","project":"engineering/platform/service","iid":2}`, "write", false},
 	} {
 		op := r.Operation(test.code)
 		if op == nil || op.Effect != test.effect || op.RequiresSandbox() != test.sandbox {
@@ -78,7 +78,7 @@ func TestPlatformAPIsUseGrantedOperationAndOriginalCall(t *testing.T) {
 	}
 }
 
-func TestGitLabRepositoryArgumentsAndGrants(t *testing.T) {
+func TestGitLabProjectArgumentsAndGrants(t *testing.T) {
 	r, err := New()
 	if err != nil {
 		t.Fatal(err)
@@ -93,41 +93,56 @@ func TestGitLabRepositoryArgumentsAndGrants(t *testing.T) {
 		_, err := r.Prepare(t.Context(), x, CallTool, `{"api":"`+code+`","args":`+args+`}`)
 		return err
 	}
-	for _, args := range []string{`{"project_repo_id":"7"}`, `{"conn_id":"2"}`, `{"repo":"97"}`, `{"conn_id":"2","repo":97}`, `{"conn_id":"2","repo":"97","project_repo_id":"7"}`} {
+	for _, args := range []string{`{"conn_id":"2","repo":"97"}`, `{"project_repo_id":"7"}`, `{"conn_id":"2"}`, `{"project":"97"}`, `{"conn_id":"2","project":97}`, `{"conn_id":"2","project":"97","project_repo_id":"7"}`} {
 		if err := call(args, "{}"); err == nil {
 			t.Fatalf("accepted %s", args)
 		}
 	}
-	args := `{"conn_id":"2","repo":"97"}`
+	args := `{"conn_id":"2","project":"97"}`
 	legacy := `{"args_schema":{"properties":{"project_repo_id":{"enum":["7"]}}}}`
 	var failure *Failure
 	if err := call(args, legacy); !errors.As(err, &failure) || failure.Code != GrantIncompatible {
 		t.Fatalf("old optional restriction: %v", err)
 	}
-	constraints := `{"args_schema":{"properties":{"conn_id":{"enum":["2"]},"repo":{"enum":["97"]}}}}`
+	constraints := `{"args_schema":{"properties":{"conn_id":{"enum":["2"]},"project":{"enum":["97"]}}}}`
 	if err := call(args, constraints); err != nil {
 		t.Fatal(err)
 	}
-	if err := call(`{"conn_id":"3","repo":"97"}`, constraints); err == nil {
+	if err := call(`{"conn_id":"3","project":"97"}`, constraints); err == nil {
 		t.Fatal("accepted another connection")
 	}
-	if err := call(`{"conn_id":"2","repo":"98"}`, constraints); err == nil {
+	if err := call(`{"conn_id":"2","project":"98"}`, constraints); err == nil {
 		t.Fatal("accepted another repository")
 	}
+	oldSchema := json.RawMessage(`{"enum":[{"conn_id":"2","repo":"97"}],"properties":{"repo":{"enum":["97"]}},"required":["conn_id","repo"]}`)
+	updated, changed, err := MigrateGitLabProjectSchema(oldSchema)
+	if err != nil || !changed {
+		t.Fatal("migrating project restriction", err)
+	}
+	legacy = `{"args_schema":` + string(updated) + `}`
+	if err = call(args, legacy); err != nil {
+		t.Fatal("allowed project after migration", err)
+	}
+	if err = call(`{"conn_id":"2","project":"98"}`, legacy); err == nil {
+		t.Fatal("accepted another project after migration")
+	}
+	if _, changed, err := MigrateGitLabProjectSchema(updated); err != nil || changed {
+		t.Fatal("migration should be idempotent", err)
+	}
 	code = "gitlab.mr.merge"
-	if err := call(`{"conn_id":"2","repo":"97","iid":1,"review_token":"old"}`, "{}"); !errors.As(err, &failure) || failure.Code != InvalidArguments {
+	if err := call(`{"conn_id":"2","project":"97","iid":1,"review_token":"old"}`, "{}"); !errors.As(err, &failure) || failure.Code != InvalidArguments {
 		t.Fatalf("retired merge argument: %v", err)
 	}
 	legacy = `{"args_schema":{"properties":{"review_token":{"enum":["old"]}}}}`
-	if err := call(`{"conn_id":"2","repo":"97","iid":1}`, legacy); !errors.As(err, &failure) || failure.Code != GrantIncompatible {
+	if err := call(`{"conn_id":"2","project":"97","iid":1}`, legacy); !errors.As(err, &failure) || failure.Code != GrantIncompatible {
 		t.Fatalf("retired merge restriction: %v", err)
 	}
 	sha := strings.Repeat("a", 40)
 	scoped := `{"args_schema":{"properties":{"sha":{"enum":["` + sha + `"]}}}}`
-	if err := call(`{"conn_id":"2","repo":"97","iid":1}`, scoped); !errors.As(err, &failure) || failure.Code != InvalidArguments {
+	if err := call(`{"conn_id":"2","project":"97","iid":1}`, scoped); !errors.As(err, &failure) || failure.Code != InvalidArguments {
 		t.Fatalf("missing SHA on a SHA-scoped grant: %v", err)
 	}
-	if err := call(`{"conn_id":"2","repo":"97","iid":1,"sha":"`+sha+`"}`, scoped); err != nil {
+	if err := call(`{"conn_id":"2","project":"97","iid":1,"sha":"`+sha+`"}`, scoped); err != nil {
 		t.Fatal(err)
 	}
 }

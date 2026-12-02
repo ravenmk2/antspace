@@ -2,7 +2,7 @@
   "api_code": "gitlab.mr.list",
   "title": "列出 GitLab 合并请求",
   "summary": "按状态、分支或关键字查询单个 GitLab 项目中的合并请求。",
-  "description": "Use conn_id for the GitLab connection and repo for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Only merge requests whose source and target are in this GitLab project are supported. The default is all states, page 1 and page_size 20. Continue when next_page is set, even if items is empty after filtering fork MRs.",
+  "description": "Use conn_id for the GitLab connection and project for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Only merge requests whose source and target are in this GitLab project are supported. The default is all states, page 1 and page_size 20. Continue when next_page is set, even if items is empty after filtering fork MRs.",
   "effect": "read",
   "input_schema": {
     "type": "object",
@@ -12,7 +12,7 @@
         "minLength": 1,
         "maxLength": 20
       },
-      "repo": {
+      "project": {
         "type": "string",
         "minLength": 1,
         "maxLength": 2048
@@ -55,13 +55,13 @@
     },
     "required": [
       "conn_id",
-      "repo"
+      "project"
     ],
     "additionalProperties": false
   },
   "example_args": {
     "conn_id": "17",
-    "repo": "engineering/platform/service",
+    "project": "engineering/platform/service",
     "state": "opened"
   },
   "result_description": "items contains MR summaries. page, page_size and nullable next_page reflect GitLab pagination."

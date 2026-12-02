@@ -2,7 +2,7 @@
   "api_code": "gitlab.branch.get",
   "title": "查看 GitLab 分支",
   "summary": "按完整名称读取仓库中的分支。",
-  "description": "Use conn_id for the GitLab connection and repo for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Supply the exact branch name, including any slashes.",
+  "description": "Use conn_id for the GitLab connection and project for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Supply the exact branch name, including any slashes.",
   "effect": "read",
   "input_schema": {
     "type": "object",
@@ -12,7 +12,7 @@
         "minLength": 1,
         "maxLength": 20
       },
-      "repo": {
+      "project": {
         "type": "string",
         "minLength": 1,
         "maxLength": 2048
@@ -25,14 +25,14 @@
     },
     "required": [
       "conn_id",
-      "repo",
+      "project",
       "name"
     ],
     "additionalProperties": false
   },
   "example_args": {
     "conn_id": "17",
-    "repo": "engineering/platform/service",
+    "project": "engineering/platform/service",
     "name": "feature/change"
   },
   "result_description": "name, commit_sha, protected, default and can_push. commit_sha is the full commit ID."

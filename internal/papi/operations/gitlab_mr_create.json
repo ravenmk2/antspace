@@ -2,7 +2,7 @@
   "api_code": "gitlab.mr.create",
   "title": "创建 GitLab 合并请求",
   "summary": "在一个 GitLab 项目内创建合并请求。",
-  "description": "Use conn_id for the GitLab connection and repo for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Only merge requests whose source and target are in this GitLab project are supported. Use a Draft: prefix in title to create a draft. Description lines containing GitLab quick actions are rejected. If the result is unknown, list MRs by source and target branch before retrying.",
+  "description": "Use conn_id for the GitLab connection and project for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Only merge requests whose source and target are in this GitLab project are supported. Use a Draft: prefix in title to create a draft. Description lines containing GitLab quick actions are rejected. If the result is unknown, list MRs by source and target branch before retrying.",
   "effect": "write",
   "input_schema": {
     "type": "object",
@@ -12,7 +12,7 @@
         "minLength": 1,
         "maxLength": 20
       },
-      "repo": {
+      "project": {
         "type": "string",
         "minLength": 1,
         "maxLength": 2048
@@ -63,7 +63,7 @@
     },
     "required": [
       "conn_id",
-      "repo",
+      "project",
       "source_branch",
       "target_branch",
       "title"
@@ -72,7 +72,7 @@
   },
   "example_args": {
     "conn_id": "17",
-    "repo": "97",
+    "project": "97",
     "source_branch": "feature/change",
     "target_branch": "main",
     "title": "Add validation"

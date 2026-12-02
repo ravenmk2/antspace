@@ -2,7 +2,7 @@
   "api_code": "gitlab.tag.create",
   "title": "创建 GitLab Tag",
   "summary": "从指定 ref 创建远程 Tag。",
-  "description": "Use conn_id for the GitLab connection and repo for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Set ref to a commit SHA, branch or tag. Use the verified full commit SHA for a release. Omit message for a lightweight tag or supply annotation text. If the outcome is unknown, look up the name and verify the commit before retrying.",
+  "description": "Use conn_id for the GitLab connection and project for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Set ref to a commit SHA, branch or tag. Use the verified full commit SHA for a release. Omit message for a lightweight tag or supply annotation text. If the outcome is unknown, look up the name and verify the commit before retrying.",
   "effect": "write",
   "input_schema": {
     "type": "object",
@@ -12,7 +12,7 @@
         "minLength": 1,
         "maxLength": 20
       },
-      "repo": {
+      "project": {
         "type": "string",
         "minLength": 1,
         "maxLength": 2048
@@ -35,7 +35,7 @@
     },
     "required": [
       "conn_id",
-      "repo",
+      "project",
       "name",
       "ref"
     ],
@@ -43,7 +43,7 @@
   },
   "example_args": {
     "conn_id": "17",
-    "repo": "97",
+    "project": "97",
     "name": "v1.2.0",
     "ref": "0123456789abcdef0123456789abcdef01234567"
   },

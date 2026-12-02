@@ -212,8 +212,12 @@ func grantSchema(grant agentcore.PAPIGrant) (json.RawMessage, *inputSchema, erro
 	references := func(field string) bool {
 		return restriction.props[field] != nil || slices.Contains(restriction.required, field)
 	}
-	if strings.HasPrefix(grant.Code, "gitlab.") && references("project_repo_id") {
-		return nil, nil, &Failure{Code: GrantIncompatible, Field: "/project_repo_id"}
+	if strings.HasPrefix(grant.Code, "gitlab.") {
+		for _, old := range []string{"project_repo_id", "repo"} {
+			if references(old) {
+				return nil, nil, &Failure{Code: GrantIncompatible, Field: "/" + old}
+			}
+		}
 	}
 	if grant.Code == "gitlab.mr.merge" && references("review_token") {
 		return nil, nil, &Failure{Code: GrantIncompatible, Field: "/review_token"}

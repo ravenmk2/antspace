@@ -2,7 +2,7 @@
   "api_code": "gitlab.branch.delete",
   "title": "删除 GitLab 分支",
   "summary": "按完整名称删除一个远程分支。",
-  "description": "Use conn_id for the GitLab connection and repo for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Deletes the exact name under GitLab permissions and protection rules. A concurrent change to the named ref can occur before deletion. If the outcome is unknown, look up the name before retrying.",
+  "description": "Use conn_id for the GitLab connection and project for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Deletes the exact name under GitLab permissions and protection rules. A concurrent change to the named ref can occur before deletion. If the outcome is unknown, look up the name before retrying.",
   "effect": "write",
   "input_schema": {
     "type": "object",
@@ -12,7 +12,7 @@
         "minLength": 1,
         "maxLength": 20
       },
-      "repo": {
+      "project": {
         "type": "string",
         "minLength": 1,
         "maxLength": 2048
@@ -25,14 +25,14 @@
     },
     "required": [
       "conn_id",
-      "repo",
+      "project",
       "name"
     ],
     "additionalProperties": false
   },
   "example_args": {
     "conn_id": "17",
-    "repo": "97",
+    "project": "97",
     "name": "feature/change"
   },
   "result_description": "name of the branch whose deletion GitLab confirmed."

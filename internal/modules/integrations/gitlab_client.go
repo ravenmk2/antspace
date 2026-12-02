@@ -35,7 +35,7 @@ type GitLabClient struct {
 	token     string
 }
 
-func (s *Service) AgentGitLabClient(ctx context.Context, auth agentcore.Authorization, connID uint64, repo string, resource GitLabResource) (*GitLabClient, error) {
+func (s *Service) AgentGitLabClient(ctx context.Context, auth agentcore.Authorization, connID uint64, projectRef string, resource GitLabResource) (*GitLabClient, error) {
 	var client *GitLabClient
 	err := s.agentAccess(ctx, auth, func(tx identity.Tx, user *identity.User, r Repository) error {
 		scope := CredentialOwnership{Type: auth.AgentScopeKind, Owner: uint64(auth.AgentScopeID)}
@@ -106,7 +106,7 @@ func (s *Service) AgentGitLabClient(ctx context.Context, auth agentcore.Authoriz
 		return nil, err
 	}
 	// Resolve outside the transaction. All subsequent operations use the pinned numeric ID.
-	if err := client.selectProject(ctx, repo); err != nil {
+	if err := client.selectProject(ctx, projectRef); err != nil {
 		return nil, err
 	}
 	return client, nil
@@ -124,18 +124,18 @@ func validGitLabProjectPath(path string) bool {
 	return true
 }
 
-func (g *GitLabClient) selectProject(ctx context.Context, repo string) error {
-	id := repo
+func (g *GitLabClient) selectProject(ctx context.Context, projectRef string) error {
+	id := projectRef
 	if _, err := c.ID(id); err != nil {
-		if !validGitLabProjectPath(repo) {
-			return g.failure("INVALID_ARGUMENTS", "repo 需要是 GitLab 数字项目 ID 或未编码的完整命名空间路径。")
+		if !validGitLabProjectPath(projectRef) {
+			return g.failure("INVALID_ARGUMENTS", "project 需要是 GitLab 数字项目 ID 或未编码的完整命名空间路径。")
 		}
 		var project gitLabRepo
-		if _, err := g.request(ctx, http.MethodGet, "/"+url.PathEscape(repo), nil, http.StatusOK, nil, &project); err != nil {
+		if _, err := g.request(ctx, http.MethodGet, "/"+url.PathEscape(projectRef), nil, http.StatusOK, nil, &project); err != nil {
 			return err
 		}
 		id = project.ID.String()
-		if _, err := c.ID(id); err != nil || !strings.EqualFold(project.Path, repo) {
+		if _, err := c.ID(id); err != nil || !strings.EqualFold(project.Path, projectRef) {
 			return g.invalidResponse()
 		}
 	}

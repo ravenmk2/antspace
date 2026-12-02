@@ -2,7 +2,7 @@
   "api_code": "gitlab.branch.list",
   "title": "列出 GitLab 分支",
   "summary": "按名称搜索并分页读取仓库中的分支。",
-  "description": "Use conn_id for the GitLab connection and repo for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Page starts at 1 and page_size defaults to 20. Use next_page to continue.",
+  "description": "Use conn_id for the GitLab connection and project for the GitLab project ID as a decimal string or the unescaped full namespace/project path. Page starts at 1 and page_size defaults to 20. Use next_page to continue.",
   "effect": "read",
   "input_schema": {
     "type": "object",
@@ -12,7 +12,7 @@
         "minLength": 1,
         "maxLength": 20
       },
-      "repo": {
+      "project": {
         "type": "string",
         "minLength": 1,
         "maxLength": 2048
@@ -35,13 +35,13 @@
     },
     "required": [
       "conn_id",
-      "repo"
+      "project"
     ],
     "additionalProperties": false
   },
   "example_args": {
     "conn_id": "17",
-    "repo": "engineering/platform/service"
+    "project": "engineering/platform/service"
   },
   "result_description": "items contains name, commit_sha, protected, default and can_push. The response includes page, page_size and nullable next_page."
 }
