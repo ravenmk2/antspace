@@ -84,11 +84,13 @@ it.each([
     expect(
       items
         .filter((item) =>
-          /^(工作区|控制台|个人设置|退出登录)/.test(item.textContent ?? ""),
+          /^(工作区|控制台|个人设置|帮助|退出登录)/.test(
+            item.textContent ?? "",
+          ),
         )
         .map((item) => item.textContent),
     ).toEqual(
-      ["工作区", "控制台", "个人设置", "退出登录"].map(
+      ["工作区", "控制台", "个人设置", "帮助", "退出登录"].map(
         (label) => label + (label === currentArea ? "当前" : ""),
       ),
     );
@@ -180,6 +182,33 @@ it("selects all three appearance segments without closing the menu and restores 
   expect(
     await screen.findByRole("menuitemradio", { name: "跟随" }),
   ).toHaveAttribute("aria-checked", "true");
+});
+
+it("opens the GitHub link from Help and returns keyboard focus on Escape", async () => {
+  renderMenu("/home");
+  const user = userEvent.setup();
+  screen.getByRole("button", { name: "用户菜单，测试用户" }).focus();
+  await user.keyboard("{Enter}");
+  await screen.findByRole("menu");
+  await user.keyboard("{End}");
+  await waitFor(() =>
+    expect(screen.getByRole("menuitem", { name: "退出登录" })).toHaveFocus(),
+  );
+  await user.keyboard("{ArrowUp}");
+  const help = screen.getByRole("menuitem", { name: "帮助" });
+  expect(screen.getByRole("separator").nextElementSibling).toBe(help);
+  await waitFor(() => expect(help).toHaveFocus());
+  await user.keyboard("{ArrowRight}");
+  const github = await screen.findByRole("menuitem", { name: "GitHub" });
+  await waitFor(() => expect(github).toHaveFocus());
+  expect(github).toHaveAttribute(
+    "href",
+    "https://github.com/ravenmk2/antspace",
+  );
+  expect(github).toHaveAttribute("target", "_blank");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(help).toHaveFocus());
+  expect(help).toHaveAttribute("aria-expanded", "false");
 });
 
 it.each([false, true])(
