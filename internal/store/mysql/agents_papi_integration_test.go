@@ -48,6 +48,10 @@ func agentPAPIIntegration(t *testing.T, f *agentIntegrationFixture) {
 	if err != nil || initial.Pagination.Total != len(registry.Codes()) {
 		t.Fatalf("catalog: %v (%v)", initial, err)
 	}
+	issues, err := svc.GetPAPIGrants(f.Context, f.AdminToken, agent.ID, a.Query{Q: "gitlab.issue.", Enabled: new(false)})
+	if err != nil || issues.Pagination.Total != 6 {
+		t.Fatalf("available Issue operations before granting access: %v (%v)", issues, err)
+	}
 	const constraints = `{"args_schema":{"properties":{"n":{"minimum":9007199254740993,"maximum":9007199254740993}},"required":["n"]}}`
 	granted, err := svc.PutPAPIGrant(f.Context, f.AdminToken, agent.ID, "echo", initial.Tag, a.PAPIGrantWrite{Constraints: json.RawMessage(constraints)})
 	if err != nil {

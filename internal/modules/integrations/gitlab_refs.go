@@ -185,22 +185,3 @@ func (g *GitLabClient) DeleteRef(ctx context.Context, in GitLabRefName) (GitLabR
 	}
 	return in, nil
 }
-
-func (g *GitLabClient) refStatusError(status int, write bool) error {
-	switch status {
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return g.failure("ACCESS_DENIED", "GitLab 拒绝访问。请检查执行账号的凭证、项目权限及保护规则。")
-	case http.StatusNotFound:
-		return g.failure("NOT_FOUND", "GitLab 项目、分支或 Tag 不存在，或当前凭证不可见。")
-	case http.StatusConflict, http.StatusPreconditionFailed:
-		return g.failure("CONFLICT", "GitLab 报告引用冲突。请按名称查询当前状态。")
-	case http.StatusBadRequest, http.StatusMethodNotAllowed, http.StatusUnprocessableEntity:
-		return g.failure("REJECTED", "GitLab 拒绝了参数或当前状态下的操作。")
-	case http.StatusTooManyRequests:
-		return g.failure("RATE_LIMITED", "GitLab API 请求频率受限，请稍后重试。")
-	}
-	if write && (status < 400 || status >= 500 || status == http.StatusRequestTimeout) {
-		return g.unknown()
-	}
-	return g.failure("UNAVAILABLE", "GitLab 分支或 Tag 请求失败。")
-}

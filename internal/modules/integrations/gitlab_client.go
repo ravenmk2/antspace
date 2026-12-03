@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,7 @@ type GitLabResource string
 
 const (
 	GitLabMergeRequests GitLabResource = "/merge_requests"
+	GitLabIssues        GitLabResource = "/issues"
 	GitLabBranches      GitLabResource = "/repository/branches"
 	GitLabTags          GitLabResource = "/repository/tags"
 )
@@ -200,7 +202,7 @@ func (g *GitLabClient) request(ctx context.Context, method, suffix string, query
 		if g.resource == GitLabMergeRequests {
 			return nil, mrStatusError(res.StatusCode, write, strings.HasSuffix(suffix, "/merge"))
 		}
-		return nil, g.refStatusError(res.StatusCode, write)
+		return nil, g.statusError(res.StatusCode, write)
 	}
 	if status == http.StatusNoContent {
 		return res.Header, nil
@@ -252,12 +254,18 @@ func (g *GitLabClient) failure(code, message string) *GitLabFailure {
 	if g.resource == GitLabMergeRequests {
 		return mrError(code, message)
 	}
+	if g.resource == GitLabIssues {
+		return &GitLabFailure{Code: "GITLAB_ISSUE_" + code, Message: message}
+	}
 	return &GitLabFailure{Code: "GITLAB_REF_" + code, Message: message}
 }
 
 func (g *GitLabClient) unknown() *GitLabFailure {
 	if g.resource == GitLabMergeRequests {
 		return mrUnknown()
+	}
+	if g.resource == GitLabIssues {
+		return &GitLabFailure{Code: "GITLAB_ISSUE_OUTCOME_UNKNOWN", Message: "GitLab 写入结果未确认。请查询 Issue 或评论列表，核对结果后再决定是否重试。", Unknown: true}
 	}
 	return &GitLabFailure{Code: "GITLAB_REF_OUTCOME_UNKNOWN", Message: "GitLab 写入结果未确认。请按名称查询分支或 Tag，再决定是否重试。", Unknown: true}
 }
@@ -266,5 +274,34 @@ func (g *GitLabClient) invalidResponse() error {
 	if g.resource == GitLabMergeRequests {
 		return mrInvalidResponse()
 	}
+	if g.resource == GitLabIssues {
+		return g.failure("INVALID_RESPONSE", "GitLab 返回了无效或过大的 Issue 或评论响应。")
+	}
 	return g.failure("INVALID_RESPONSE", "GitLab 返回了无效或过大的分支或 Tag 响应。")
+}
+
+func (g *GitLabClient) statusError(status int, write bool) error {
+	switch status {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return g.failure("ACCESS_DENIED", "GitLab 拒绝访问。请检查执行账号的凭证、项目权限及保护规则。")
+	case http.StatusNotFound:
+		return g.failure("NOT_FOUND", "GitLab 项目或目标资源不存在，或当前凭证不可见。")
+	case http.StatusConflict, http.StatusPreconditionFailed:
+		return g.failure("CONFLICT", "GitLab 报告写入冲突。请查询目标资源的当前状态。")
+	case http.StatusBadRequest, http.StatusMethodNotAllowed, http.StatusUnprocessableEntity:
+		return g.failure("REJECTED", "GitLab 拒绝了参数或当前状态下的操作。")
+	case http.StatusTooManyRequests:
+		return g.failure("RATE_LIMITED", "GitLab API 请求频率受限，请稍后重试。")
+	}
+	if write && (status < 400 || status >= 500 || status == http.StatusRequestTimeout) {
+		return g.unknown()
+	}
+	return g.failure("UNAVAILABLE", "GitLab 请求失败。")
+}
+
+// GitLab interprets quick actions in issue and MR descriptions and notes.
+var gitLabQuickAction = regexp.MustCompile(`(?im)^[\t ]*/[a-z][a-z0-9_+-]*(?:[\t \r]|$)`)
+
+func hasGitLabQuickAction(text string) bool {
+	return gitLabQuickAction.MatchString(strings.ReplaceAll(text, "\r", "\n"))
 }

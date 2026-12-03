@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
-	"strings"
 )
 
 type GitLabMRFields struct {
@@ -108,11 +106,8 @@ func mrUnknown() *GitLabFailure {
 	}
 }
 
-// GitLab interprets slash commands in MR descriptions, including /merge.
-var mrQuickAction = regexp.MustCompile(`(?im)^[\t ]*/[a-z][a-z0-9_+-]*(?:[\t \r]|$)`)
-
 func validateMRDescription(desc *string) error {
-	if desc != nil && mrQuickAction.MatchString(strings.ReplaceAll(*desc, "\r", "\n")) {
+	if desc != nil && hasGitLabQuickAction(*desc) {
 		return mrError("QUICK_ACTION_NOT_ALLOWED", "MR 描述包含独立的斜杠指令行。请用行内代码引用指令，或使用对应的结构化参数。")
 	}
 	return nil

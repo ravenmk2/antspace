@@ -1,0 +1,39 @@
+{
+  "api_code": "gitlab.issue.get",
+  "title": "读取 GitLab Issue",
+  "summary": "按项目内的 IID 获取 Issue 详情。",
+  "description": "Use conn_id for the GitLab connection and project for the decimal project ID or unescaped full namespace/project path. Pass the project-local iid returned by list or create.",
+  "effect": "read",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "conn_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20
+      },
+      "project": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048
+      },
+      "iid": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "conn_id",
+      "project",
+      "iid"
+    ],
+    "additionalProperties": false
+  },
+  "example_args": {
+    "conn_id": "17",
+    "project": "97",
+    "iid": 42
+  },
+  "result_description": "The issue with iid, title, state, labels, web_url and updated_at, description, author, assignees, created_at, nullable closed_at and user_notes_count. Users contain username and name."
+}

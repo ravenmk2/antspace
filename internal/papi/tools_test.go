@@ -19,7 +19,8 @@ func TestPlatformAPIsUseGrantedOperationAndOriginalCall(t *testing.T) {
 	refs := GitLabRefOperations{List: handler, Get: handler, Create: handler, Delete: handler}
 	r, err := NewWithOperations(GitOperations{
 		Branches: refs, Tags: refs,
-		List: handler, Init: handler, Ensure: handler,
+		Issues: GitLabIssueOperations{List: handler, Get: handler, Create: handler, Update: handler, ListNotes: handler, CreateNote: handler},
+		List:   handler, Init: handler, Ensure: handler,
 		MergeRequests: GitLabMROperations{Create: handler, List: handler, Get: handler, Diff: handler, Update: handler, Merge: handler},
 	}, DingTalkOperations{List: handler, Send: handler})
 	if err != nil {
@@ -30,6 +31,12 @@ func TestPlatformAPIsUseGrantedOperationAndOriginalCall(t *testing.T) {
 		sandbox            bool
 	}{
 		{"git_repo.list", `{"project_code":"123"}`, "read", false},
+		{"gitlab.issue.list", `{"conn_id":"17","project":"97"}`, "read", false},
+		{"gitlab.issue.get", `{"conn_id":"17","project":"97","iid":42}`, "read", false},
+		{"gitlab.issue.create", `{"conn_id":"17","project":"97","title":"Improve validation"}`, "write", false},
+		{"gitlab.issue.update", `{"conn_id":"17","project":"97","iid":42,"state_event":"close"}`, "write", false},
+		{"gitlab.issue.note.list", `{"conn_id":"17","project":"97","iid":42,"activity_filter":"only_comments"}`, "read", false},
+		{"gitlab.issue.note.create", `{"conn_id":"17","project":"97","iid":42,"body":"Verified the change."}`, "write", false},
 		{"git_repo.init", `{"project_repo_id":"1","path":"repo one"}`, "write", true},
 		{"svc_cred.ensure", `{"conn_id":"1"}`, "write", true},
 		{"dingtalk_robot.list", `{}`, "read", false},

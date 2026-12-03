@@ -1,0 +1,49 @@
+{
+  "api_code": "gitlab.issue.note.create",
+  "title": "发表 GitLab Issue 评论",
+  "summary": "在 Issue 中创建普通评论或内部备注。",
+  "description": "Use conn_id for the GitLab connection and project for the decimal project ID or unescaped full namespace/project path. Supply a nonblank Markdown body. Lines containing GitLab quick actions are rejected. internal defaults to false.",
+  "effect": "write",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "conn_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20
+      },
+      "project": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048
+      },
+      "iid": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      },
+      "body": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000000
+      },
+      "internal": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "conn_id",
+      "project",
+      "iid",
+      "body"
+    ],
+    "additionalProperties": false
+  },
+  "example_args": {
+    "conn_id": "17",
+    "project": "97",
+    "iid": 42,
+    "body": "Verified the change."
+  },
+  "result_description": "The saved note with id, body, author (username and name), system, internal, created_at and updated_at."
+}

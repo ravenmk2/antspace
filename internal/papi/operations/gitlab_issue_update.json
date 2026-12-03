@@ -1,0 +1,80 @@
+{
+  "api_code": "gitlab.issue.update",
+  "title": "更新 GitLab Issue",
+  "summary": "修改 Issue 字段、标签或开关状态。",
+  "description": "Use conn_id for the GitLab connection and project for the decimal project ID or unescaped full namespace/project path. Supply at least one update field. Omitted fields keep their values. An empty description or labels array clears that field. add_labels and remove_labels change only the specified labels. GitLab creates missing labels when assigning them. Use a nonblank title. Description lines containing quick actions are rejected.",
+  "effect": "write",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "conn_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20
+      },
+      "project": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048
+      },
+      "iid": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      },
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 255
+      },
+      "description": {
+        "type": "string",
+        "maxLength": 1048576
+      },
+      "state_event": {
+        "type": "string",
+        "enum": [
+          "close",
+          "reopen"
+        ]
+      },
+      "labels": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "add_labels": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "remove_labels": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      }
+    },
+    "required": [
+      "conn_id",
+      "project",
+      "iid"
+    ],
+    "additionalProperties": false
+  },
+  "example_args": {
+    "conn_id": "17",
+    "project": "97",
+    "iid": 42,
+    "state_event": "close"
+  },
+  "result_description": "The issue with iid, title, state, labels, web_url and updated_at, description, author, assignees, created_at, nullable closed_at and user_notes_count. Users contain username and name."
+}

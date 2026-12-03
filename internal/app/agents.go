@@ -80,6 +80,7 @@ func newAgentApplication(dataDir string, installer *install.Service, accounts *i
 		Branches:      gitLabRefOperations(gitAPIs.integrations, integrations.GitLabBranches),
 		Tags:          gitLabRefOperations(gitAPIs.integrations, integrations.GitLabTags),
 		MergeRequests: gitLabMROperations(gitAPIs.integrations),
+		Issues:        gitLabIssueOperations(gitAPIs.integrations),
 	}, papi.DingTalkOperations{List: robotAPI.list, Send: robotAPI.send})
 	if err != nil {
 		return nil, err

@@ -89,3 +89,14 @@ func gitLabRefOperations(s *integrations.Service, resource integrations.GitLabRe
 		Delete: gitLabHandler(s, resource, (*integrations.GitLabClient).DeleteRef),
 	}
 }
+
+func gitLabIssueOperations(s *integrations.Service) papi.GitLabIssueOperations {
+	return papi.GitLabIssueOperations{
+		List:       gitLabHandler(s, integrations.GitLabIssues, (*integrations.GitLabClient).ListIssues),
+		Get:        gitLabHandler(s, integrations.GitLabIssues, (*integrations.GitLabClient).GetIssue),
+		Create:     gitLabHandler(s, integrations.GitLabIssues, (*integrations.GitLabClient).CreateIssue),
+		Update:     gitLabHandler(s, integrations.GitLabIssues, (*integrations.GitLabClient).UpdateIssue),
+		ListNotes:  gitLabHandler(s, integrations.GitLabIssues, (*integrations.GitLabClient).ListIssueNotes),
+		CreateNote: gitLabHandler(s, integrations.GitLabIssues, (*integrations.GitLabClient).CreateIssueNote),
+	}
+}
