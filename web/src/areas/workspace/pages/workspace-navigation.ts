@@ -1,5 +1,6 @@
 export const workspaceProjectPages = [
   "overview",
+  "activities",
   "repositories",
   "jobs",
   "events",

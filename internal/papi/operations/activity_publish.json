@@ -1,0 +1,49 @@
+{
+  "api_code": "activity.publish",
+  "title": "发布项目动态",
+  "summary": "向助手所属项目的「最近动态」发布工作结果。",
+  "description": "Publish one project-visible result with a single-line title. Prefer activity for routine updates. Only send DingTalk when explicitly requested. Level 10 is low attention, 20 (default) normal, 30 important. Details support Markdown, up to 16 KiB UTF-8. Omit target for no link or use agent-sessions/current, agent-sessions/ID, projects/ID, job-runs/ID within this project. Never publish private chat contents or credentials. Reuse the same idempotency_key for retries of a logical report in this run.",
+  "effect": "write",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "details": {
+        "type": "string",
+        "maxLength": 16384
+      },
+      "level": {
+        "type": "integer",
+        "enum": [
+          10,
+          20,
+          30
+        ]
+      },
+      "target": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "idempotency_key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "title"
+    ],
+    "additionalProperties": false
+  },
+  "example_args": {
+    "title": "发布前检查已完成",
+    "target": "agent-sessions/current",
+    "idempotency_key": "release-check"
+  },
+  "result_description": "activity_id is the persisted activity ID as a decimal string. Replaying the same key and content returns the same ID."
+}

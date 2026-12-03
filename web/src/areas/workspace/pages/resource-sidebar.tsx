@@ -1,4 +1,5 @@
 import {
+  Activity,
   Bot,
   Cable,
   FileText,
@@ -35,6 +36,12 @@ interface Destination {
 
 const projectLinks: Destination[] = [
   { key: "overview", label: "项目总览", icon: LayoutDashboard, suffix: "" },
+  {
+    key: "activities",
+    label: "最近动态",
+    icon: Activity,
+    suffix: "?tab=activities",
+  },
   {
     key: "description",
     label: "项目介绍",

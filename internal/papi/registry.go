@@ -102,10 +102,10 @@ func New() (*Registry, error) {
 		Issues: GitLabIssueOperations{List: unavailable, Get: unavailable, Create: unavailable, Update: unavailable, ListNotes: unavailable, CreateNote: unavailable},
 		List:   unavailable, Init: unavailable, Ensure: unavailable,
 		MergeRequests: GitLabMROperations{Create: unavailable, List: unavailable, Get: unavailable, Diff: unavailable, Update: unavailable, Merge: unavailable},
-	}, DingTalkOperations{List: unavailable, Send: unavailable})
+	}, DingTalkOperations{List: unavailable, Send: unavailable}, unavailable)
 }
 
-func NewWithOperations(git GitOperations, ding DingTalkOperations) (*Registry, error) {
+func NewWithOperations(git GitOperations, ding DingTalkOperations, publishActivity OperationHandler) (*Registry, error) {
 	return loadRegistry(definitions, map[string]binding{
 		"operations/gitlab_issue_list.json":        {revision: "1", maxArgsBytes: 32 << 10, run: git.Issues.List},
 		"operations/gitlab_issue_get.json":         {revision: "1", maxArgsBytes: 32 << 10, run: git.Issues.Get},
@@ -113,6 +113,7 @@ func NewWithOperations(git GitOperations, ding DingTalkOperations) (*Registry, e
 		"operations/gitlab_issue_update.json":      {revision: "1", maxArgsBytes: 128 << 10, run: git.Issues.Update},
 		"operations/gitlab_issue_note_list.json":   {revision: "1", maxArgsBytes: 32 << 10, run: git.Issues.ListNotes},
 		"operations/gitlab_issue_note_create.json": {revision: "1", maxArgsBytes: 128 << 10, run: git.Issues.CreateNote},
+		"operations/activity_publish.json":         {revision: "1", maxArgsBytes: 128 << 10, projectOnly: true, run: publishActivity},
 		"operations/dingtalk_robot_list.json":      {revision: "1", maxArgsBytes: 1024, projectOnly: true, run: ding.List},
 		"operations/dingtalk_robot_send.json":      {revision: "1", maxArgsBytes: 128 << 10, projectOnly: true, run: ding.Send},
 		"operations/git_repo_list.json":            {revision: "1", maxArgsBytes: 1024, run: git.List},

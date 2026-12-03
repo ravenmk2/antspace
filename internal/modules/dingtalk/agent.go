@@ -28,44 +28,12 @@ func ReadAuthentication(r Repository, id uint64, cipher func(string, string, boo
 }
 
 func (s *Service) agentProject(ctx context.Context, auth agentcore.Authorization, work func(Repository, uint64) error) error {
-	pid := uint64(auth.AgentScopeID)
-	denied := httpx.E(403, "RESOURCE_ACCESS_DENIED", "运行账号没有此项目的访问权限")
-	if auth.AgentScopeKind != "project" || pid == 0 || !auth.Allows("project", auth.AgentScopeID, "member") {
-		return denied
-	}
-	store, err := s.Store()
-	if err != nil {
-		return err
-	}
-	return store.Transact(ctx, func(tx identity.Tx) error {
-		uid := uint64(auth.AccountID)
-		users, err := tx.LockUsers([]uint64{uid})
-		if err != nil {
-			return err
-		}
-		user := users[uid]
-		if user == nil || user.DeletedAt != nil || user.Status != "active" || user.AuthVersion != uint64(auth.AccountVersion) {
-			return denied
-		}
-		projects, ok := tx.(collaboration.Repository)
-		if !ok {
-			return httpx.E(503, "SERVICE_UNAVAILABLE", "项目服务暂不可用")
-		}
-		if err = projects.LockCollaboration(collaboration.Project, pid, 0); err != nil {
-			return err
-		}
-		project, err := projects.Resource(collaboration.Project, pid, uid)
-		if err != nil {
-			return err
-		}
-		if project == nil || project.EndedAt != nil || (!project.IsMember && user.Role != "admin") {
-			return denied
-		}
+	return collaboration.WithAgentProject(ctx, s.Store, auth, func(tx identity.Tx, p *collaboration.Resource, _ *identity.User) error {
 		r, err := repository(tx)
 		if err != nil {
 			return err
 		}
-		return work(r, pid)
+		return work(r, p.ID)
 	})
 }
 

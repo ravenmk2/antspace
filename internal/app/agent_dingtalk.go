@@ -14,20 +14,16 @@ import (
 
 type agentDingTalk struct{ service *dingtalk.Service }
 
-type dingTalkFailure struct{ observation agentcore.DispatchObservation }
-
-func (f *dingTalkFailure) Error() string { return f.observation.Reason }
-
 func robotPreparationError(err error) error {
 	no := false
 	var failure *httpx.Error
 	if errors.As(err, &failure) {
-		return &dingTalkFailure{toolObservation("failed", failure.Code, failure.Message, &no)}
+		return &platformOperationFailure{toolObservation("failed", failure.Code, failure.Message, &no)}
 	}
 	if errors.Is(err, dingtalk.ErrAuthenticationUnavailable) {
-		return &dingTalkFailure{toolFailure("ROBOT_AUTHENTICATION_UNAVAILABLE", &no)}
+		return &platformOperationFailure{toolFailure("ROBOT_AUTHENTICATION_UNAVAILABLE", &no)}
 	}
-	return &dingTalkFailure{toolFailure("DINGTALK_UNAVAILABLE", &no)}
+	return &platformOperationFailure{toolFailure("DINGTALK_UNAVAILABLE", &no)}
 }
 
 func (d *agentDingTalk) list(ctx context.Context, x agentcore.ExecutionContext, _ agentcore.ID, raw json.RawMessage) (json.RawMessage, error) {
@@ -67,11 +63,11 @@ func robotSendResult(code, status string) (json.RawMessage, error) {
 		return json.Marshal(map[string]string{"robot_code": code, "status": "accepted"})
 	case "rejected":
 		yes := true
-		return nil, &dingTalkFailure{toolFailure("DINGTALK_REJECTED", &yes)}
+		return nil, &platformOperationFailure{toolFailure("DINGTALK_REJECTED", &yes)}
 	case "failed_before_submit":
 		no := false
-		return nil, &dingTalkFailure{toolFailure("SEND_NOT_SUBMITTED", &no)}
+		return nil, &platformOperationFailure{toolFailure("SEND_NOT_SUBMITTED", &no)}
 	default:
-		return nil, &dingTalkFailure{toolObservation("outcome_unknown", "DINGTALK_RESULT_UNKNOWN", "钉钉消息可能已发出。请核实群内记录，勿自动重发。", nil)}
+		return nil, &platformOperationFailure{toolObservation("outcome_unknown", "DINGTALK_RESULT_UNKNOWN", "钉钉消息可能已发出。请核实群内记录，勿自动重发。", nil)}
 	}
 }

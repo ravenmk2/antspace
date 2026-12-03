@@ -261,10 +261,19 @@ func (s *Store) schemaReady(ctx context.Context, target int64) error {
 		return err
 	}
 	var tables int
-	if err = s.db.GetContext(ctx, &tables, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' AND TABLE_NAME IN ('user','user_password','avatar_file','session','system_setting','system_instance','audit_event','icon_file','project','team','project_member','team_member','project_team','role','role_binding','user_sidebar_preference','user_project_shortcut','user_team_shortcut','service_connection','service_connection_grant','service_connection_gitlab','credential','remote_host','remote_host_key','credential_preference','project_repository','project_repository_label','project_repository_label_binding','email_profile','email_sender_name','email_template','email_send_log','sms_profile','sms_template','sms_send_log','dingtalk_robot')"); err != nil {
+	if err = s.db.GetContext(ctx, &tables, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' AND TABLE_NAME IN ('user','user_password','avatar_file','session','system_setting','system_instance','audit_event','activity','icon_file','project','team','project_member','team_member','project_team','role','role_binding','user_sidebar_preference','user_project_shortcut','user_team_shortcut','service_connection','service_connection_grant','service_connection_gitlab','credential','remote_host','remote_host_key','credential_preference','project_repository','project_repository_label','project_repository_label_binding','email_profile','email_sender_name','email_template','email_send_log','sms_profile','sms_template','sms_send_log','dingtalk_robot')"); err != nil {
 		return err
 	}
-	if tables != 36 {
+	if tables != 37 {
+		return install.ErrIncompleteSchema
+	}
+	var publishIndex string
+	if err = s.db.GetContext(ctx, &publishIndex, `SELECT COALESCE(GROUP_CONCAT(column_name ORDER BY seq_in_index),'')
+FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='activity'
+AND index_name='uq_activity_publish' AND non_unique=0`); err != nil {
+		return err
+	}
+	if publishIndex != "source_kind,source_id,scope_kind,scope_id,idempotency_key" {
 		return install.ErrIncompleteSchema
 	}
 	var messageColumns int

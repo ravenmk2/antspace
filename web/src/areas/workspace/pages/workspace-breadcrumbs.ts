@@ -45,6 +45,7 @@ export function workspaceBreadcrumbs(
   if (project) {
     const view = resolveWorkspaceProjectView(path, search);
     const labels: Record<string, string> = {
+      activities: "最近动态",
       repositories: "Git 仓库",
       jobs: "项目作业",
       events: "事件订阅",

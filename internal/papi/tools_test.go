@@ -22,7 +22,7 @@ func TestPlatformAPIsUseGrantedOperationAndOriginalCall(t *testing.T) {
 		Issues: GitLabIssueOperations{List: handler, Get: handler, Create: handler, Update: handler, ListNotes: handler, CreateNote: handler},
 		List:   handler, Init: handler, Ensure: handler,
 		MergeRequests: GitLabMROperations{Create: handler, List: handler, Get: handler, Diff: handler, Update: handler, Merge: handler},
-	}, DingTalkOperations{List: handler, Send: handler})
+	}, DingTalkOperations{List: handler, Send: handler}, handler)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,6 +39,7 @@ func TestPlatformAPIsUseGrantedOperationAndOriginalCall(t *testing.T) {
 		{"gitlab.issue.note.create", `{"conn_id":"17","project":"97","iid":42,"body":"Verified the change."}`, "write", false},
 		{"git_repo.init", `{"project_repo_id":"1","path":"repo one"}`, "write", true},
 		{"svc_cred.ensure", `{"conn_id":"1"}`, "write", true},
+		{"activity.publish", `{"title":"检查完成","level":30}`, "write", false},
 		{"dingtalk_robot.list", `{}`, "read", false},
 		{"dingtalk_robot.send", `{"robot_code":"notify","format":"text","body":"完成"}`, "write", false},
 		{"gitlab.branch.list", `{"conn_id":"17","project":"engineering/platform/service"}`, "read", false},

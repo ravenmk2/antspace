@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Navigate, useParams, useSearchParams } from "react-router";
 import {
+  Activity,
   Archive,
   FileText,
   FolderGit2,
@@ -38,6 +39,7 @@ import { useSubmission } from "@/hooks/use-form";
 import type { Resource } from "@/types/collaboration";
 import { ResourceMetadata } from "@/features/collaboration/resource-detail";
 import { ProjectRoles } from "@/features/collaboration/project-roles";
+import { ProjectActivities } from "@/features/collaboration/project-activities";
 import { ProjectInformation } from "@/areas/console/pages/projects/project-information";
 import { ProjectMembers } from "@/areas/console/pages/projects/project-members";
 import { ProjectTeams } from "@/areas/console/pages/projects/project-teams";
@@ -51,7 +53,13 @@ import { ProjectProfileEditor } from "@/areas/console/pages/projects/project-pro
 import { isRemovedProjectView } from "@/features/collaboration/project-navigation";
 
 type ProjectTab =
-  "overview" | "members" | "roles" | "teams" | "repositories" | "settings";
+  | "overview"
+  | "activities"
+  | "members"
+  | "roles"
+  | "teams"
+  | "repositories"
+  | "settings";
 
 export function AdminProjectDetail() {
   const { projectId } = useParams();
@@ -87,9 +95,14 @@ function requestedTab(tab: string | null, section: string | null): ProjectTab {
     return "settings";
   }
   if (
-    ["overview", "members", "roles", "teams", "repositories"].includes(
-      tab ?? "",
-    )
+    [
+      "overview",
+      "activities",
+      "members",
+      "roles",
+      "teams",
+      "repositories",
+    ].includes(tab ?? "")
   )
     return tab as ProjectTab;
   return "overview";
@@ -118,6 +131,15 @@ function DetailContent({
         <span className="inline-flex items-center gap-2">
           <FileText className="size-4" />
           项目介绍
+        </span>
+      ),
+    },
+    {
+      value: "activities",
+      label: (
+        <span className="inline-flex items-center gap-2">
+          <Activity className="size-4" />
+          最近动态
         </span>
       ),
     },
@@ -298,6 +320,7 @@ function DetailContent({
     >
       <div className="min-w-0">
         {tab === "overview" && <ProjectInformation project={project} />}
+        {tab === "activities" && <ProjectActivities projectId={project.id} />}
         {tab === "members" && <ProjectMembers project={project} />}
         {tab === "roles" && <ProjectRoles project={project} />}
         {tab === "teams" && <ProjectTeams project={project} />}

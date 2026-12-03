@@ -144,6 +144,10 @@ func (d *agentToolDispatcher) Dispatch(ctx context.Context, execution agentcore.
 	}
 }
 
+type platformOperationFailure struct{ observation agentcore.DispatchObservation }
+
+func (f *platformOperationFailure) Error() string { return f.observation.Reason }
+
 func (d *agentToolDispatcher) dispatchPlatformAPI(ctx context.Context, ref agentcore.ExecutionRef, permit agentcore.DispatchPermit) (agentcore.DispatchObservation, error) {
 	no := false
 	execution, err := d.service.AuthorizeExecution(ctx, ref)
@@ -163,9 +167,9 @@ func (d *agentToolDispatcher) dispatchPlatformAPI(ctx context.Context, ref agent
 	if errors.As(err, &failure) {
 		return toolObservation("failed", failure.Code, failure.Content(), &no), nil
 	}
-	var dingFailure *dingTalkFailure
-	if errors.As(err, &dingFailure) {
-		return dingFailure.observation, nil
+	var opFailure *platformOperationFailure
+	if errors.As(err, &opFailure) {
+		return opFailure.observation, nil
 	}
 	var gitLabFailure *integrations.GitLabFailure
 	if errors.As(err, &gitLabFailure) {

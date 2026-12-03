@@ -60,6 +60,29 @@ func registerCollaboration(b *gin.RouterGroup, o Options) {
 			httpx.Data(c, 200, gin.H{"items": items})
 		}
 	})
+	b.GET("/projects/:id/activities", func(c *gin.Context) {
+		id, ok := collaborationID(c, "id")
+		if !ok {
+			return
+		}
+		level, ok := queryInt(c, "min_level", 10)
+		if !ok {
+			return
+		}
+		var before uint64
+		if raw, exists := c.GetQuery("before_id"); exists {
+			var err error
+			before, err = collab.ID(raw)
+			if err != nil {
+				httpx.Write(c, httpx.Invalid("before_id", "invalid_format"))
+				return
+			}
+		}
+		page, a, err := s.Activities(c.Request.Context(), rawSession(c), id, before, level)
+		if collaborationFinish(c, o, a, err) {
+			httpx.Data(c, 200, page)
+		}
+	})
 	registerIcons(b, o, s)
 	registerProjectRoles(b, o, s)
 	b.GET("/icon-catalog", func(c *gin.Context) {

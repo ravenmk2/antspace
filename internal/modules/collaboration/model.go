@@ -122,6 +122,7 @@ type RunAccountOption struct {
 }
 
 type Repository interface {
+	ActivityRepository
 	RunAccountOptions(uint64) ([]RunAccountOption, error)
 	RoleRepository
 	CollaborationUsers(Kind, uint64) ([]uint64, error)

@@ -24,7 +24,7 @@ func TestRobotSendSettlement(t *testing.T) {
 			}
 			continue
 		}
-		var failure *dingTalkFailure
+		var failure *platformOperationFailure
 		if !errors.As(err, &failure) {
 			t.Fatalf("%s returned %v", tc.provider, err)
 		}

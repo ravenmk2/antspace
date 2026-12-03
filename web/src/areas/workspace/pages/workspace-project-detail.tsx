@@ -31,6 +31,7 @@ import { ProjectRoles } from "@/features/collaboration/project-roles";
 import { MembersPanel } from "@/areas/workspace/pages/member-panels";
 import { WorkspaceResourceProfileEditor } from "@/areas/workspace/pages/resource-profile-editor";
 import { ProjectDescription } from "@/areas/workspace/pages/project-description";
+import { ProjectActivities } from "@/features/collaboration/project-activities";
 import { ProjectOverview } from "@/areas/workspace/pages/project-overview";
 import { useWorkspaceShortcut } from "@/areas/workspace/pages/use-workspace-shortcut";
 import { WorkspaceResourceActions } from "@/areas/workspace/pages/workspace-resource-actions";
@@ -167,6 +168,9 @@ function ProjectContent({
         </>
       )}
 
+      {view.page === "activities" && (
+        <ProjectActivities projectId={project.id} />
+      )}
       {view.page === "repositories" && (
         <>
           <PageHeader
