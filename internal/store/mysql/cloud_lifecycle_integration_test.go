@@ -12,6 +12,7 @@ import (
 	"github.com/ravenmk2/antspace/internal/modelcore"
 	a "github.com/ravenmk2/antspace/internal/modules/agents"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
+	"github.com/ravenmk2/antspace/internal/papi"
 	"github.com/ravenmk2/antspace/internal/platform/cryptox"
 	sb "github.com/ravenmk2/antspace/internal/sandboxcore"
 )
@@ -274,4 +275,108 @@ func cloudLifecycleIntegration(t *testing.T, f *agentIntegrationFixture) {
 		}
 	})
 	t.Run("pinned_skills_wait_for_old_turns", func(t *testing.T) { cloudSkillBindingsIntegration(t, f, svc, remote) })
+	t.Run("unknown_comment_releases_exclusive_lease", func(t *testing.T) { cloudUnknownCommentIntegration(t, f, svc) })
+}
+
+func cloudUnknownCommentIntegration(t *testing.T, f *agentIntegrationFixture, cloud *a.CloudService) {
+	host, ctx := f.Agents, f.Context
+	registry, err := papi.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldTool, oldRegistry, oldEpoch := host.Catalog.Tool, host.PAPI, cloud.Epoch
+	t.Cleanup(func() { host.Catalog.Tool, host.PAPI, cloud.Epoch = oldTool, oldRegistry, oldEpoch })
+	host.PAPI = registry
+	host.Catalog.Tool = func(ctx context.Context, tx identity.Tx, key string) (*a.ToolDescriptor, error) {
+		d, err := oldTool(ctx, tx, key)
+		if key == papi.CallTool {
+			d.ExecutionClass, d.RequiresSandbox = "read_only", false
+		}
+		return d, err
+	}
+	agent := sandboxRobotChatAgent(t, f, "comment")
+	tag, err := host.GetDefinition(ctx, f.AdminToken, agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = host.PatchDefinition(ctx, f.AdminToken, agent.ID, tag.Tag, a.DefinitionPatch{PoolCapacity: a.Field[int]{Set: true, Value: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	bindings, err := host.GetToolBindings(ctx, f.AdminToken, agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = host.PutToolBindings(ctx, f.AdminToken, agent.ID, bindings.Tag, a.ToolBindingsWrite{Items: []a.ToolBindingWrite{
+		{ToolKey: papi.CallTool, Policy: "allow", Constraints: json.RawMessage(`{}`)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grants, err := host.GetPAPIGrants(ctx, f.AdminToken, agent.ID, a.Query{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, code := range []string{"gitlab.issue.note.create", "git_repo.init"} {
+		grants, err = host.PutPAPIGrant(ctx, f.AdminToken, agent.ID, code, grants.Tag, a.PAPIGrantWrite{Constraints: json.RawMessage(`{}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	x := runtimeClaim(t, f, runtimeSession(t, f, agent.ID).Configuration.ID, "review issue")
+	call := commandDeclare(t, f, x, 1, papi.CallTool, `{"api":"gitlab.issue.note.create","args":{"conn_id":"17","project":"97","iid":2,"body":"Reviewed"}}`)
+	_, err = host.CompleteTool(ctx, x.Ref, core.ToolResult{Call: call, Observation: core.DispatchObservation{Status: "outcome_unknown", Reason: "GITLAB_ISSUE_OUTCOME_UNKNOWN", Content: "comment unconfirmed"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = host.EndRoot(ctx, x.Ref, core.RunEnd{Status: core.Failed, Reason: "comment_unconfirmed"}); err != nil {
+		t.Fatal(err)
+	}
+	cloud.Epoch = "replacement-cloud-worker"
+	for range 2 {
+		if err = cloud.ProcessPending(ctx, 50); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := runtimeClaim(t, f, runtimeSession(t, f, agent.ID).Configuration.ID, "next review")
+	if x.Binding == nil || next.Binding == nil || next.Binding.ComputerID != x.Binding.ComputerID || x.Binding.ID == next.Binding.ID {
+		t.Fatal("next review did not acquire a new lease on the same computer")
+	}
+	if _, err = cloud.AcquireExecutionComputer(ctx, x.Ref, uint64(call.ID), "tool_call", strconv.FormatUint(uint64(call.ID), 10)); err == nil {
+		t.Fatal("old worker regained access after reassignment")
+	}
+	var verified bool
+	err = f.Store.db.GetContext(ctx, &verified, `SELECT c.status='outcome_unknown' AND c.reconciled_outcome IS NULL
+ AND c.authorization_snapshot->'$.requires_sandbox'=CAST('false' AS JSON) AND r.settled_at IS NULL
+ AND l.released_at < l.lease_expires_at AND s.released_at=l.released_at AND s.fence_version=2
+ FROM agent_tool_call c JOIN agent_run r ON r.id=c.root_run_id
+ JOIN agent_cloud_computer_lease l ON l.root_run_id=r.id JOIN sandbox_lease s ON s.id=l.sandbox_lease_id WHERE c.id=?`, call.ID)
+	if err != nil || !verified {
+		t.Fatal("expected early fenced release with the comment still unresolved", err)
+	}
+	// The very same papi_call tool can also dispatch work onto the computer.
+	setup := commandDeclare(t, f, next, 1, papi.CallTool, `{"api":"git_repo.init","args":{"project_repo_id":"1","path":"repo"}}`)
+	_, err = host.CompleteTool(ctx, next.Ref, core.ToolResult{Call: setup, Observation: core.DispatchObservation{Status: "outcome_unknown", Content: "repository setup interrupted"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeEnd(t, f, next)
+	if err = cloud.ProcessPending(ctx, 50); err != nil {
+		t.Fatal(err)
+	}
+	err = f.Store.db.GetContext(ctx, &verified, `SELECT l.state='reconciling' AND l.released_at IS NULL
+ AND c.authorization_snapshot->'$.requires_sandbox'=CAST('true' AS JSON)
+ FROM agent_cloud_computer_lease l JOIN agent_tool_call c ON c.root_run_id=l.root_run_id WHERE c.id=?`, setup.ID)
+	if err != nil || !verified {
+		t.Fatal("uncertain repository initialization lost its lease", err)
+	}
+	if _, err = host.RecordReconciliation(ctx, core.ReconciliationEvidence{Ref: next.Ref, CallID: setup.ID, ObservedStatus: "failed", Executed: new(true), Reason: "physical_execution_ended", ObservedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	if err = cloud.ProcessPending(ctx, 50); err != nil {
+		t.Fatal(err)
+	}
+	err = f.Store.db.GetContext(ctx, &verified, "SELECT released_at < lease_expires_at FROM agent_cloud_computer_lease WHERE root_run_id=?", next.Ref.RunID)
+	if err != nil || !verified {
+		t.Fatal("reconciled repository initialization still holds the computer", err)
+	}
 }

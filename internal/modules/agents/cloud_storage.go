@@ -112,6 +112,7 @@ type CloudRepository interface {
 
 	ComputerSessions(uint64) ([]SessionRow, error)
 	CloudRootWorkPending(uint64) (bool, error)
+	UnresolvedCloudToolCalls(uint64) ([]ToolCallRow, error)
 	SkillState(uint64, uint64, bool) (*CloudSkillStateRow, error)
 	SaveSkillState(*CloudSkillStateRow) error
 	CloudExecution(uint64, bool) (*CloudExecutionRow, error)

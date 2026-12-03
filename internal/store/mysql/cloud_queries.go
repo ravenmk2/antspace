@@ -20,12 +20,18 @@ func (t *agentsTx) CloudRootWorkPending(root uint64) (bool, error) {
 	var busy bool
 	e := t.tx.GetContext(t.ctx, &busy, `SELECT
  EXISTS(SELECT 1 FROM agent_run WHERE root_run_id=? AND finished_at IS NULL)
- OR EXISTS(SELECT 1 FROM agent_tool_call WHERE root_run_id=? AND (result_event_seq IS NULL OR (status='outcome_unknown' AND reconciled_outcome IS NULL)))
  OR EXISTS(SELECT 1 FROM agent_file_operation WHERE root_run_id=? AND finished_at IS NULL)
  OR EXISTS(SELECT 1 FROM sandbox_execution e JOIN agent_sandbox_execution a ON a.sandbox_execution_id=e.id WHERE a.root_run_id=? AND finished_at IS NULL)
  OR EXISTS(SELECT 1 FROM cloud_computer_operation WHERE root_run_id=? AND finished_at IS NULL)
- OR EXISTS(SELECT 1 FROM agent_resource_reference WHERE resource_kind IN ('cloud_lease','local_worker') AND resource_id=? AND released_at IS NULL)`, root, root, root, root, root, root)
+ OR EXISTS(SELECT 1 FROM agent_resource_reference WHERE resource_kind IN ('cloud_lease','local_worker') AND resource_id=? AND released_at IS NULL)`, root, root, root, root, root)
 	return busy, e
+}
+
+func (t *agentsTx) UnresolvedCloudToolCalls(root uint64) ([]a.ToolCallRow, error) {
+	var calls []a.ToolCallRow
+	err := t.tx.SelectContext(t.ctx, &calls, `SELECT tool_key, mcp_binding_id, authorization_snapshot FROM agent_tool_call
+ WHERE root_run_id=? AND (result_event_seq IS NULL OR (status='outcome_unknown' AND reconciled_outcome IS NULL))`, root)
+	return calls, err
 }
 
 func (t *agentsTx) PersonalComputer(owner uint64, lock bool) (*a.CloudComputerRow, error) {

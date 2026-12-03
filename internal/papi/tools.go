@@ -25,6 +25,10 @@ type Authorization struct {
 	Fingerprint string `json:"definition_fingerprint,omitempty"`
 }
 
+func (op *Operation) MatchesAuthorization(auth Authorization) bool {
+	return op != nil && auth.Code == op.Code && auth.Fingerprint == op.fingerprint
+}
+
 type Failure struct {
 	Code       string `json:"code"`
 	Field      string `json:"field_path,omitempty"`
@@ -150,7 +154,7 @@ func (r *Registry) Dispatch(ctx context.Context, execution agentcore.ExecutionCo
 	if err != nil {
 		return nil, err
 	}
-	if authorization.Code != op.Code || authorization.Fingerprint != op.fingerprint {
+	if !op.MatchesAuthorization(authorization) {
 		return nil, &Failure{Code: DefinitionChanged}
 	}
 	if key == DescTool {

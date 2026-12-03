@@ -168,6 +168,7 @@ func (s *Service) PrepareDispatch(ctx context.Context, ref agentcore.ExecutionRe
 			}
 		}
 		var blockedContent string
+		var papiRequiresSandbox bool
 		if blocked == "" && papi.IsTool(call.Spec.Key) && call.Spec.MCP == nil {
 			var authorization papi.Authorization
 			authorization, e = s.PAPI.Prepare(ctx, x.Execution, call.Spec.Key, call.Call.Arguments)
@@ -179,11 +180,10 @@ func (s *Service) PrepareDispatch(ctx context.Context, ref agentcore.ExecutionRe
 			case e != nil:
 				return e
 			default:
-				if call.Spec.Key == papi.CallTool && s.PAPI.Operation(authorization.Code).RequiresSandbox() {
-					if x.Execution.Binding == nil || x.Execution.Binding.InstanceID == 0 {
-						blocked = "SANDBOX_UNAVAILABLE"
-						break
-					}
+				papiRequiresSandbox = call.Spec.Key == papi.CallTool && s.PAPI.Operation(authorization.Code).RequiresSandbox()
+				if papiRequiresSandbox && (x.Execution.Binding == nil || x.Execution.Binding.InstanceID == 0) {
+					blocked = "SANDBOX_UNAVAILABLE"
+					break
 				}
 				resourceAuthorization, e = json.Marshal(authorization)
 				if e != nil {
@@ -282,6 +282,7 @@ func (s *Service) PrepareDispatch(ctx context.Context, ref agentcore.ExecutionRe
 		row.AgentConfigVersion = x.Agent.RowVersion
 		row.ResourceConfigVersion = x.Agent.RowVersion
 		authorization := map[string]any{"principal": x.Execution.Principal, "tool_binding_id": agentcore.ID(binding.ID), "agent_configuration_revision": agentcore.Version(x.Agent.RowVersion), "constraints": binding.Constraints, "resource": resourceAuthorization}
+		authorization["requires_sandbox"] = descriptor.RequiresSandbox || papiRequiresSandbox
 		if call.Spec.MCP != nil {
 			delete(authorization, "tool_binding_id")
 			authorization["mcp_binding_id"] = strconv.FormatUint(binding.ID, 10)

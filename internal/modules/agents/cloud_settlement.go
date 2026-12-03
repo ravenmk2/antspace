@@ -2,11 +2,54 @@ package agents
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
 	"github.com/ravenmk2/antspace/internal/modules/identity"
+	"github.com/ravenmk2/antspace/internal/papi"
 )
+
+func (s *CloudService) leaseWorkPending(cr CloudRepository, root uint64) (bool, error) {
+	pending, err := cr.CloudRootWorkPending(root)
+	if err != nil || pending {
+		return pending, err
+	}
+	calls, err := cr.UnresolvedCloudToolCalls(root)
+	if err != nil {
+		return false, err
+	}
+	for _, call := range calls {
+		if callHoldsLease(call, s.Host.PAPI) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func callHoldsLease(call ToolCallRow, registry *papi.Registry) bool {
+	var auth struct {
+		RequiresSandbox *bool           `json:"requires_sandbox"`
+		Resource        json.RawMessage `json:"resource"`
+	}
+	if json.Unmarshal(call.AuthorizationSnapshot, &auth) != nil {
+		return true
+	}
+	if auth.RequiresSandbox != nil {
+		return *auth.RequiresSandbox
+	}
+	// Older PAPI permits recorded the exact operation definition at dispatch.
+	// An unrecognized or changed definition cannot prove the lease is idle.
+	if call.ToolKey != papi.CallTool || call.MCPBindingID != nil {
+		return true
+	}
+	var operation papi.Authorization
+	if json.Unmarshal(auth.Resource, &operation) != nil {
+		return true
+	}
+	op := registry.Operation(operation.Code)
+	return !op.MatchesAuthorization(operation) || op.RequiresSandbox()
+}
 
 func (s *CloudService) reconcileCloudLeases(ctx context.Context, limit int) error {
 	var rows []CloudLeaseRow
@@ -49,7 +92,7 @@ func (s *CloudService) reconcileCloudLeases(ctx context.Context, limit int) erro
 			if root.FinishedAt == nil {
 				return cr.SaveLease(lease)
 			}
-			pending, e := cr.CloudRootWorkPending(root.ID)
+			pending, e := s.leaseWorkPending(cr, root.ID)
 			if e != nil {
 				return e
 			}
