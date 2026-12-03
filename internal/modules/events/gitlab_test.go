@@ -1,9 +1,11 @@
 package events
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -22,6 +24,12 @@ func TestGitLabVariants(t *testing.T) {
 		{"note_create", `{"object_kind":"note","project_id":42,"object_attributes":{"action":"create"}}`, "gitlab.note.created", "42"},
 		{"note_update", `{"object_kind":"note","project_id":42,"object_attributes":{"action":"update"}}`, "gitlab.note.updated", "42"},
 		{"note_unknown", `{"object_kind":"note","project_id":42,"object_attributes":{"action":"delete"}}`, "", "42"},
+		{"issue_unknown_action", `{"object_kind":"issue","project_id":42,"object_attributes":{"action":"delete"}}`, "", "42"},
+		{"issue_missing_action", `{"object_kind":"issue","project_id":42}`, "", "42"},
+		{"task", `{"object_kind":"work_item","project_id":42,"object_attributes":{"type":"Task","action":"open"}}`, "", "42"},
+		{"incident", `{"object_kind":"issue","project_id":42,"object_attributes":{"issue_type":"incident","action":"open"}}`, "", "42"},
+		{"confidential_issue", `{"object_kind":"issue","project_id":42,"object_attributes":{"confidential":true,"action":"update"}}`, "", "42"},
+		{"issue_comment", `{"object_kind":"note","project_id":42,"object_attributes":{"noteable_type":"Issue","action":"create"}}`, "gitlab.note.created", "42"}, //nolint:misspell // GitLab's wire spelling.
 		{"future_event", `{"object_kind":"future","project_id":42}`, "", "42"},
 		{"large_id", `{"object_kind":"push","project_id":9007199254740993}`, "gitlab.push", "9007199254740993"},
 	} {
@@ -50,6 +58,59 @@ func TestGitLabVariants(t *testing.T) {
 				t.Fatalf("MR target/version compatibility: %+v %v", e, err)
 			}
 		})
+	}
+}
+
+func TestGitLabIssueData(t *testing.T) {
+	body := []byte(`{
+		"object_kind":"issue","project":{"id":42},"labels":[{"title":"bug"},{"title":"frontend"}],
+		"object_attributes":{"id":9007199254740993,"iid":23,"project_id":42,"action":"update","type":"Issue",
+			"title":"Login","description":"Blank page","state":"opened","url":"https://gitlab.example/issues/23",
+			"assignee_ids":[51,9007199254740994],"milestone_id":9,"confidential":false,"updated_at":"2026-12-03T02:15:43.000Z"},
+		"changes":{"labels":{"previous":[],"current":[{"title":"bug"},{"title":"frontend"}]},"assignee_ids":{"previous":[],"current":[51,9007199254740994]}}
+	}`)
+	e, err := NormalizeGitLab(1, http.Header{}, body, time.Now())
+	if err != nil || e.Type != "gitlab.issue.updated" || e.SubjectKind != "issue" || e.SubjectID != "9007199254740993" ||
+		e.RepositoryID != "42" || e.OccurredAt == nil || string(e.Raw) != string(body) {
+		t.Fatalf("issue envelope: %+v, %v", e, err)
+	}
+	var data struct{ Issue map[string]any }
+	var source struct{ Changes map[string]any }
+	normalized := json.NewDecoder(bytes.NewReader(e.Data))
+	normalized.UseNumber()
+	if err := normalized.Decode(&data); err != nil {
+		t.Fatal(err)
+	}
+	original := json.NewDecoder(bytes.NewReader(body))
+	original.UseNumber()
+	if err := original.Decode(&source); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"id": "9007199254740993", "iid": "23", "title": "Login", "description": "Blank page", "state": "opened",
+		"url": "https://gitlab.example/issues/23", "action": "update", "labels": []any{"bug", "frontend"},
+		"assigneeIds": []any{"51", "9007199254740994"}, "milestoneId": "9", "confidential": false, "changes": source.Changes,
+	}
+	if !reflect.DeepEqual(data.Issue, want) {
+		t.Fatalf("normalized issue: %#v", data.Issue)
+	}
+}
+
+func TestGitLabLegacyIssue(t *testing.T) {
+	body := []byte(`{"object_attributes":{"iid":23,"project_id":42,"action":"reopen","assignee_id":51,"labels":[{"title":"bug"}]}}`)
+	h := http.Header{}
+	h.Set("X-Gitlab-Event", "Issue Hook")
+	e, err := NormalizeGitLab(1, h, body, time.Now())
+	if err != nil || e.Type != "gitlab.issue.reopened" || e.RepositoryID != "42" || e.SubjectID != "23" {
+		t.Fatalf("legacy issue: %+v, %v", e, err)
+	}
+	var data struct{ Issue map[string]any }
+	if err := json.Unmarshal(e.Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(data.Issue["labels"], []any{"bug"}) || !reflect.DeepEqual(data.Issue["assigneeIds"], []any{"51"}) ||
+		data.Issue["changes"] != nil || data.Issue["milestoneId"] != nil {
+		t.Fatalf("legacy issue data: %#v", data.Issue)
 	}
 }
 

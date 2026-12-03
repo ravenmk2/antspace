@@ -198,7 +198,7 @@ func eventSubscriptionsIntegration(t *testing.T, f *agentIntegrationFixture) {
 	done := make(chan struct{})
 	go func() { defer close(done); s.Work(workerCtx, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
 	t.Cleanup(func() { cancel(); <-done })
-	wait := func(id uint64, status string) *events.Consumption {
+	wait := func(t *testing.T, id uint64, status string) *events.Consumption {
 		t.Helper()
 		deadline := time.Now().Add(15 * time.Second)
 		for time.Now().Before(deadline) {
@@ -216,12 +216,12 @@ func eventSubscriptionsIntegration(t *testing.T, f *agentIntegrationFixture) {
 		return nil
 	}
 	for i := len(queued) - 1; i >= 2; i-- {
-		run := wait(queued[i].ID, "succeeded")
+		run := wait(t, queued[i].ID, "succeeded")
 		if string(run.Result) != `"v1"` {
 			t.Fatal("queued script revision changed", string(run.Result))
 		}
 	}
-	failed := wait(failedID, "retry_wait")
+	failed := wait(t, failedID, "retry_wait")
 	if failed.Attempt != 1 {
 		t.Fatal("retry budget", failed)
 	}
@@ -248,11 +248,11 @@ func eventSubscriptionsIntegration(t *testing.T, f *agentIntegrationFixture) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	failed = wait(failedID, "failed")
+	failed = wait(t, failedID, "failed")
 	if failed.Attempt != 2 {
 		t.Fatal("automatic retries ignored frozen budget", failed)
 	}
-	wait(tailID, "succeeded")
+	wait(t, tailID, "succeeded")
 	lines, _, err := s.Logs(ctx, reader, p.ID, failedID, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -274,7 +274,7 @@ func eventSubscriptionsIntegration(t *testing.T, f *agentIntegrationFixture) {
 	if errs[0] != nil || errs[1] != nil || children[0].ID != children[1].ID {
 		t.Fatal("manual retry duplicated", children, errs)
 	}
-	child := wait(children[0].ID, "succeeded")
+	child := wait(t, children[0].ID, "succeeded")
 	if child.RevisionID != sub.RevisionID || string(child.Result) != `"v2"` || child.QueueSeq <= tail.QueueSeq {
 		t.Fatal("manual retry did not append current revision", child)
 	}
@@ -307,4 +307,34 @@ func eventSubscriptionsIntegration(t *testing.T, f *agentIntegrationFixture) {
 	if _, err = strconv.ParseUint(keyed["event_id"].(string), 10, 64); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("issue_update_delivery", func(t *testing.T) {
+		sub, _, err := s.Save(ctx, raw, p.ID, 0, events.Write{
+			Name: "Issue 更新", Enabled: true, RunAsUserID: robot.ID, EventTypes: []string{"gitlab.issue.updated"},
+			Script: "function main(ctx){return ctx.event.data.issue.iid}",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, delivery := range []struct{ key, project, status string }{
+			{"unbound-issue", "999", "unmatched"}, {"bound-issue", "42", "routed"}, {"bound-issue", "42", "duplicate"},
+		} {
+			body := fmt.Appendf(nil, `{"object_kind":"issue","project":{"id":%s},"object_attributes":{"id":99,"iid":23,"action":"update"},"changes":{"labels":{},"assignee_ids":{}}}`, delivery.project)
+			var result map[string]any
+			err := f.Store.Transact(ctx, func(tx identity.Tx) error {
+				var err error
+				result, err = s.ReceiveGitLab(ctx, tx, uint64(connection), http.Header{"Webhook-Id": {delivery.key}}, body)
+				return err
+			})
+			if err != nil || result["status"] != delivery.status {
+				t.Fatal(delivery, result, err)
+			}
+		}
+		queue, _, err := s.Consumptions(ctx, raw, p.ID, events.Filter{SubscriptionID: sub.ID})
+		if err != nil || len(queue) != 1 {
+			t.Fatal("issue deliveries enqueued", queue, err)
+		}
+		if got := wait(t, queue[0].ID, "succeeded"); string(got.Result) != `"23"` {
+			t.Fatalf("issue subscription result: %s", got.Result)
+		}
+	})
 }

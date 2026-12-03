@@ -17,7 +17,7 @@ import (
 func eventRegistryIntegration(t *testing.T, f *agentIntegrationFixture, s *events.Service, projectID, robotID uint64) {
 	ctx := f.Context
 	groups, _, err := s.Catalog(ctx, f.AdminToken)
-	if err != nil || len(groups) != 1 || groups[0].Code != "gitlab" || len(groups[0].Types) != 13 {
+	if err != nil || len(groups) != 1 || groups[0].Code != "gitlab" || len(groups[0].Types) != 17 {
 		t.Fatal("GitLab catalog", groups, err)
 	}
 	// Exercise the embedded schemas against the actual normalizer, including sparse legacy hooks.
@@ -33,6 +33,9 @@ func eventRegistryIntegration(t *testing.T, f *agentIntegrationFixture, s *event
 	}
 	for leaf, action := range map[string]string{"created": "open", "updated": "update", "merged": "merge", "closed": "close", "reopened": "reopen"} {
 		bodies["gitlab.merge_request."+leaf] = fmt.Sprintf(`{"object_kind":"merge_request","object_attributes":{"action":%q}}`, action)
+	}
+	for leaf, action := range map[string]string{"created": "open", "updated": "update", "closed": "close", "reopened": "reopen"} {
+		bodies["gitlab.issue."+leaf] = fmt.Sprintf(`{"object_kind":"issue","object_attributes":{"action":%q}}`, action)
 	}
 	for _, typ := range groups[0].Types {
 		body := bodies[typ.Code]

@@ -29,6 +29,10 @@ CREATE TABLE `event_type_version` (
 INSERT INTO event_group(id,name,sort_order) VALUES ('gitlab','GitLab',0);
 
 INSERT INTO event_type(id,event_group,name,description,origin) VALUES
+ ('gitlab.issue.created','gitlab','Issue 创建','创建 Issue','builtin'),
+ ('gitlab.issue.updated','gitlab','Issue 更新','编辑 Issue 内容、标签或负责人等属性','builtin'),
+ ('gitlab.issue.closed','gitlab','Issue 关闭','关闭 Issue','builtin'),
+ ('gitlab.issue.reopened','gitlab','Issue 重新打开','重新打开已关闭的 Issue','builtin'),
  ('gitlab.merge_request.created','gitlab','合并请求创建','创建合并请求','builtin'),
  ('gitlab.merge_request.updated','gitlab','合并请求更新','内容或源分支发生更新；不一定是代码变化','builtin'),
  ('gitlab.merge_request.reopened','gitlab','合并请求重新打开','重新打开已关闭的合并请求','builtin'),
@@ -46,6 +50,25 @@ INSERT INTO event_type(id,event_group,name,description,origin) VALUES
 -- Assemble complete, standalone v1 schemas from the normalized GitLab payload shapes.
 INSERT INTO event_type_version(event_type,schema_version,data_schema,created_at)
 WITH bodies(body_key,body_schema) AS (
+ SELECT 'issue',
+  '{
+   "type": "object",
+   "required": ["id", "iid", "title", "description", "state", "url", "action", "labels", "assigneeIds", "milestoneId", "confidential", "changes"],
+   "properties": {
+    "id": {"type": "string"},
+    "iid": {"type": "string"},
+    "title": {"type": ["string", "null"]},
+    "description": {"type": ["string", "null"]},
+    "state": {"type": ["string", "null"]},
+    "url": {"type": ["string", "null"]},
+    "action": {"type": "string"},
+    "labels": {"type": "array", "items": {"type": "string"}},
+    "assigneeIds": {"type": "array", "items": {"type": "string"}},
+    "milestoneId": {"type": ["string", "null"]},
+    "confidential": {"type": ["boolean", "null"]},
+    "changes": {"type": ["object", "null"]}
+   }
+  }' UNION ALL
  SELECT 'mergeRequest',
   '{
    "type": "object",
@@ -130,6 +153,10 @@ WITH bodies(body_key,body_schema) AS (
    }
   }'
 ), variants(event_type,body_key,action_schema) AS (
+ SELECT 'gitlab.issue.created', 'issue', JSON_OBJECT('const','open') UNION ALL
+ SELECT 'gitlab.issue.updated', 'issue', JSON_OBJECT('const','update') UNION ALL
+ SELECT 'gitlab.issue.closed', 'issue', JSON_OBJECT('const','close') UNION ALL
+ SELECT 'gitlab.issue.reopened', 'issue', JSON_OBJECT('const','reopen') UNION ALL
  SELECT 'gitlab.merge_request.created', 'mergeRequest', JSON_OBJECT('const','open') UNION ALL
  SELECT 'gitlab.merge_request.updated', 'mergeRequest', JSON_OBJECT('const','update') UNION ALL
  SELECT 'gitlab.merge_request.reopened', 'mergeRequest', JSON_OBJECT('const','reopen') UNION ALL

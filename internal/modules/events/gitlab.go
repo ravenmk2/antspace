@@ -46,6 +46,34 @@ func eventTime(values ...any) *time.Time {
 }
 func isZeroSHA(value string) bool { return value != "" && strings.Trim(value, "0") == "" }
 
+func issueLabels(payload, attributes map[string]any) []string {
+	labels, ok := payload["labels"].([]any)
+	if !ok {
+		labels, _ = attributes["labels"].([]any)
+	}
+	names := make([]string, 0, len(labels))
+	for _, label := range labels {
+		if name := id(object(label)["title"], label); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func issueAssigneeIDs(attributes map[string]any) []string {
+	values, ok := attributes["assignee_ids"].([]any)
+	if !ok {
+		values = []any{attributes["assignee_id"]}
+	}
+	ids := make([]string, 0, len(values))
+	for _, value := range values {
+		if assignee := id(value); assignee != "" {
+			ids = append(ids, assignee)
+		}
+	}
+	return ids
+}
+
 // NormalizeGitLab is feature-based: old senders need neither version nor UUID headers.
 func NormalizeGitLab(connection uint64, headers http.Header, body []byte, at time.Time) (*Record, error) {
 	decoder := json.NewDecoder(bytes.NewReader(body))
@@ -77,7 +105,7 @@ func NormalizeGitLab(connection uint64, headers http.Header, body []byte, at tim
 	e.RepositoryID = id(project["id"], payload["project_id"])
 	kind := id(payload["object_kind"], payload["event_name"])
 	if kind == "" {
-		kind = map[string]string{"Push Hook": "push", "Tag Push Hook": "tag_push", "Merge Request Hook": "merge_request", "Pipeline Hook": "pipeline", "Job Hook": "build", "Note Hook": "note"}[e.SourceType]
+		kind = map[string]string{"Push Hook": "push", "Tag Push Hook": "tag_push", "Merge Request Hook": "merge_request", "Issue Hook": "issue", "Pipeline Hook": "pipeline", "Job Hook": "build", "Note Hook": "note"}[e.SourceType]
 	}
 	action := text(attributes["action"])
 	data := map[string]any{
@@ -86,6 +114,24 @@ func NormalizeGitLab(connection uint64, headers http.Header, body []byte, at tim
 	}
 	e.OccurredAt = eventTime(attributes["updated_at"], attributes["created_at"], payload["event_created_at"], payload["created_at"])
 	switch kind {
+	case "issue":
+		workItemType := id(attributes["type"], attributes["issue_type"])
+		if (workItemType != "" && !strings.EqualFold(workItemType, "Issue")) ||
+			attributes["confidential"] == true || e.SourceType == "Confidential Issue Hook" || payload["event_type"] == "confidential_issue" {
+			break
+		}
+		leaf := map[string]string{"open": "created", "update": "updated", "close": "closed", "reopen": "reopened"}[action]
+		if leaf != "" {
+			e.Type = "gitlab.issue." + leaf
+		}
+		e.RepositoryID = id(project["id"], payload["project_id"], attributes["project_id"])
+		e.SubjectKind, e.SubjectID = "issue", id(attributes["id"], attributes["iid"])
+		data["issue"] = map[string]any{
+			"id": id(attributes["id"]), "iid": id(attributes["iid"]), "title": attributes["title"],
+			"description": attributes["description"], "state": attributes["state"], "url": attributes["url"],
+			"action": action, "labels": issueLabels(payload, attributes), "assigneeIds": issueAssigneeIDs(attributes),
+			"milestoneId": first(id(attributes["milestone_id"])), "confidential": attributes["confidential"], "changes": payload["changes"],
+		}
 	case "merge_request":
 		leaf := map[string]string{"open": "created", "update": "updated", "reopen": "reopened", "close": "closed", "merge": "merged"}[action]
 		if leaf != "" {
