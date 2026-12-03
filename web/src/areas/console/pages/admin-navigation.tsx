@@ -80,6 +80,7 @@ const consoleGroups = [
     items: [
       { to: "/admin/email", label: "邮件管理", icon: Mail },
       { to: "/admin/sms", label: "短信管理", icon: MessageSquare },
+      { to: "/admin/dingtalk-apps", label: "钉钉企业应用", icon: Bot },
       { to: "/admin/dingtalk", label: "钉钉机器人", icon: Bot },
     ],
   },

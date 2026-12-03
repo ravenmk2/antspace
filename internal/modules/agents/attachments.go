@@ -79,6 +79,14 @@ func (s *Service) UploadImageAttachment(ctx context.Context, raw string, session
 }
 
 func (s *Service) uploadAttachment(ctx context.Context, raw string, session uint64, key, filename string, source io.Reader, imageOnly bool) (*Result, error) {
+	return s.importAttachment(ctx, session, key, filename, source, imageOnly, func(fn attachmentTx) (*Result, error) { return s.access(ctx, raw, false, fn) }, func(st StateRepository, a *identity.Auth, lock bool) (*SessionRow, error) {
+		return s.sessionAccess(st, session, a, true, lock)
+	})
+}
+
+type attachmentTx = func(identity.Tx, Repository, *identity.Auth, *Result) error
+
+func (s *Service) importAttachment(ctx context.Context, session uint64, key, filename string, source io.Reader, imageOnly bool, access func(attachmentTx) (*Result, error), load func(StateRepository, *identity.Auth, bool) (*SessionRow, error)) (*Result, error) {
 	if s.Files == nil || source == nil || s.Epoch == "" {
 		return nil, unavailable()
 	}
@@ -90,12 +98,12 @@ func (s *Service) uploadAttachment(ctx context.Context, raw string, session uint
 	}
 	var file *FileRow
 	var lease *ResourceReferenceRow
-	_, e := s.access(ctx, raw, false, func(tx identity.Tx, _ Repository, a *identity.Auth, _ *Result) error {
+	_, e := access(func(tx identity.Tx, _ Repository, a *identity.Auth, _ *Result) error {
 		st, e := StateFor(tx)
 		if e != nil {
 			return e
 		}
-		v, e := s.sessionAccess(st, session, a, true, true)
+		v, e := load(st, a, true)
 		if e != nil {
 			return e
 		}
@@ -162,16 +170,16 @@ func (s *Service) uploadAttachment(ctx context.Context, raw string, session uint
 		SHA256   string `json:"sha256"`
 		Image    bool   `json:"image,omitempty"`
 	}{filename, facts.Size, hexHash(facts.SHA256), imageOnly}
-	out, e := s.access(ctx, raw, false, func(tx identity.Tx, r Repository, a *identity.Auth, out *Result) error {
+	out, e := access(func(tx identity.Tx, r Repository, a *identity.Auth, out *Result) error {
 		st, e := StateFor(tx)
 		if e != nil {
 			return e
 		}
-		if _, e = s.sessionAccess(st, session, a, true, false); e != nil {
+		if _, e = load(st, a, false); e != nil {
 			return e
 		}
 		return s.sessionReceipt(ctx, tx, r, st, a, out, key, "attachment.upload", "session:"+strconv.FormatUint(session, 10), request, func(rec *Receipt) error {
-			v, e := s.sessionAccess(st, session, a, true, true)
+			v, e := load(st, a, true)
 			if e != nil {
 				return e
 			}

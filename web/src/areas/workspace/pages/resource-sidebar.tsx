@@ -138,7 +138,7 @@ export function ProjectSidebar({
         {
           label: "设置",
           links: project.can_manage
-            ? [...settingsLinks, robotLink]
+            ? [...settingsLinks, robotLink, sectionLink("dingApps", Bot)]
             : settingsLinks,
         },
       ]}

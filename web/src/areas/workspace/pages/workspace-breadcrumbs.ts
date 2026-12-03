@@ -91,6 +91,8 @@ export function workspaceBreadcrumbs(
           label: runId ? `运行 #${runId}` : editing ? "编辑作业" : "作业详情",
         });
       }
+    } else if (path.endsWith("/dingtalk-apps")) {
+      items.push({ label: "钉钉企业应用" });
     } else if (path.includes("/dingtalk")) {
       items.push({
         label: "钉钉机器人",

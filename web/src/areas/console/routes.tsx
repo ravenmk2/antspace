@@ -4,6 +4,7 @@ import { NotFound } from "@/app/not-found";
 import { RegionError, RegionLoader } from "@/app/region-loader";
 import { lazy } from "react";
 import { type RouteObject } from "react-router";
+const DingAppsPage = lazy(() => import("@/features/dingtalk/apps-page"));
 const OverviewPage = lazy(() =>
   import("@/areas/console/pages/overview-page").then((m) => ({
     default: m.OverviewPage,
@@ -290,6 +291,7 @@ export const consoleRoutes: RouteObject[] = [
       { path: "remote-hosts/:hostId?", element: <RemoteHostsPage /> },
       { path: "email/:section?/:id?", element: <EmailPage /> },
       { path: "sms/:section?/:id?", element: <SmsPage /> },
+      { path: "dingtalk-apps", element: <DingAppsPage /> },
       { path: "dingtalk/:id?", element: <DingTalkPage /> },
       { path: "*", element: <NotFound /> },
     ],

@@ -16,6 +16,7 @@ import (
 	_ "time/tzdata"
 
 	driver "github.com/go-sql-driver/mysql"
+	"github.com/ravenmk2/antspace/internal/modules/dingapps"
 	"github.com/ravenmk2/antspace/internal/modules/install"
 	"github.com/ravenmk2/antspace/internal/platform/config"
 	"github.com/ravenmk2/antspace/internal/platform/cryptox"
@@ -141,7 +142,8 @@ func TestHTTPIdentityLifecycle(t *testing.T) {
 		t.Fatal("test data directory must be fresh")
 	}
 	jobService := testJobService(installer)
-	h := server.New(server.Options{Runtime: runtime, Installer: installer, Jobs: jobService, Static: web.DistFS(), Version: "integration-test"})
+	apps := &dingapps.Service{Store: jobService.Store, Identity: jobService.Identity, Cipher: installer.DingTalkSecret}
+	h := server.New(server.Options{DingApps: apps, Runtime: runtime, Installer: installer, Jobs: jobService, Static: web.DistFS(), Version: "integration-test"})
 	founder := clientFor(h, 1)
 	expectCode(t, founder.call(t, "GET", "/admin/overview", nil, 503, nil), "INSTANCE_NOT_READY")
 
@@ -279,6 +281,7 @@ func TestHTTPIdentityLifecycle(t *testing.T) {
 		verifyServiceIntegrations(t, backend, installer, founder, member, visitor, founderID, userID)
 	})
 	t.Run("Jobs", func(t *testing.T) { verifyJobs(t, backend, jobService, founder, member, visitor, founderID, userID) })
+	t.Run("DingTalkApps", func(t *testing.T) { verifyDingAppScopes(t, founder, visitor, founderID) })
 	t.Run("ProjectActivity", func(t *testing.T) { verifyProjectActivity(t, backend, founder, member, visitor, founderID, userID) })
 	t.Run("AgentDingTalk", func(t *testing.T) { verifyAgentDingTalk(t, backend, installer, founder, founderID) })
 	_, tag = founder.user(t, userID)

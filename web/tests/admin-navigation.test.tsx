@@ -112,6 +112,7 @@ it("restores only safe group preferences and reveals implemented routes", async 
     "云电脑",
     "邮件管理",
     "短信管理",
+    "钉钉企业应用",
     "钉钉机器人",
     "审计日志",
     "系统设置",

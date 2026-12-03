@@ -8,6 +8,7 @@ import {
   useParams,
   type RouteObject,
 } from "react-router";
+const DingAppsPage = lazy(() => import("@/features/dingtalk/apps-page"));
 const HomePage = lazy(() =>
   import("@/areas/workspace/pages/home-page").then((m) => ({
     default: m.HomePage,
@@ -154,6 +155,7 @@ export const workspaceRoutes: RouteObject[] = [
         ),
       },
       { path: "projects/:projectId", element: <WorkspaceProjectDetail /> },
+      { path: "projects/:projectId/dingtalk-apps", element: <DingAppsPage /> },
       { path: "projects/:projectId/events", element: <ProjectEventsPage /> },
       {
         path: "projects/:projectId/jobs/:jobId?",

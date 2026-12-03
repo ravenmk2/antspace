@@ -12,8 +12,9 @@ import (
 
 type JobChatReply struct {
 	ChatReceipt
-	RunID uint64 `json:"runId,string"`
-	Text  string `json:"text"`
+	eventID uint64
+	RunID   uint64 `json:"runId,string"`
+	Text    string `json:"text"`
 }
 
 // ChatJob waits only for the input admitted under this job run's request key.
@@ -45,41 +46,9 @@ func (s *Service) ChatJob(ctx context.Context, w AutomationChat) (*JobChatReply,
 }
 
 func jobChatReply(tx identity.Tx, r Repository, st StateRepository, w AutomationChat, receipt ChatReceipt) (*JobChatReply, error) {
-	input, err := st.Input(receipt.InputID, false)
-	if err != nil {
+	run, err := completedSourceRun(st, receipt, "job_run", w.CallerID)
+	if err != nil || run == nil {
 		return nil, err
-	}
-	if input == nil || input.SessionID != receipt.SessionID || input.SourceKind == nil || *input.SourceKind != "job_run" || input.SourceID == nil || *input.SourceID != idString(w.CallerID) {
-		return nil, integrity()
-	}
-	switch input.Status {
-	case "pending":
-		return nil, nil
-	case "claimed":
-		if input.ClaimedRunID == nil {
-			return nil, integrity()
-		}
-	case "cancelled", "expired", "removed":
-		return nil, jobChatError("AGENT_INPUT_", input.Status, input.EndReason)
-	default:
-		return nil, integrity()
-	}
-	run, err := st.Run(*input.ClaimedRunID, false)
-	if err != nil {
-		return nil, err
-	}
-	if run == nil || run.SessionID != receipt.SessionID || run.ParentRunID != nil || run.TriggerInputID == nil || *run.TriggerInputID != input.ID {
-		return nil, integrity()
-	}
-	status := agentcore.RunStatus(run.Status)
-	if status.Active() {
-		return nil, nil
-	}
-	if !status.Terminal() || run.EndedSeq == nil {
-		return nil, integrity()
-	}
-	if status != agentcore.Succeeded {
-		return nil, jobChatError("AGENT_RUN_", run.Status, run.EndReason)
 	}
 	// Recheck the job's current grant before releasing service-session content.
 	session, err := st.Session(receipt.SessionID, false)
@@ -117,7 +86,7 @@ func finalJobReply(st StateRepository, receipt ChatReceipt, run *RunRow) (*JobCh
 		}
 		if msg := facts.Message; msg != nil && msg.Role == "assistant" && len(msg.ToolCalls) == 0 && msg.Content != "" {
 			receipt.Status = run.Status
-			return &JobChatReply{ChatReceipt: receipt, RunID: run.ID, Text: msg.Content}, nil
+			return &JobChatReply{ChatReceipt: receipt, RunID: run.ID, eventID: event.ID, Text: msg.Content}, nil
 		}
 	}
 	return nil, httpx.E(409, "AGENT_REPLY_MISSING", "助手运行成功但缺少最终回复正文")
@@ -129,4 +98,44 @@ func jobChatError(prefix, status string, reason *string) error {
 		message += "：" + *reason
 	}
 	return httpx.E(409, prefix+strings.ToUpper(status), message)
+}
+
+func completedSourceRun(st StateRepository, receipt ChatReceipt, source string, sourceID uint64) (*RunRow, error) {
+	input, err := st.Input(receipt.InputID, false)
+	if err != nil {
+		return nil, err
+	}
+	if input == nil || input.SessionID != receipt.SessionID || input.SourceKind == nil || *input.SourceKind != source || input.SourceID == nil || *input.SourceID != idString(sourceID) {
+		return nil, integrity()
+	}
+	switch input.Status {
+	case "pending":
+		return nil, nil
+	case "claimed":
+		if input.ClaimedRunID == nil {
+			return nil, integrity()
+		}
+	case "cancelled", "expired", "removed":
+		return nil, jobChatError("AGENT_INPUT_", input.Status, input.EndReason)
+	default:
+		return nil, integrity()
+	}
+	run, err := st.Run(*input.ClaimedRunID, false)
+	if err != nil {
+		return nil, err
+	}
+	if run == nil || run.SessionID != receipt.SessionID || run.ParentRunID != nil || run.TriggerInputID == nil || *run.TriggerInputID != input.ID {
+		return nil, integrity()
+	}
+	status := agentcore.RunStatus(run.Status)
+	if status.Active() {
+		return nil, nil
+	}
+	if !status.Terminal() || run.EndedSeq == nil {
+		return nil, integrity()
+	}
+	if status != agentcore.Succeeded {
+		return nil, jobChatError("AGENT_RUN_", run.Status, run.EndReason)
+	}
+	return run, nil
 }

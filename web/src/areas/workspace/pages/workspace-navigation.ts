@@ -18,6 +18,7 @@ export const projectSectionLabels = {
   hosts: "远程主机",
   credentials: "凭据管理",
   dingtalk: "钉钉机器人",
+  dingApps: "钉钉企业应用",
 } as const;
 export type WorkspaceProjectSettingSection = keyof typeof projectSectionLabels;
 
@@ -28,6 +29,7 @@ export const projectSectionRoutes: Partial<
   hosts: "remote-hosts",
   credentials: "credentials",
   dingtalk: "dingtalk",
+  dingApps: "dingtalk-apps",
 };
 
 export interface WorkspaceProjectView {
@@ -60,6 +62,8 @@ export function resolveWorkspaceProjectView(
     return { projectId, page: "description", section: "profile" };
   if (/^jobs(?:\/(?:new|[1-9]\d*)(?:\/runs\/[1-9]\d*)?)?$/.test(remainder))
     return { projectId, page: "jobs", section: "profile" };
+  if (remainder === "dingtalk-apps")
+    return { projectId, page: "settings", section: "dingApps" };
   if (/^dingtalk(?:\/[1-9]\d*)?$/.test(remainder))
     return { projectId, page: "settings", section: "dingtalk" };
   if (/^variants(?:\/[1-9]\d*)?$/.test(remainder))

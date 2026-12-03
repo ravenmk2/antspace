@@ -19,6 +19,7 @@ const names: Record<string, string> = {
   "/admin/cloud-computers": "云电脑",
   "/admin/email": "邮件配置",
   "/admin/sms": "短信管理",
+  "/admin/dingtalk-apps": "钉钉企业应用",
   "/admin/dingtalk": "钉钉机器人",
   "/admin/audit": "审计日志",
   "/admin/sandboxes": "沙箱配置",

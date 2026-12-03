@@ -17,6 +17,7 @@ import (
 	"github.com/ravenmk2/antspace/internal/agentcore"
 	"github.com/ravenmk2/antspace/internal/modules/agentresources"
 	"github.com/ravenmk2/antspace/internal/modules/agents"
+	"github.com/ravenmk2/antspace/internal/modules/dingapps"
 	"github.com/ravenmk2/antspace/internal/modules/events"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
 	"github.com/ravenmk2/antspace/internal/modules/install"
@@ -30,6 +31,7 @@ import (
 )
 
 type Options struct {
+	DingApps       *dingapps.Service
 	Events         *events.Service
 	Jobs           *jobs.Service
 	Runtime        config.Runtime
@@ -146,6 +148,7 @@ func New(o Options) http.Handler {
 	registerEmail(api, o)
 	registerSMS(api, o)
 	registerDingTalk(api, o)
+	registerDingApps(api, o)
 	registerJobs(api, o)
 	registerEvents(api, o)
 	registerModels(api, o)

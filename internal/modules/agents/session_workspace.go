@@ -198,9 +198,6 @@ func (s *CloudService) reserveSessionUpload(st StateRepository, repo CloudReposi
 	if err != nil {
 		return nil, err
 	}
-	if err = contentAccess(session, auth); err != nil {
-		return nil, err
-	}
 	if !sessionMatchesComputer(session, computer) {
 		return nil, integrity()
 	}
