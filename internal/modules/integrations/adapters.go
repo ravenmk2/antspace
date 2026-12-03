@@ -12,6 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/ravenmk2/antspace/internal/papi"
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
 )
 
@@ -44,7 +45,11 @@ func Types() []map[string]any {
 		if kind == "elasticsearch" {
 			methods = append(methods, "elasticsearch_api_key")
 		}
-		items = append(items, map[string]any{"service_type": kind, "name": a.name, "credentials": true, "connection_test": true, "credential_verification": true, "auth_methods": methods, "operations": []string{}, "webhook": map[string]any{"supported": len(a.webhookMethods) > 0, "verification_methods": a.webhookMethods}})
+		operations := []string{}
+		if kind == "jenkins" {
+			operations = append(operations, papi.JenkinsCodes...)
+		}
+		items = append(items, map[string]any{"service_type": kind, "name": a.name, "credentials": true, "connection_test": true, "credential_verification": true, "auth_methods": methods, "operations": operations, "webhook": map[string]any{"supported": len(a.webhookMethods) > 0, "verification_methods": a.webhookMethods}})
 	}
 	return items
 }

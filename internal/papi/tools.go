@@ -21,8 +21,14 @@ func (op *Operation) checkScope(auth agentcore.Authorization) error {
 }
 
 type Authorization struct {
+	ConnID      string `json:"conn_id,omitempty"`
+	Conn        string `json:"conn,omitempty"`
 	Code        string `json:"api_code,omitempty"`
 	Fingerprint string `json:"definition_fingerprint,omitempty"`
+}
+
+func (op *Operation) usesJenkinsConnection() bool {
+	return strings.HasPrefix(op.Code, "jenkins.") && op.Code != "jenkins.conn.list"
 }
 
 func (op *Operation) MatchesAuthorization(auth Authorization) bool {
@@ -44,6 +50,12 @@ func (f *Failure) Content() string {
 		message = "此操作仅支持项目范围的助手。"
 	case InvalidArguments:
 		message = "The AntSpace Platform API arguments did not pass validation."
+	case "RESOURCE_ACCESS_DENIED":
+		message = "当前账号或作用域无法访问此连接。"
+	case "RESOURCE_DISABLED":
+		message = "服务连接已停用。"
+	case "CREDENTIAL_UNAVAILABLE":
+		message = "执行账号缺少可用的首选凭据。"
 	case DefinitionChanged:
 		message = "The AntSpace Platform API definition has changed. Start a new turn to use the updated definition."
 	case GrantIncompatible:
@@ -92,6 +104,12 @@ type toolInput struct {
 }
 
 func (r *Registry) Prepare(ctx context.Context, execution agentcore.ExecutionContext, key, args string) (Authorization, error) {
+	return r.PrepareWithConnection(ctx, execution, key, args, nil)
+}
+
+type ConnectionResolver func(id, path string) (string, string, error)
+
+func (r *Registry) PrepareWithConnection(ctx context.Context, execution agentcore.ExecutionContext, key, args string, resolve ConnectionResolver) (Authorization, error) {
 	if r == nil {
 		return Authorization{}, &Failure{Code: Unavailable}
 	}
@@ -109,6 +127,7 @@ func (r *Registry) Prepare(ctx context.Context, execution agentcore.ExecutionCon
 	if err != nil {
 		return Authorization{}, err
 	}
+	auth := Authorization{Code: op.Code, Fingerprint: op.fingerprint}
 	if key == CallTool {
 		if err := op.checkScope(execution.Authorization); err != nil {
 			return Authorization{}, err
@@ -117,7 +136,26 @@ func (r *Registry) Prepare(ctx context.Context, execution agentcore.ExecutionCon
 		if err != nil {
 			return Authorization{}, err
 		}
-		if err = op.validate(input.Args, restriction); err != nil {
+		if err = op.validate(input.Args, nil); err != nil {
+			return Authorization{}, invalidArguments(err)
+		}
+		if op.usesJenkinsConnection() {
+			if resolve == nil {
+				return Authorization{}, &Failure{Code: Unavailable}
+			}
+			var selector struct {
+				ID   string `json:"conn_id"`
+				Path string `json:"conn"`
+			}
+			if err = json.Unmarshal(input.Args, &selector); err != nil {
+				return Authorization{}, invalidArguments(err)
+			}
+			auth.ConnID, auth.Conn, err = resolve(selector.ID, selector.Path)
+			if err != nil {
+				return Authorization{}, err
+			}
+		}
+		if err = validateGrant(input.Args, restriction, auth); err != nil {
 			return Authorization{}, invalidArguments(err)
 		}
 		if op.binding.authorize != nil {
@@ -126,7 +164,29 @@ func (r *Registry) Prepare(ctx context.Context, execution agentcore.ExecutionCon
 			}
 		}
 	}
-	return Authorization{Code: op.Code, Fingerprint: op.fingerprint}, nil
+	return auth, nil
+}
+
+// Check connection restrictions against the resolved identity, including when
+// the caller selected the connection using the other spelling.
+func validateGrant(raw json.RawMessage, restriction *inputSchema, auth Authorization) error {
+	if restriction == nil {
+		return nil
+	}
+	obj, err := decodeObject(raw)
+	if err != nil {
+		return err
+	}
+	if auth.ConnID != "" {
+		for key, value := range map[string]string{"conn_id": auth.ConnID, "conn": auth.Conn} {
+			if restriction.closed && restriction.props[key] == nil && (restriction.props["conn_id"] != nil || restriction.props["conn"] != nil) {
+				delete(obj, key)
+			} else {
+				obj[key] = value
+			}
+		}
+	}
+	return restriction.validate(obj, "/args")
 }
 
 func (r *Registry) resolve(grants []agentcore.PAPIGrant, code string) (*Operation, agentcore.PAPIGrant, error) {
@@ -163,7 +223,41 @@ func (r *Registry) Dispatch(ctx context.Context, execution agentcore.ExecutionCo
 	if err := op.checkScope(execution.Authorization); err != nil {
 		return nil, err
 	}
+	if op.usesJenkinsConnection() {
+		if authorization.ConnID == "" || authorization.Conn == "" {
+			return nil, &Failure{Code: Unavailable}
+		}
+		args, err := decodeObject(input.Args)
+		if err != nil {
+			return nil, invalidArguments(err)
+		}
+		args["conn_id"], args["conn"] = authorization.ConnID, authorization.Conn
+		input.Args, err = json.Marshal(args)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return op.binding.run(ctx, execution, callID, input.Args)
+}
+
+// JobCall admits only explicitly job-enabled operations.
+func (r *Registry) JobCall(raw json.RawMessage) (string, json.RawMessage, error) {
+	obj, err := decodeObject(raw)
+	if err != nil || len(obj) != 2 || obj["api"] == nil || obj["args"] == nil {
+		return "", nil, invalidArguments(err)
+	}
+	var in toolInput
+	if json.Unmarshal(raw, &in) != nil || !slices.Contains(JenkinsCodes, in.API) || r == nil {
+		return "", nil, &Failure{Code: Unavailable}
+	}
+	op := r.Operation(in.API)
+	if op == nil {
+		return "", nil, &Failure{Code: Unavailable}
+	}
+	if err := op.validate(in.Args, nil); err != nil {
+		return "", nil, invalidArguments(err)
+	}
+	return in.API, in.Args, nil
 }
 
 type listing struct {
@@ -242,18 +336,22 @@ func (op *Operation) describe(grant agentcore.PAPIGrant) (json.RawMessage, error
 		return nil, err
 	}
 	var effective any = op.InputSchema
-	if restriction != nil {
+	var resolvedConstraint json.RawMessage
+	if restriction != nil && op.usesJenkinsConnection() {
+		resolvedConstraint = rawSchema
+	} else if restriction != nil {
 		effective = map[string][]json.RawMessage{"allOf": {op.InputSchema, rawSchema}}
 	}
 	var example json.RawMessage
-	if op.validate(op.ExampleArgs, restriction) == nil {
+	if resolvedConstraint == nil && op.validate(op.ExampleArgs, restriction) == nil {
 		example = op.ExampleArgs
 	}
 	return json.Marshal(struct {
 		Summary
-		Description       string          `json:"description"`
-		InputSchema       any             `json:"input_schema"`
-		ExampleArgs       json.RawMessage `json:"example_args,omitempty"`
-		ResultDescription string          `json:"result_description"`
-	}{op.summary(), op.Description, effective, example, op.ResultDescription})
+		Description        string          `json:"description"`
+		InputSchema        any             `json:"input_schema"`
+		ResolvedConstraint json.RawMessage `json:"resolved_args_schema,omitempty"`
+		ExampleArgs        json.RawMessage `json:"example_args,omitempty"`
+		ResultDescription  string          `json:"result_description"`
+	}{op.summary(), op.Description, effective, resolvedConstraint, example, op.ResultDescription})
 }

@@ -200,6 +200,9 @@ func (h *runHost) Call(ctx context.Context, kind string, args []json.RawMessage)
 		}
 		return result, err
 	}
+	if kind == "papi" {
+		return h.papiCall(ctx, args)
+	}
 	if kind == "dingtalk" {
 		return h.send(ctx, args)
 	}
@@ -354,15 +357,29 @@ func (h *runHost) send(ctx context.Context, args []json.RawMessage) (any, error)
 	case "failed_before_submit":
 		call.ErrorCode = "SEND_NOT_SUBMITTED"
 	}
+	err = h.finishCall(call)
+	if err != nil {
+		return nil, &jobcore.Error{Code: "SEND_RESULT_UNAVAILABLE", Message: "发送可能已完成，但结果暂无法保存", CallID: fmt.Sprint(call.ID)}
+	}
+	if call.Outcome != "succeeded" {
+		return nil, callError(call)
+	}
+	return map[string]any{"callId": fmt.Sprint(call.ID), "status": "accepted", "robot": map[string]string{"id": fmt.Sprint(robot.ID), "scopeKind": "project", "scopeId": fmt.Sprint(h.job.ProjectID), "code": robot.Code}}, nil
+}
+
+func (h *runHost) finishCall(call Call) error {
 	persist, stop := context.WithTimeout(context.Background(), 10*time.Second)
 	defer stop()
-	err = h.s.transaction(persist, func(_ identity.Tx, r Repository) error {
+	return h.s.transaction(persist, func(_ identity.Tx, r Repository) error {
 		if _, err := r.Job(h.job.ID); err != nil {
 			return err
 		}
 		v, err := r.Run(h.run.ID)
-		if err != nil || v == nil {
+		if err != nil {
 			return err
+		}
+		if v == nil {
+			return missing()
 		}
 		c, err := r.Call(call.ID)
 		if err != nil {
@@ -372,20 +389,17 @@ func (h *runHost) send(ctx context.Context, args []json.RawMessage) (any, error)
 			return missing()
 		}
 		if c.Outcome != "pending" {
+			if c.Outcome != call.Outcome {
+				return callError(*c)
+			}
 			return nil
 		}
 		c.Outcome = call.Outcome
 		c.ErrorCode = call.ErrorCode
+		c.ExternalRef = call.ExternalRef
 		c.FinishedAt = ptr(now())
 		return callLog(r, v, c)
 	})
-	if err != nil {
-		return nil, &jobcore.Error{Code: "SEND_RESULT_UNAVAILABLE", Message: "发送可能已完成，但结果暂无法保存", CallID: fmt.Sprint(call.ID)}
-	}
-	if call.Outcome != "succeeded" {
-		return nil, callError(call)
-	}
-	return map[string]any{"callId": fmt.Sprint(call.ID), "status": "accepted", "robot": map[string]string{"id": fmt.Sprint(robot.ID), "scopeKind": "project", "scopeId": fmt.Sprint(h.job.ProjectID), "code": robot.Code}}, nil
 }
 
 var _ jobcore.Host = (*runHost)(nil)

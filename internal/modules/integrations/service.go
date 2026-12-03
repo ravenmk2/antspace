@@ -26,6 +26,8 @@ var credentialCodePattern = resourcecode.Pattern
 var strongTagPattern = regexp.MustCompile(`^"[a-f0-9]{64}"$`)
 
 type Service struct {
+	// JenkinsTransport overrides the restricted transport in controlled tests.
+	JenkinsTransport http.RoundTripper
 	CredentialCipher credentials.Cipher
 	Type             string
 	Identity         *identity.Service

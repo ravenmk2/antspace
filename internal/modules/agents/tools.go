@@ -13,6 +13,7 @@ import (
 	"github.com/ravenmk2/antspace/internal/diagnostic"
 	"github.com/ravenmk2/antspace/internal/modelcore"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
+	"github.com/ravenmk2/antspace/internal/modules/integrations"
 	"github.com/ravenmk2/antspace/internal/papi"
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
 )
@@ -171,7 +172,9 @@ func (s *Service) PrepareDispatch(ctx context.Context, ref agentcore.ExecutionRe
 		var papiRequiresSandbox bool
 		if blocked == "" && papi.IsTool(call.Spec.Key) && call.Spec.MCP == nil {
 			var authorization papi.Authorization
-			authorization, e = s.PAPI.Prepare(ctx, x.Execution, call.Spec.Key, call.Call.Arguments)
+			authorization, e = s.PAPI.PrepareWithConnection(ctx, x.Execution, call.Spec.Key, call.Call.Arguments, func(id, path string) (string, string, error) {
+				return integrations.AgentJenkinsSelector(tx, x.Execution.Authorization, id, path)
+			})
 			var failure *papi.Failure
 			switch {
 			case errors.As(e, &failure):

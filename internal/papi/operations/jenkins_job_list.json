@@ -1,0 +1,55 @@
+{
+  "api_code": "jenkins.job.list",
+  "title": "列出 Jenkins 任务",
+  "summary": "列出 Jenkins 任务。",
+  "description": "Browse direct children of the root or the specified full folder name. Supply conn_id, conn (platform/code or project:project-code/code), or both for the same connection.",
+  "effect": "read",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "conn_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20
+      },
+      "conn": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 138
+      },
+      "folder": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000
+      },
+      "page": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000000
+      },
+      "page_size": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      }
+    },
+    "required": [],
+    "additionalProperties": false,
+    "anyOf": [
+      {
+        "required": [
+          "conn_id"
+        ]
+      },
+      {
+        "required": [
+          "conn"
+        ]
+      }
+    ]
+  },
+  "example_args": {
+    "conn": "platform/ci"
+  },
+  "result_description": "items: full_name, display_name, kind (folder, multibranch, job or unknown); page, page_size, next_page."
+}

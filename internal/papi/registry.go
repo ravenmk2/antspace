@@ -102,11 +102,15 @@ func New() (*Registry, error) {
 		Issues: GitLabIssueOperations{List: unavailable, Get: unavailable, Create: unavailable, Update: unavailable, ListNotes: unavailable, CreateNote: unavailable},
 		List:   unavailable, Init: unavailable, Ensure: unavailable,
 		MergeRequests: GitLabMROperations{Create: unavailable, List: unavailable, Get: unavailable, Diff: unavailable, Update: unavailable, Merge: unavailable},
-	}, DingTalkOperations{List: unavailable, Send: unavailable}, unavailable)
+	}, DingTalkOperations{List: unavailable, Send: unavailable}, unavailable, nil)
 }
 
-func NewWithOperations(git GitOperations, ding DingTalkOperations, publishActivity OperationHandler) (*Registry, error) {
-	return loadRegistry(definitions, map[string]binding{
+type JenkinsHandler func(context.Context, agentcore.ExecutionContext, string, json.RawMessage) (json.RawMessage, error)
+
+var JenkinsCodes = []string{"jenkins.conn.list", "jenkins.job.list", "jenkins.job.get", "jenkins.job.build", "jenkins.queue.get", "jenkins.build.get"}
+
+func NewWithOperations(git GitOperations, ding DingTalkOperations, publishActivity OperationHandler, jenkins JenkinsHandler) (*Registry, error) {
+	bindings := map[string]binding{
 		"operations/gitlab_issue_list.json":        {revision: "1", maxArgsBytes: 32 << 10, run: git.Issues.List},
 		"operations/gitlab_issue_get.json":         {revision: "1", maxArgsBytes: 32 << 10, run: git.Issues.Get},
 		"operations/gitlab_issue_create.json":      {revision: "1", maxArgsBytes: 128 << 10, run: git.Issues.Create},
@@ -137,7 +141,16 @@ func NewWithOperations(git GitOperations, ding DingTalkOperations, publishActivi
 			run: func(_ context.Context, _ agentcore.ExecutionContext, _ agentcore.ID, args json.RawMessage) (json.RawMessage, error) {
 				return args, nil
 			}},
-	})
+	}
+	for _, code := range JenkinsCodes {
+		bindings["operations/"+strings.ReplaceAll(code, ".", "_")+".json"] = binding{revision: "1", maxArgsBytes: 64 << 10, run: func(ctx context.Context, x agentcore.ExecutionContext, _ agentcore.ID, args json.RawMessage) (json.RawMessage, error) {
+			if jenkins == nil {
+				return nil, &Failure{Code: Unavailable}
+			}
+			return jenkins(ctx, x, code, args)
+		}}
+	}
+	return loadRegistry(definitions, bindings)
 }
 
 func loadRegistry(files fs.FS, bindings map[string]binding) (*Registry, error) {

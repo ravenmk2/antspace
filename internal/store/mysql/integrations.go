@@ -31,6 +31,11 @@ func (t *identityTx) Connection(id uint64) (*i.ServiceConnection, error) {
 	}
 	return v, err
 }
+func (t *identityTx) JenkinsProjectCode(id uint64) (string, error) {
+	var code string
+	err := t.tx.GetContext(t.ctx, &code, "SELECT code FROM project WHERE id=?", id)
+	return code, err
+}
 func (t *identityTx) ConnectionByCode(ownership string, ownerID uint64, code string) (*i.ServiceConnection, error) {
 	var conn i.ServiceConnection
 	err := t.tx.GetContext(t.ctx, &conn, "SELECT "+connectionColumns+",config,config_schema_version FROM service_connection WHERE ownership_type=? AND owner_key=? AND code=? FOR UPDATE", ownership, ownerID, code)

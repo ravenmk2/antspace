@@ -482,7 +482,7 @@ export function JobEditor({
                 "提交消息并返回受理回执，包含 sessionId、inputId、status 和 replayed。",
               ],
               [
-                'await ctx.resources.call("platform/build", { target: "app", operation: "build" })',
+                'await ctx.papi.call({ api: "jenkins.job.build", args: { conn: "platform/ci", job: "app" } })',
                 "服务连接路径支持 platform/连接编码 和 project:当前项目编码/连接编码。",
               ],
               [

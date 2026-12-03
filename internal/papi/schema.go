@@ -76,7 +76,8 @@ type schemaFields struct {
 	Type                 json.RawMessage            `json:"type"`
 	Properties           map[string]json.RawMessage `json:"properties"`
 	Required             []string                   `json:"required"`
-	AdditionalProperties *bool                      `json:"additionalProperties"`
+	AnyOf                []json.RawMessage          `json:"anyOf"`
+	AdditionalProperties json.RawMessage            `json:"additionalProperties"`
 	Items                json.RawMessage            `json:"items"`
 	Enum                 []any                      `json:"enum"`
 	MinLength            *int                       `json:"minLength"`
@@ -97,6 +98,8 @@ type inputSchema struct {
 	min, max             *big.Rat
 	minLength, maxLength *int
 	minItems, maxItems   *int
+	alternatives         []*inputSchema
+	extra                *inputSchema
 	closed               bool
 }
 
@@ -148,9 +151,28 @@ func compileSchemaNode(raw json.RawMessage, depth int) (*inputSchema, error) {
 	schema := &inputSchema{
 		typeName: typeName, enum: fields.Enum, props: make(map[string]*inputSchema, len(fields.Properties)), required: fields.Required,
 		minLength: fields.MinLength, maxLength: fields.MaxLength, minItems: fields.MinItems, maxItems: fields.MaxItems,
-		closed: fields.AdditionalProperties != nil && !*fields.AdditionalProperties,
 	}
 	var err error
+	switch string(fields.AdditionalProperties) {
+	case "", "true":
+	case "false":
+		schema.closed = true
+	default:
+		schema.extra, err = compileSchemaNode(fields.AdditionalProperties, depth+1)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if fields.AnyOf != nil && len(fields.AnyOf) == 0 {
+		return nil, errors.New("anyOf requires alternatives")
+	}
+	for _, raw := range fields.AnyOf {
+		child, err := compileSchemaNode(raw, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		schema.alternatives = append(schema.alternatives, child)
+	}
 	if schema.min, err = schemaNumber(fields.Minimum); err != nil {
 		return nil, err
 	}
@@ -197,7 +219,7 @@ func checkSchemaMember(key string, raw json.RawMessage) error {
 			}
 			seen[decoded] = true
 		}
-	case "type", "properties", "additionalProperties", "items", "enum", "minLength", "maxLength", "minItems", "maxItems":
+	case "anyOf", "type", "properties", "additionalProperties", "items", "enum", "minLength", "maxLength", "minItems", "maxItems":
 	default:
 		return errors.New("unsupported schema keyword")
 	}
@@ -237,6 +259,9 @@ type argumentError struct{ Path, Constraint string }
 func (e *argumentError) Error() string { return e.Path + ": " + e.Constraint }
 
 func (s *inputSchema) validate(value any, path string) error {
+	if len(s.alternatives) > 0 && !slices.ContainsFunc(s.alternatives, func(child *inputSchema) bool { return child.validate(value, path) == nil }) {
+		return &argumentError{Path: path, Constraint: "anyOf"}
+	}
 	if !matchesType(value, s.typeName) {
 		return &argumentError{Path: path, Constraint: "type"}
 	}
@@ -354,9 +379,14 @@ func (s *inputSchema) validateObject(object map[string]any, path string) error {
 			return &argumentError{Path: fieldPath(path, key), Constraint: "required"}
 		}
 	}
-	if s.closed {
-		for key := range object {
-			if _, ok := s.props[key]; !ok {
+	for key, value := range object {
+		if _, ok := s.props[key]; !ok {
+			if s.extra != nil {
+				if err := s.extra.validate(value, fieldPath(path, key)); err != nil {
+					return err
+				}
+			}
+			if s.closed {
 				return &argumentError{Path: path, Constraint: "additionalProperties"}
 			}
 		}

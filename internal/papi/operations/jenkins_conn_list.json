@@ -1,0 +1,31 @@
+{
+  "api_code": "jenkins.conn.list",
+  "title": "列出 Jenkins 连接",
+  "summary": "列出 Jenkins 连接。",
+  "description": "List visible enabled connections, including connections without a usable preferred credential. Optional path matches a full connection path.",
+  "effect": "read",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 138
+      },
+      "page": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000000
+      },
+      "page_size": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "example_args": {},
+  "result_description": "items: conn_id, path, name, credential_ready; page, page_size, next_page."
+}

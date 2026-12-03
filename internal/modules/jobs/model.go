@@ -9,6 +9,8 @@ import (
 	"github.com/ravenmk2/antspace/internal/jobcore"
 	"github.com/ravenmk2/antspace/internal/modules/dingtalk"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
+	"github.com/ravenmk2/antspace/internal/modules/integrations"
+	"github.com/ravenmk2/antspace/internal/papi"
 	"github.com/ravenmk2/antspace/internal/statestore"
 )
 
@@ -249,6 +251,8 @@ type Repository interface {
 	RecoveryJobs() ([]uint64, error)
 }
 type Service struct {
+	PAPI      *papi.Registry
+	Jenkins   *integrations.Service
 	AgentChat func(context.Context, uint64, uint64, uint64, string, AgentChatOptions) (any, error)
 	Identity  *identity.Service
 	Store     func() (identity.Store, error)

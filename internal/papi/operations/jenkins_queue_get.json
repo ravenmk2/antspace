@@ -1,0 +1,55 @@
+{
+  "api_code": "jenkins.queue.get",
+  "title": "查看 Jenkins 排队状态",
+  "summary": "查看 Jenkins 排队状态。",
+  "description": "Look up one queue item and verify its job full name. Supply conn_id, conn (platform/code or project:project-code/code), or both for the same connection.",
+  "effect": "read",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "conn_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20
+      },
+      "conn": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 138
+      },
+      "job": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000
+      },
+      "queue_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20
+      }
+    },
+    "required": [
+      "job",
+      "queue_id"
+    ],
+    "additionalProperties": false,
+    "anyOf": [
+      {
+        "required": [
+          "conn_id"
+        ]
+      },
+      {
+        "required": [
+          "conn"
+        ]
+      }
+    ]
+  },
+  "example_args": {
+    "conn": "platform/ci",
+    "job": "apps/release",
+    "queue_id": "731"
+  },
+  "result_description": "status (queued, started or cancelled), build_number and reason. A missing queue item is an error."
+}

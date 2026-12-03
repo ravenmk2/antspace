@@ -1,0 +1,53 @@
+{
+  "api_code": "jenkins.build.get",
+  "title": "查看 Jenkins 构建",
+  "summary": "查看 Jenkins 构建。",
+  "description": "Read one build, or lastBuild when build_number is omitted. Supply conn_id, conn (platform/code or project:project-code/code), or both for the same connection.",
+  "effect": "read",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "conn_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20
+      },
+      "conn": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 138
+      },
+      "job": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000
+      },
+      "build_number": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      }
+    },
+    "required": [
+      "job"
+    ],
+    "additionalProperties": false,
+    "anyOf": [
+      {
+        "required": [
+          "conn_id"
+        ]
+      },
+      {
+        "required": [
+          "conn"
+        ]
+      }
+    ]
+  },
+  "example_args": {
+    "conn": "platform/ci",
+    "job": "apps/release"
+  },
+  "result_description": "job, actual build_number, status (running or completed), result, duration_ms and url. Result and duration are null while running."
+}

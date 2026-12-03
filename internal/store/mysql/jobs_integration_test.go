@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -14,11 +16,14 @@ import (
 	"time"
 
 	driver "github.com/go-sql-driver/mysql"
+	"github.com/ravenmk2/antspace/internal/agentcore"
 	"github.com/ravenmk2/antspace/internal/jobadapters/sobek"
 	"github.com/ravenmk2/antspace/internal/modules/dingtalk"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
 	"github.com/ravenmk2/antspace/internal/modules/install"
+	"github.com/ravenmk2/antspace/internal/modules/integrations"
 	"github.com/ravenmk2/antspace/internal/modules/jobs"
+	"github.com/ravenmk2/antspace/internal/papi"
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
 	"github.com/ravenmk2/antspace/internal/statestore"
 )
@@ -30,7 +35,11 @@ func testJobService(installer *install.Service) *jobs.Service {
 		}
 		return nil, httpx.E(503, "INSTANCE_NOT_READY", "")
 	}
-	return &jobs.Service{Identity: identity.New(provider), Store: provider, State: func() (statestore.Backend, error) {
+	registry, err := papi.New()
+	if err != nil {
+		panic(err)
+	}
+	return &jobs.Service{PAPI: registry, Jenkins: &integrations.Service{Store: provider, CredentialCipher: installer.CredentialSecret, JenkinsTransport: http.DefaultTransport}, Identity: identity.New(provider), Store: provider, State: func() (statestore.Backend, error) {
 		if s, ok := installer.Backend().(*Store); ok {
 			return s.StateStore(), nil
 		}
@@ -162,10 +171,28 @@ func verifyJobs(t *testing.T, db *Store, service *jobs.Service, admin, member, o
 		t.Fatal("real-state debug used a different store")
 	}
 	admin.call(t, "POST", path+"/clear-debug-state", map[string]any{}, 200, nil)
-	// Service access resolves the running member's preferred credential but never decrypts it.
-	conn := testData(admin.call(t, "POST", "/admin/service-connections/jenkins", map[string]any{"name": "Job 未实现适配器", "code": "job-jenkins", "config": map[string]string{"base_url": "https://jenkins.example.com"}}, 201, nil))
+	var builds atomic.Int32
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/job/example/buildWithParameters" {
+			t.Errorf("unexpected Jenkins request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(400)
+			return
+		}
+		user, token, ok := r.BasicAuth()
+		if !ok || user != "build-bot" || token != "jenkins-fixture-token" || r.FormValue("flag") != "false" {
+			t.Error("incorrect Jenkins credentials or parameters")
+			w.WriteHeader(403)
+			return
+		}
+		builds.Add(1)
+		w.Header().Set("Location", "/queue/item/731/")
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer fixture.Close()
+	// Legacy resource calls only record the selected credential.
+	conn := testData(admin.call(t, "POST", "/admin/service-connections/jenkins", map[string]any{"name": "Job Jenkins", "code": "job-jenkins", "config": map[string]string{"base_url": strings.Replace(fixture.URL, "127.0.0.1", "localhost", 1)}}, 201, nil))
 	grantServiceConnection(t, admin, "/admin/service-connections/jenkins/"+conn["id"].(string), "project", strings.TrimPrefix(project, "/projects/"), true)
-	cred := testData(admin.call(t, "POST", runnerPath+"/credentials", map[string]any{"name": "Job 凭证", "kind": "username_password", "identifier": "build-bot", "material": map[string]string{"value": "must-never-be-decrypted"}}, 201, nil))
+	cred := testData(admin.call(t, "POST", runnerPath+"/credentials", map[string]any{"name": "Job 凭证", "kind": "username_password", "identifier": "build-bot", "material": map[string]string{"value": "jenkins-fixture-token"}}, 201, nil))
 	preferred := runnerPath + "/service-connections/jenkins/" + conn["id"].(string) + "/credentials/preferred"
 	admin.call(t, "GET", preferred, nil, 200, nil)
 	admin.call(t, "PUT", preferred, map[string]any{"credential_id": cred["id"]}, 200, map[string]string{"If-Match": admin.last.Header().Get("ETag")})
@@ -184,6 +211,35 @@ func verifyJobs(t *testing.T, db *Store, service *jobs.Service, admin, member, o
 		t.Fatal("platform path or selected account credential missing from audit", platformAudit, err)
 	}
 	projectConn := testData(admin.call(t, "POST", project+"/service-connections/jenkins", map[string]any{"name": "Project Jenkins", "code": "job-jenkins", "config": map[string]string{"base_url": "https://jenkins.example.com"}}, 201, nil))
+	// Both job PAPI and the agent service resolve these same connection records.
+	papiScript := config(`async function main(ctx){
+        const call=(api,args)=>ctx.papi.call({api,args});
+        const platform=(await call("jenkins.conn.list",{path:"platform/job-jenkins"})).items[0];
+        const project=(await call("jenkins.conn.list",{path:"project:job-tests/job-jenkins"})).items[0];
+        if (!platform.credential_ready || project.credential_ready) throw Error("credential readiness");
+        try {await call("jenkins.job.build",{conn_id:platform.conn_id,conn:project.path,job:"example"})}catch(e){
+            if(e.code!=="PAPI_INVALID_ARGUMENTS") throw e;
+            return await call("jenkins.job.build",{conn_id:platform.conn_id,conn:platform.path,job:"example",params:{flag:"false"}});
+        }
+        throw Error("mismatched connection allowed");
+    }`)
+	papiRun := submit(admin, "jenkins-papi", true, map[string]any{"config": papiScript})["run_id"].(string)
+	if result := wait(papiRun, "succeeded")["run"].(map[string]any)["result"].(map[string]any); result["queue_id"] != "731" || builds.Load() != 1 {
+		t.Fatal("job build", result)
+	}
+	if err := db.db.Get(&actual, "SELECT COUNT(*) FROM job_resource_call WHERE job_run_id=? AND operation='jenkins.job.build' AND outcome='succeeded' AND connection_id=? AND credential_id=? AND credential_material_version IS NOT NULL AND external_ref='731'", papiRun, conn["id"], cred["id"]); err != nil || actual != 1 {
+		t.Fatal("Jenkins audit", err, actual)
+	}
+	var version uint64
+	if err := db.db.Get(&version, "SELECT auth_version FROM user WHERE id=?", runner); err != nil {
+		t.Fatal(err)
+	}
+	account, _ := strconv.ParseUint(runner, 10, 64)
+	execution := agentcore.ExecutionContext{Authorization: agentcore.Authorization{AccountID: agentcore.ID(account), AccountVersion: agentcore.Version(version), AgentScopeKind: "platform"}}
+	agentResult, agentErr := service.Jenkins.AgentJenkins(t.Context(), execution, "jenkins.job.build", json.RawMessage(`{"conn":"platform/job-jenkins","job":"example","params":{"flag":"false"}}`))
+	if agentErr != nil || string(agentResult) != `{"queue_id":"731"}` || builds.Load() != 2 {
+		t.Fatal("agent Jenkins build", string(agentResult), agentErr)
+	}
 	paths := config(`async function main(ctx){
 		const request = {target:"example", operation:"build"};
 		const codes = [];

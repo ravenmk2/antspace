@@ -1,0 +1,48 @@
+{
+  "api_code": "jenkins.job.get",
+  "title": "查看 Jenkins 任务",
+  "summary": "查看 Jenkins 任务。",
+  "description": "Read a buildable job type by full name, including a disabled job. Supply conn_id, conn (platform/code or project:project-code/code), or both for the same connection.",
+  "effect": "read",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "conn_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20
+      },
+      "conn": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 138
+      },
+      "job": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000
+      }
+    },
+    "required": [
+      "job"
+    ],
+    "additionalProperties": false,
+    "anyOf": [
+      {
+        "required": [
+          "conn_id"
+        ]
+      },
+      {
+        "required": [
+          "conn"
+        ]
+      }
+    ]
+  },
+  "example_args": {
+    "conn": "platform/ci",
+    "job": "apps/release"
+  },
+  "result_description": "full_name, display_name, buildable, parameters, last_build_number. Supported defaults preserve false and empty strings; sensitive or unsupported defaults are omitted."
+}

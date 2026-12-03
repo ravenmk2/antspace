@@ -7,6 +7,7 @@ import (
 	"github.com/ravenmk2/antspace/internal/modules/agents"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
 	"github.com/ravenmk2/antspace/internal/modules/install"
+	"github.com/ravenmk2/antspace/internal/modules/integrations"
 	"github.com/ravenmk2/antspace/internal/modules/jobs"
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
 	"github.com/ravenmk2/antspace/internal/platform/resourcecode"
@@ -14,7 +15,7 @@ import (
 )
 
 func newJobService(installer *install.Service, accounts *identity.Service, agentService *agents.Service) *jobs.Service {
-	return &jobs.Service{Identity: accounts, AgentChat: func(ctx context.Context, project, run, account uint64, path string, opts jobs.AgentChatOptions) (any, error) {
+	return &jobs.Service{PAPI: agentService.PAPI, Jenkins: &integrations.Service{CredentialCipher: installer.CredentialSecret}, Identity: accounts, AgentChat: func(ctx context.Context, project, run, account uint64, path string, opts jobs.AgentChatOptions) (any, error) {
 		locator, err := resourcecode.Parse(path)
 		if err != nil {
 			return nil, httpx.Invalid("path", "invalid")

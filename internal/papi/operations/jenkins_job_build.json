@@ -1,0 +1,64 @@
+{
+  "api_code": "jenkins.job.build",
+  "title": "提交 Jenkins 构建",
+  "summary": "提交 Jenkins 构建。",
+  "description": "Omit params or use null for /build. An object selects /buildWithParameters, even when empty. Supply string form values, including false as the string \"false\". Use the full name of a concrete job, including the branch for multibranch pipelines. One POST, no preflight or automatic retry. Supply conn_id, conn (platform/code or project:project-code/code), or both for the same connection.",
+  "effect": "write",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "conn_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20
+      },
+      "conn": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 138
+      },
+      "job": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000
+      },
+      "params": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "object"
+          }
+        ],
+        "additionalProperties": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "job"
+    ],
+    "additionalProperties": false,
+    "anyOf": [
+      {
+        "required": [
+          "conn_id"
+        ]
+      },
+      {
+        "required": [
+          "conn"
+        ]
+      }
+    ]
+  },
+  "example_args": {
+    "conn": "platform/ci",
+    "job": "apps/release",
+    "params": {
+      "BRANCH": "main"
+    }
+  },
+  "result_description": "queue_id as a decimal string when Jenkins accepts the request; an uncertain submission must not be retried automatically."
+}

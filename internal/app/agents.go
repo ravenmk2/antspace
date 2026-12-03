@@ -81,7 +81,7 @@ func newAgentApplication(dataDir string, installer *install.Service, accounts *i
 		Tags:          gitLabRefOperations(gitAPIs.integrations, integrations.GitLabTags),
 		MergeRequests: gitLabMROperations(gitAPIs.integrations),
 		Issues:        gitLabIssueOperations(gitAPIs.integrations),
-	}, papi.DingTalkOperations{List: robotAPI.list, Send: robotAPI.send}, publishProjectActivity(store))
+	}, papi.DingTalkOperations{List: robotAPI.list, Send: robotAPI.send}, publishProjectActivity(store), gitAPIs.integrations.AgentJenkins)
 	if err != nil {
 		return nil, err
 	}

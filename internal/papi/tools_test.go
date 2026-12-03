@@ -22,7 +22,7 @@ func TestPlatformAPIsUseGrantedOperationAndOriginalCall(t *testing.T) {
 		Issues: GitLabIssueOperations{List: handler, Get: handler, Create: handler, Update: handler, ListNotes: handler, CreateNote: handler},
 		List:   handler, Init: handler, Ensure: handler,
 		MergeRequests: GitLabMROperations{Create: handler, List: handler, Get: handler, Diff: handler, Update: handler, Merge: handler},
-	}, DingTalkOperations{List: handler, Send: handler}, handler)
+	}, DingTalkOperations{List: handler, Send: handler}, handler, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

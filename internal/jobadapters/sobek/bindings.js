@@ -24,6 +24,7 @@
         });
       },
     }),
+    papi: Object.freeze({ call(...args) { return host.papi(...args); } }),
     resources: Object.freeze({ call(...args) { return host.resources(...args); } }),
     dingtalk: Object.freeze({ send(...args) { return host.dingtalk(...args); } }),
   });
