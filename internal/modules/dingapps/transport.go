@@ -236,11 +236,18 @@ func (m message) content() (string, []string, bool) {
 			return "", nil, false
 		}
 	}
-	text := strings.TrimSpace(body.String())
+	text := strings.TrimLeftFunc(body.String(), unicode.IsSpace)
 	if addressed && strings.HasPrefix(text, "@") {
-		if split := strings.IndexFunc(text, unicode.IsSpace); split >= 0 && strings.HasPrefix(strings.TrimSpace(text[split:]), "/") {
-			text = strings.TrimSpace(text[split:])
+		if split := strings.IndexFunc(text, unicode.IsSpace); split >= 0 {
+			afterMention := strings.TrimLeftFunc(text[split:], unicode.IsSpace)
+			if strings.HasPrefix(afterMention, "/") {
+				text = afterMention
+			}
 		}
+	}
+	// A slash-prefixed message may be a literal path or multiline assistant input.
+	if !strings.HasPrefix(text, "/") {
+		text = strings.TrimRightFunc(text, unicode.IsSpace)
 	}
 	return text, pics, len(pics) <= 10 && body.Len() <= 32<<10 && (len(text) > 0 || len(pics) > 0)
 }

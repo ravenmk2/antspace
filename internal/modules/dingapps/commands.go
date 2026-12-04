@@ -58,5 +58,5 @@ func parseCommand(text string, hasImages bool) commandAction {
 	if run, ok := commands[name]; ok {
 		return run(args, hasImages)
 	}
-	return commandAction{Name: "unknown", Notice: "未知命令。使用 /new 开始新会话，或在群中使用 /register 登记群。"}
+	return commandAction{Input: text}
 }

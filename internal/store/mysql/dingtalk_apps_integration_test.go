@@ -214,6 +214,8 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	emit("code-in-group", "/绑定 "+code)
 	expectNotice("请刷新识别码，再私聊机器人完成绑定。")
 	chat = "1"
+	emit("invalid-bind", "/bind one two")
+	directNotice("请单独发送 /绑定")
 	emit("bind-member", "/绑定 "+code)
 	emit("bind-member", "/绑定 "+code)
 	directNotice("已绑定 助手测试")
@@ -271,6 +273,8 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	settings.Version++
 	emit("register-again", "/登记群")
 	expectNotice("本群已登记")
+	emit("invalid-register", "/登记群　多余参数")
+	expectNotice("请单独发送 /登记群 或 /register。")
 	// A direct-chat binding can be added without reconnecting or resetting group routes.
 	w.Agent = &agent.ID
 	w.Secret = ""
@@ -279,8 +283,9 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 		t.Fatal(e)
 	}
 	emit("unauthorized", "private")
-	emit("question", "what changed?")
-	emit("question", "what changed?")
+	const question = "/new/config.yaml 有什么作用？\n  请说明  \n"
+	emit("question", question)
+	emit("question", question)
 	input := func(key string) (uint64, uint64) {
 		t.Helper()
 		for ctx.Err() == nil {
@@ -295,6 +300,11 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 		return 0, 0
 	}
 	session, first := input("question")
+	var received string
+	if e = f.Store.db.GetContext(ctx, &received, `SELECT JSON_UNQUOTE(JSON_EXTRACT(e.payload,'$.public.input.content[0].text'))
+		FROM agent_input i JOIN agent_event e ON e.session_id=i.session_id AND e.seq=i.accepted_seq WHERE i.id=?`, first); e != nil || received != question {
+		t.Fatalf("assistant input = %q, want %q (error %v)", received, question, e)
+	}
 	claim, e := f.Agents.ClaimRoot(ctx, agentcore.ClaimRequest{Candidate: agentcore.Candidate{SessionID: agentcore.ID(session), InputID: agentcore.ID(first)}, Epoch: "stream-test"})
 	if e != nil || !claim.Claimed {
 		t.Fatal("claim", e, claim)

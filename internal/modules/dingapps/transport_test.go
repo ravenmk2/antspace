@@ -60,8 +60,13 @@ func TestRichTextCommand(t *testing.T) {
 	if !ok || !cmd.ResetSession || cmd.Name != "new" || cmd.Input != "查 订单" || len(pics) != 2 || pics[0] != "one" || pics[1] != "two" {
 		t.Fatal(cmd, pics)
 	}
-	if cmd := parseCommand("/newer hello", false); cmd.Name != "unknown" {
-		t.Fatal(cmd)
+}
+
+func TestUnregisteredSlashMessages(t *testing.T) {
+	for _, text := range []string{"/", "/tmp", "/api/v1", "/new/config.yaml", "/newer hello", "/新会话记录　内容", "/path with spaces\n  第二行  \n"} {
+		if got := parseCommand(text, false); got != (commandAction{Input: text}) {
+			t.Errorf("parseCommand(%q) = %+v", text, got)
+		}
 	}
 }
 
