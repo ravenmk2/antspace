@@ -304,6 +304,8 @@ func (s *CloudService) ChannelWorkspace(ctx context.Context, w ChannelUpload, na
 		return file, e
 	}
 	if claim != nil {
+		// The operation is committed even when transferring the file fails.
+		file.OperationID = agentcore.ID(claim.op.ID)
 		if _, e = s.executeWorkspaceUpload(ctx, claim, src, true); e != nil {
 			return file, e
 		}

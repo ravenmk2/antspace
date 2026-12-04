@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -33,17 +34,31 @@ func NewTransport() *Transport {
 	}}, Dialer: websocket.DefaultDialer}
 }
 
-type apiFailure struct{ Status int }
+type apiMetadata struct {
+	Status    int
+	Code      string
+	RequestID string
+}
 
-func (e apiFailure) Error() string { return fmt.Sprintf("dingtalk HTTP %d", e.Status) }
-func (t *Transport) post(ctx context.Context, path, token string, body, out any) error {
+// Only these bounded identifier fields from an API failure are diagnostic data.
+var diagnosticID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
+func boundedID(s string) string {
+	if diagnosticID.MatchString(s) {
+		return s
+	}
+	return ""
+}
+
+func (t *Transport) post(ctx context.Context, path, token string, body, out any) (apiMetadata, error) {
+	var meta apiMetadata
 	b, e := json.Marshal(body)
 	if e != nil {
-		return e
+		return meta, e
 	}
 	r, e := http.NewRequestWithContext(ctx, "POST", t.Base+path, bytes.NewReader(b))
 	if e != nil {
-		return e
+		return meta, e
 	}
 	r.Header.Set("Content-Type", "application/json")
 	if token != "" {
@@ -51,24 +66,33 @@ func (t *Transport) post(ctx context.Context, path, token string, body, out any)
 	}
 	resp, e := t.HTTP.Do(r)
 	if e != nil {
-		return e
+		return meta, e
 	}
 	defer func() { _ = resp.Body.Close() }()
+	meta.Status = resp.StatusCode
+	meta.RequestID = boundedID(resp.Header.Get("x-acs-request-id"))
 	if resp.StatusCode/100 != 2 {
-		return apiFailure{resp.StatusCode}
+		var detail struct{ Code, RequestID string }
+		if json.NewDecoder(io.LimitReader(resp.Body, 8<<10)).Decode(&detail) == nil {
+			meta.Code = boundedID(detail.Code)
+			if meta.RequestID == "" {
+				meta.RequestID = boundedID(detail.RequestID)
+			}
+		}
+		return meta, fmt.Errorf("DingTalk API returned HTTP %d", meta.Status)
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out)
+	return meta, json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out)
 }
 
 type credential struct{ Client, Secret, Robot string }
 
-func (t *Transport) token(ctx context.Context, c credential) (string, error) {
+func (t *Transport) token(ctx context.Context, c credential) (string, apiMetadata, error) {
 	var v struct{ AccessToken string }
-	e := t.post(ctx, "/v1.0/oauth2/accessToken", "", map[string]string{"appKey": c.Client, "appSecret": c.Secret}, &v)
+	meta, e := t.post(ctx, "/v1.0/oauth2/accessToken", "", map[string]string{"appKey": c.Client, "appSecret": c.Secret}, &v)
 	if e == nil && v.AccessToken == "" {
 		e = errors.New("empty access token")
 	}
-	return v.AccessToken, e
+	return v.AccessToken, meta, e
 }
 func (t *Transport) send(ctx context.Context, c credential, token, chat, target, body string) (string, string) {
 	p := "/v1.0/robot/groupMessages/send"
@@ -84,12 +108,11 @@ func (t *Transport) send(ctx context.Context, c credential, token, chat, target,
 		ProcessQueryKey                               string
 		InvalidStaffIdList, FlowControlledStaffIdList []string
 	}
-	e := t.post(ctx, p, token, data, &v)
-	var f apiFailure
+	meta, e := t.post(ctx, p, token, data, &v)
 	switch {
-	case errors.As(e, &f) && f.Status == 429:
+	case e != nil && meta.Status == 429:
 		return "retry", "RATE_LIMITED"
-	case errors.As(e, &f) && f.Status >= 400 && f.Status < 500:
+	case e != nil && meta.Status >= 400 && meta.Status < 500:
 		return "failed", "DINGTALK_REJECTED"
 	case e != nil:
 		return "unknown", "SEND_UNCONFIRMED"
@@ -102,32 +125,57 @@ func (t *Transport) send(ctx context.Context, c credential, token, chat, target,
 	}
 	return "accepted", v.ProcessQueryKey
 }
-func (t *Transport) download(ctx context.Context, c credential, code string) (io.ReadCloser, error) {
-	token, e := t.token(ctx, c)
-	if e != nil {
-		return nil, e
+func (t *Transport) download(ctx context.Context, c credential, code string, trace *imageTrace) (*http.Response, error) {
+	trace.stage = "IMAGE_TOKEN_FAILED"
+	token, meta, err := t.token(ctx, c)
+	trace.api = meta
+	if err != nil {
+		return nil, err
 	}
-	var v struct{ DownloadUrl string }
-	if e = t.post(ctx, "/v1.0/robot/messageFiles/download", token, map[string]string{"robotCode": c.Robot, "downloadCode": code}, &v); e != nil {
-		return nil, e
+	trace.stage = "IMAGE_LINK_EXCHANGE_FAILED"
+	var link struct {
+		DownloadURL string `json:"downloadUrl"`
 	}
-	u, e := url.Parse(v.DownloadUrl)
-	if e != nil || u.Scheme != "https" || u.Host == "" {
-		return nil, errors.New("invalid download response")
+	if trace.api, err = t.post(ctx, "/v1.0/robot/messageFiles/download", token, map[string]string{"robotCode": c.Robot, "downloadCode": code}, &link); err != nil {
+		return nil, err
 	}
-	r, e := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
-	if e != nil {
-		return nil, e
+
+	trace.stage = "IMAGE_URL_INVALID"
+	u, err := url.Parse(link.DownloadURL)
+	if err != nil || u.Hostname() == "" || u.User != nil {
+		return nil, errors.New("invalid image URL")
 	}
-	res, e := t.HTTP.Do(r)
-	if e != nil {
-		return nil, e
+	// Keep the signed request target intact: never decode, sort or re-encode its query.
+	switch u.Scheme {
+	case "http", "https":
+		trace.scheme = u.Scheme
+	default:
+		trace.scheme = "other"
+		trace.stage = "IMAGE_URL_SCHEME_REJECTED"
+		return nil, errors.New("unsupported image URL scheme")
 	}
-	if res.StatusCode != 200 {
+	secureURL := "https" + link.DownloadURL[len(u.Scheme):]
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, secureURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	trace.stage = "IMAGE_DOWNLOAD_FAILED"
+	res, err := t.HTTP.Do(r)
+	if err != nil {
+		return nil, err
+	}
+	trace.status = res.StatusCode
+	trace.requestID = boundedID(res.Header.Get("x-oss-request-id"))
+	trace.declared = mediaTypeForLog(res.Header.Get("Content-Type"))
+	if res.StatusCode != http.StatusOK {
 		_ = res.Body.Close()
-		return nil, apiFailure{res.StatusCode}
+		trace.stage = "IMAGE_DOWNLOAD_HTTP_FAILED"
+		if res.StatusCode/100 == 3 {
+			trace.stage = "IMAGE_REDIRECT_REJECTED"
+		}
+		return nil, fmt.Errorf("image download returned HTTP %d", res.StatusCode)
 	}
-	return res.Body, nil
+	return res, nil
 }
 
 type part struct{ Text, Type, PictureDownloadCode, DownloadCode string }
@@ -199,7 +247,7 @@ func firstCode(code, alt string) string {
 
 func (t *Transport) stream(ctx context.Context, c credential, online func() error, receive func(message) error) error {
 	var gw struct{ Endpoint, Ticket string }
-	if e := t.post(ctx, "/v1.0/gateway/connections/open", "", map[string]any{"clientId": c.Client, "clientSecret": c.Secret, "subscriptions": []map[string]string{{"type": "CALLBACK", "topic": topic}}, "ua": "AntSpace"}, &gw); e != nil {
+	if _, e := t.post(ctx, "/v1.0/gateway/connections/open", "", map[string]any{"clientId": c.Client, "clientSecret": c.Secret, "subscriptions": []map[string]string{{"type": "CALLBACK", "topic": topic}}, "ua": "AntSpace"}, &gw); e != nil {
 		return e
 	}
 	u, e := url.Parse(gw.Endpoint)

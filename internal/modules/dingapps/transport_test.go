@@ -1,11 +1,17 @@
 package dingapps
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"testing/iotest"
+	"time"
 )
 
 func TestSendOutcomes(t *testing.T) {
@@ -52,5 +58,96 @@ func TestRichTextCommand(t *testing.T) {
 	}
 	if cmd := parseCommand("/newer hello", false); cmd.Name != "unknown" {
 		t.Fatal(cmd)
+	}
+}
+
+func TestImageDownloadDiagnostics(t *testing.T) {
+	const secret = "private-signature"
+	cdn := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirect" {
+			http.Redirect(w, r, "http://example.invalid/?private="+secret, http.StatusFound)
+			return
+		}
+		w.Header().Set("x-oss-request-id", "oss-123")
+		w.Header().Set("Content-Type", "application/xml;secret="+secret)
+		http.Error(w, secret, http.StatusForbidden)
+	}))
+	defer cdn.Close()
+
+	for _, tc := range []struct {
+		name, stage string
+		status      int
+	}{
+		{"token", "IMAGE_TOKEN_FAILED", 401},
+		{"exchange", "IMAGE_LINK_EXCHANGE_FAILED", 400},
+		{"invalid", "IMAGE_URL_INVALID", 0},
+		{"scheme", "IMAGE_URL_SCHEME_REJECTED", 0},
+		{"redirect", "IMAGE_REDIRECT_REJECTED", 302},
+		{"cdn", "IMAGE_DOWNLOAD_HTTP_FAILED", 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1.0/oauth2/accessToken" && tc.name != "token" {
+					_, _ = io.WriteString(w, `{"accessToken":"private-token"}`)
+					return
+				}
+				switch tc.name {
+				case "token", "exchange":
+					w.Header().Set("x-acs-request-id", "request-123")
+					w.WriteHeader(tc.status)
+					_ = json.NewEncoder(w).Encode(map[string]string{"code": "invalidParameter.robotCode.auth", "message": secret})
+				default:
+					link := strings.Replace(cdn.URL, "https:", "http:", 1) + "/" + tc.name + "?Signature=" + secret
+					if tc.name == "invalid" {
+						link = "://" + secret
+					}
+					if tc.name == "scheme" {
+						link = "ftp://example.invalid/?Signature=" + secret
+					}
+					_ = json.NewEncoder(w).Encode(map[string]string{"downloadUrl": link})
+				}
+			}))
+			defer api.Close()
+			tr := NewTransport()
+			tr.Base = api.URL
+			tr.HTTP.Transport = cdn.Client().Transport
+			var d imageTrace
+			_, err := tr.download(t.Context(), credential{Secret: "private-credential"}, "private-code", &d)
+			if err == nil || d.stage != tc.stage {
+				t.Fatalf("stage %s", d.stage)
+			}
+			var out bytes.Buffer
+			d.warn(slog.New(slog.NewJSONHandler(&out, nil)), bot{ID: 4}, incoming{ID: 5, Mode: "workspace_upload"}, imagePart{ID: 6, Code: "private-code"}, time.Now(), err)
+			var entry map[string]any
+			if err := json.Unmarshal(out.Bytes(), &entry); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(out.String(), "private") || entry["error_code"] != tc.stage || entry["part_id"] != float64(6) {
+				t.Fatalf("unsafe or incorrect log for %s", tc.name)
+			}
+			apiStatus, downloadStatus := http.StatusOK, tc.status
+			if tc.name == "exchange" || tc.name == "token" {
+				apiStatus, downloadStatus = tc.status, 0
+			}
+			if entry["api_http_status"] != float64(apiStatus) || entry["download_http_status"] != float64(downloadStatus) {
+				t.Fatal("lost HTTP status")
+			}
+			if (tc.name == "exchange" || tc.name == "token") && (entry["provider_code"] != "invalidParameter.robotCode.auth" || entry["api_request_id"] != "request-123") {
+				t.Fatal("missing provider facts")
+			}
+			if tc.name == "cdn" && (entry["https_upgraded"] != true || entry["download_request_id"] != "oss-123") {
+				t.Fatal("missing download facts")
+			}
+		})
+	}
+}
+
+func TestImageReadDiagnostics(t *testing.T) {
+	r := &imageBodyReader{Reader: io.MultiReader(strings.NewReader("1234"), iotest.ErrReader(io.ErrUnexpectedEOF))}
+	if _, err := io.ReadAll(r); !errors.Is(err, io.ErrUnexpectedEOF) || r.failure.Load() == nil || !errors.Is(*r.failure.Load(), io.ErrUnexpectedEOF) {
+		t.Fatal("lost image read failure")
+	}
+	if mediaTypeForLog("image/png; token=private") != "image/png" || mediaTypeForLog("application/private") != "other" || boundedID("code/with?secret") != "" {
+		t.Fatal("unbounded diagnostics")
 	}
 }

@@ -61,8 +61,12 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	const signedTarget = "/media/a%2Fb%2b.file?b=2&Signature=a%2Bb%2f%3D&b=1&part=+"
 	var downloads atomic.Int32
 	cdn := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil || r.RequestURI != signedTarget || r.Header.Get("x-acs-dingtalk-access-token") != "" {
+			t.Error("signed HTTPS request changed or included API credentials")
+		}
 		downloads.Add(1)
 		if err := png.Encode(w, image.NewNRGBA(image.Rect(0, 0, 2, 2))); err != nil {
 			t.Error(err)
@@ -98,12 +102,20 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	transport.HTTP = cdn.Client()
 	mux.HandleFunc("/v1.0/robot/messageFiles/download", func(w http.ResponseWriter, r *http.Request) {
 		var args map[string]string
-		if err := json.NewDecoder(r.Body).Decode(&args); err != nil || args["downloadCode"] != "media-code" || r.Header.Get("x-acs-dingtalk-access-token") != "test" {
+		if err := json.NewDecoder(r.Body).Decode(&args); err != nil || r.Header.Get("x-acs-dingtalk-access-token") != "test" {
 			t.Error("download credentials")
 			w.WriteHeader(400)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]string{"downloadUrl": cdn.URL})
+		if args["downloadCode"] == "expired-code" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"code":"invalidParameter.robotCode.downloadCode"}`)
+			return
+		}
+		if args["downloadCode"] != "media-code" {
+			t.Error("unexpected download code")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"downloadUrl": "http" + strings.TrimPrefix(cdn.URL, "https") + signedTarget})
 	})
 	s := dingapps.Service{Agents: f.Agents, Cloud: cloud, Store: f.Agents.Store, Identity: f.Identity, Cipher: f.Models.Cipher, Transport: transport}
 	scope := dingapps.Scope{Kind: "platform"}
@@ -135,6 +147,10 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 		if body == "<image>" {
 			payload["msgtype"] = "picture"
 			payload["content"] = map[string]string{"downloadCode": "media-code"}
+		}
+		if body == "<expired-and-pending>" {
+			payload["msgtype"] = "richText"
+			payload["content"] = map[string]any{"richText": []map[string]string{{"type": "picture", "downloadCode": "expired-code"}, {"type": "picture", "downloadCode": "media-code"}}}
 		}
 		msg, _ := json.Marshal(payload)
 		if e := ws.WriteJSON(map[string]any{"type": "CALLBACK", "headers": map[string]string{"topic": "/v1.0/im/bot/messages/get", "messageId": key}, "data": string(msg)}); e != nil {
@@ -279,6 +295,12 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	secondCfg := dingapps.GroupWrite{Agent: &other.ID, Enabled: true, Mode: "image_attachment", Timeout: new(uint32(10)), Version: 1}
 	if _, _, e = s.Admin(ctx, f.AdminToken, scope, id, gid, nil, &secondCfg); e != nil {
 		t.Fatal(e)
+	}
+	emit("exchange-failed", "<expired-and-pending>")
+	expectNotice("图片导入失败，请重新发送。")
+	var partStates []string
+	if e = f.Store.db.SelectContext(ctx, &partStates, `SELECT CONCAT(i.error_code,':',a.status,':',COALESCE(a.error_code,'')) FROM dingtalk_app_inbox_attachment a JOIN dingtalk_app_inbox i ON i.id=a.inbox_id WHERE i.msg_id='exchange-failed' AND a.download_code_ciphertext IS NULL AND i.agent_input_id IS NULL ORDER BY a.ordinal`); e != nil || len(partStates) != 2 || partStates[0] != "IMAGE_LINK_EXCHANGE_FAILED:failed:IMAGE_LINK_EXCHANGE_FAILED" || partStates[1] != "IMAGE_LINK_EXCHANGE_FAILED:skipped:" {
+		t.Fatal("image diagnostics", partStates, e)
 	}
 	emit("second-image", "<image>")
 	expectNotice("当前助手的模型不支持图片。")

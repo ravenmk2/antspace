@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -98,7 +99,7 @@ func (s *Service) own(ctx context.Context, id uint64, log *slog.Logger) {
 	wg.Go(func() { s.connect(run, b, log) })
 	wg.Go(func() {
 		for run.Err() == nil {
-			busy, e := s.step(run, b)
+			busy, e := s.step(run, b, log)
 			if e != nil && run.Err() == nil {
 				log.Warn("DingTalk work deferred", "app", id, "code", safeCode(e))
 			}
@@ -168,7 +169,7 @@ func safeCode(e error) string {
 	}
 	return "CHANNEL_UNAVAILABLE"
 }
-func (s *Service) step(ctx context.Context, b bot) (bool, error) {
+func (s *Service) step(ctx context.Context, b bot, log *slog.Logger) (bool, error) {
 	var i incoming
 	var commits []agentcore.CommitReceipt
 	var img *imagePart
@@ -299,7 +300,7 @@ func (s *Service) step(ctx context.Context, b bot) (bool, error) {
 	if err != nil {
 		var h *httpx.Error
 		if i.ID != 0 && errors.As(err, &h) {
-			return true, s.failure(ctx, b, i, h.Code)
+			return true, s.failure(ctx, b, i, h.Code, h.Code, 0)
 		}
 		return false, err
 	}
@@ -312,7 +313,7 @@ func (s *Service) step(ctx context.Context, b bot) (bool, error) {
 		return true, s.submit(ctx, b, i, *send)
 	}
 	if img != nil {
-		return true, s.importImage(ctx, b, i, *img)
+		return true, s.importImage(ctx, b, i, *img, log)
 	}
 	return i.ID != 0, nil
 }
@@ -340,7 +341,7 @@ func discardRevoked(ctx context.Context, q *sqlx.Tx, i incoming, e error) error 
 	}
 	return finish(ctx, q, i, "skipped")
 }
-func (s *Service) failure(ctx context.Context, b bot, i incoming, code string) error {
+func (s *Service) failure(ctx context.Context, b bot, i incoming, code, noticeCode string, partID uint64) error {
 	return s.work(ctx, func(_ identity.Tx, q *sqlx.Tx) error {
 		fresh, e := lockBot(ctx, q, b.ID)
 		if e != nil {
@@ -362,17 +363,20 @@ func (s *Service) failure(ctx context.Context, b bot, i incoming, code string) e
 		if _, e = q.ExecContext(ctx, "UPDATE dingtalk_app_inbox SET error_code=? WHERE id=?", code, i.ID); e != nil {
 			return e
 		}
-		if _, e = q.ExecContext(ctx, "UPDATE dingtalk_app_inbox_attachment SET status='failed',download_code_ciphertext=NULL,error_code=? WHERE inbox_id=? AND status='pending'", code, i.ID); e != nil {
+		if _, e = q.ExecContext(ctx, `UPDATE dingtalk_app_inbox_attachment SET status=IF(?=0 OR id=?,'failed','skipped'),
+            download_code_ciphertext=NULL,error_code=IF(?=0 OR id=?, ?, NULL) WHERE inbox_id=? AND status='pending'`, partID, partID, partID, partID, code, i.ID); e != nil {
 			return e
 		}
 		body := "助手未能完成本次请求，请联系应用管理员。"
-		switch code {
+		switch noticeCode {
 		case "MODEL_CAPABILITY_UNSUPPORTED":
 			body = "当前助手的模型不支持图片。"
-		case "IMAGE_IMPORT_FAILED":
-			body = "图片导入失败，请重新发送。"
 		case "SANDBOX_NOT_CONFIGURED", "CLOUD_SPEC_NOT_CONFIGURED", "CLOUD_COMPUTER_BUSY":
 			body = "当前会话的沙箱不可用，请稍后重试。"
+		default:
+			if partID != 0 {
+				body = "图片导入失败，请重新发送。"
+			}
 		}
 		return queueReply(ctx, q, i.ID, "notice", body, nil)
 	})
@@ -383,7 +387,17 @@ type imagePart struct {
 	Code, Status            string
 }
 
-func (s *Service) importImage(ctx context.Context, b bot, i incoming, p imagePart) error {
+func (s *Service) importImage(ctx context.Context, b bot, i incoming, p imagePart, log *slog.Logger) error {
+	start := time.Now()
+	var trace imageTrace
+	fail := func(stage string, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		trace.stage = stage
+		trace.warn(log, b, i, p, start, err)
+		return s.failure(ctx, b, i, stage, safeCode(err), p.ID)
+	}
 	guard := func(tx identity.Tx) error {
 		q, e := db(tx)
 		if e != nil {
@@ -401,11 +415,11 @@ func (s *Service) importImage(ctx context.Context, b bot, i incoming, p imagePar
 	w := agents.ChannelUpload{AppID: b.ID, AgentID: i.Agent, SessionID: i.Session, PartID: p.ID, Guard: guard}
 	if i.Mode == "workspace_upload" {
 		if s.Cloud == nil {
-			return s.failure(ctx, b, i, "SANDBOX_NOT_CONFIGURED")
+			return fail("IMAGE_WORKSPACE_PREPARE_FAILED", httpx.E(503, "SANDBOX_NOT_CONFIGURED", "沙箱不可用"))
 		}
 		ready, e := s.Cloud.PrepareChannelWorkspace(ctx, w)
 		if e != nil {
-			return s.failure(ctx, b, i, safeCode(e))
+			return fail("IMAGE_WORKSPACE_PREPARE_FAILED", e)
 		}
 		if !ready {
 			return nil
@@ -413,44 +427,60 @@ func (s *Service) importImage(ctx context.Context, b bot, i incoming, p imagePar
 	}
 	code, e := s.Cipher(fmt.Sprintf("dingtalk/app/%d/message/%d/%d", b.ID, i.ID, p.Ordinal), p.Code, false)
 	if e != nil {
-		return s.failure(ctx, b, i, "IMAGE_IMPORT_FAILED")
+		return fail("IMAGE_CODE_DECRYPT_FAILED", e)
 	}
 	c, e := s.credential(b)
 	if e != nil {
-		return e
+		return fail("IMAGE_CREDENTIAL_FAILED", e)
 	}
-	stream, e := s.Transport.download(ctx, c, code)
+	resp, e := s.Transport.download(ctx, c, code, &trace)
 	if e != nil {
-		return s.failure(ctx, b, i, "IMAGE_IMPORT_FAILED")
+		return fail(trace.stage, e)
 	}
-	defer func() { _ = stream.Close() }()
-	src := bufio.NewReader(stream)
-	head, _ := src.Peek(512)
-	ext := map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}[http.DetectContentType(head)]
+	defer func() { _ = resp.Body.Close() }()
+	body := &imageBodyReader{Reader: resp.Body}
+	src := bufio.NewReader(body)
+	head, e := src.Peek(512)
+	if e != nil && (!errors.Is(e, io.EOF) || len(head) == 0) {
+		return fail("IMAGE_READ_FAILED", e)
+	}
+	trace.detected = mediaTypeForLog(http.DetectContentType(head))
+	ext := map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}[trace.detected]
 	if ext == "" {
-		return s.failure(ctx, b, i, "IMAGE_IMPORT_FAILED")
+		return fail("IMAGE_FORMAT_UNSUPPORTED", nil)
 	}
 	name := fmt.Sprintf("dingtalk-%d-%d%s", i.ID, p.Ordinal+1, ext)
 	var attachment, operation *uint64
+	trace.stage = "IMAGE_ATTACHMENT_WRITE_FAILED"
 	if i.Mode == "workspace_upload" {
+		trace.stage = "IMAGE_WORKSPACE_WRITE_FAILED"
 		f, err := s.Cloud.ChannelWorkspace(ctx, w, name, src)
 		e = err
 		id := uint64(f.OperationID)
 		operation = &id
+		trace.operation = id
 	} else {
 		id, err := s.Agents.ChannelImage(ctx, w, name, src)
 		e = err
 		attachment = &id
 	}
-	if e != nil {
-		return s.failure(ctx, b, i, safeCode(e))
+	if readErr := body.failure.Load(); readErr != nil {
+		return fail("IMAGE_READ_FAILED", *readErr)
 	}
-	return s.work(ctx, func(tx identity.Tx, q *sqlx.Tx) error {
+	if e != nil {
+		return fail(trace.stage, e)
+	}
+	e = s.work(ctx, func(tx identity.Tx, q *sqlx.Tx) error {
 		if e := guard(tx); e != nil {
 			return e
 		}
 		return markImageReady(ctx, q, p.ID, attachment, operation)
 	})
+	if e != nil && ctx.Err() == nil {
+		trace.stage = "IMAGE_RECEIPT_FAILED"
+		trace.warn(log, b, i, p, start, e)
+	}
+	return e
 }
 
 func markImageReady(ctx context.Context, q *sqlx.Tx, id uint64, attachment, operation *uint64) error {
@@ -478,7 +508,7 @@ func (s *Service) submit(ctx context.Context, b bot, i incoming, r outgoing) err
 		target = i.Conversation
 	}
 	status, detail := "retry", "TOKEN_FAILED"
-	token, tokenErr := s.Transport.token(ctx, c)
+	token, _, tokenErr := s.Transport.token(ctx, c)
 	if tokenErr == nil {
 		var permitted bool
 		e = s.work(ctx, func(_ identity.Tx, q *sqlx.Tx) error {
