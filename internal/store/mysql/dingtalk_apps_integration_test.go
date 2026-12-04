@@ -195,7 +195,7 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	directNotice("尚未绑定 助手测试")
 	issue := func() string {
 		t.Helper()
-		c, _, err := f.Identity.RefreshIdentification(ctx, memberToken, identity.DingTalkBindingPurpose)
+		c, _, err := f.Identity.RefreshIdentification(ctx, memberToken, "")
 		if err != nil {
 			t.Fatal(err)
 		}

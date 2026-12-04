@@ -329,16 +329,25 @@ func (t *identityTx) ReplaceIdentificationCode(user uint64, purpose string, hash
 	_, err := t.tx.ExecContext(t.ctx, "INSERT INTO user_identification_code(user_id,purpose,code_hash,expires_at) VALUES(?,?,?,?)", user, purpose, hash, until)
 	return err
 }
+func (t *identityTx) CurrentIdentification(user uint64) (*identity.IdentificationStatus, error) {
+	var status identity.IdentificationStatus
+	err := t.tx.GetContext(t.ctx, &status, "SELECT purpose,expires_at FROM user_identification_code WHERE user_id=? AND expires_at>UTC_TIMESTAMP(3)", user)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &status, err
+}
+
 func (t *identityTx) IdentificationUser(purpose string, hash []byte) (uint64, error) {
 	var id uint64
-	err := t.tx.GetContext(t.ctx, &id, "SELECT user_id FROM user_identification_code WHERE purpose=? AND code_hash=? AND expires_at>UTC_TIMESTAMP(3)", purpose, hash)
+	err := t.tx.GetContext(t.ctx, &id, "SELECT user_id FROM user_identification_code WHERE purpose IN (?,?) AND code_hash=? AND expires_at>UTC_TIMESTAMP(3)", identity.GeneralIdentificationPurpose, purpose, hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
 	return id, err
 }
 func (t *identityTx) ConsumeIdentificationCode(id uint64, purpose string, hash []byte) (bool, error) {
-	res, err := t.tx.ExecContext(t.ctx, "DELETE FROM user_identification_code WHERE user_id=? AND purpose=? AND code_hash=?", id, purpose, hash)
+	res, err := t.tx.ExecContext(t.ctx, "DELETE FROM user_identification_code WHERE user_id=? AND purpose IN (?,?) AND code_hash=? AND expires_at>UTC_TIMESTAMP(3)", id, identity.GeneralIdentificationPurpose, purpose, hash)
 	if err != nil {
 		return false, err
 	}

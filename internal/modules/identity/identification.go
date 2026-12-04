@@ -9,16 +9,26 @@ import (
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
 )
 
-const DingTalkBindingPurpose = "dingtalk_corp_staff"
+// GeneralIdentificationPurpose is accepted by every identification-code consumer.
+const GeneralIdentificationPurpose = "user_identification"
+
 const identificationAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
+type IdentificationStatus struct {
+	Purpose   string    `json:"purpose" db:"purpose"`
+	ExpiresAt time.Time `json:"expires_at" db:"expires_at"`
+}
+
 type IdentificationCode struct {
-	Code      string    `json:"code"`
-	ExpiresAt time.Time `json:"expires_at"`
+	IdentificationStatus
+	Code string `json:"code"`
 }
 
 func (s *Service) RefreshIdentification(ctx context.Context, raw, purpose string) (IdentificationCode, *Auth, error) {
 	var result IdentificationCode
+	if purpose == "" {
+		purpose = GeneralIdentificationPurpose
+	}
 	auth, err := s.BusinessAccess(ctx, raw, nil, func(tx Tx, a *Auth) error {
 		if a.User.AccountType != "human" || s.IdentificationHash == nil {
 			return httpx.E(403, "IDENTIFICATION_UNAVAILABLE", "当前账号无法生成识别码")
@@ -31,10 +41,23 @@ func (s *Service) RefreshIdentification(ctx context.Context, raw, purpose string
 		if err != nil {
 			return err
 		}
-		result = IdentificationCode{Code: string(chars[:4]) + "-" + string(chars[4:8]) + "-" + string(chars[8:]), ExpiresAt: s.now().Add(10 * time.Minute)}
+		result = IdentificationCode{
+			Code:                 string(chars[:4]) + "-" + string(chars[4:8]) + "-" + string(chars[8:]),
+			IdentificationStatus: IdentificationStatus{Purpose: purpose, ExpiresAt: s.now().UTC().Truncate(time.Millisecond).Add(10 * time.Minute)},
+		}
 		return tx.ReplaceIdentificationCode(a.User.ID, purpose, hash, result.ExpiresAt)
 	})
 	return result, auth, err
+}
+
+func (s *Service) CurrentIdentification(ctx context.Context, raw string) (*IdentificationStatus, *Auth, error) {
+	var status *IdentificationStatus
+	auth, err := s.BusinessAccess(ctx, raw, nil, func(tx Tx, a *Auth) error {
+		var err error
+		status, err = tx.CurrentIdentification(a.User.ID)
+		return err
+	})
+	return status, auth, err
 }
 
 // RedeemIdentification runs apply and consumes the code in the caller's transaction.

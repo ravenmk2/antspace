@@ -17,6 +17,7 @@ import (
 
 	driver "github.com/go-sql-driver/mysql"
 	"github.com/ravenmk2/antspace/internal/modules/dingapps"
+	"github.com/ravenmk2/antspace/internal/modules/identity"
 	"github.com/ravenmk2/antspace/internal/modules/install"
 	"github.com/ravenmk2/antspace/internal/platform/config"
 	"github.com/ravenmk2/antspace/internal/platform/cryptox"
@@ -142,8 +143,9 @@ func TestHTTPIdentityLifecycle(t *testing.T) {
 		t.Fatal("test data directory must be fresh")
 	}
 	jobService := testJobService(installer)
+	jobService.Identity.IdentificationHash = installer.IdentificationHash
 	apps := &dingapps.Service{Store: jobService.Store, Identity: jobService.Identity, Cipher: installer.DingTalkSecret}
-	h := server.New(server.Options{DingApps: apps, Runtime: runtime, Installer: installer, Jobs: jobService, Static: web.DistFS(), Version: "integration-test"})
+	h := server.New(server.Options{Identity: jobService.Identity, DingApps: apps, Runtime: runtime, Installer: installer, Jobs: jobService, Static: web.DistFS(), Version: "integration-test"})
 	founder := clientFor(h, 1)
 	expectCode(t, founder.call(t, "GET", "/admin/overview", nil, 503, nil), "INSTANCE_NOT_READY")
 
@@ -175,6 +177,7 @@ func TestHTTPIdentityLifecycle(t *testing.T) {
 	_, profileTag = founder.user(t, founderID)
 	expectCode(t, founder.call(t, "PATCH", "/account", map[string]any{"email_verified": true}, 422, map[string]string{"If-Match": profileTag}), "VALIDATION_FAILED")
 	founder.call(t, "GET", "/admin/overview", nil, 200, nil)
+	verifyIdentificationHTTP(t, installer.Backend().(*Store), jobService.Identity, founder)
 	verifySidebarHTTP(t, installer.Backend().(*Store), founder, founderID)
 	founder.call(t, "POST", "/setup/install", map[string]any{}, 409, nil)
 	lock, err := os.ReadFile(filepath.Join(dataDir, "install.lock"))
@@ -350,4 +353,50 @@ func TestHTTPIdentityLifecycle(t *testing.T) {
 		t.Fatal("founder identity changed", err)
 	}
 	t.Run("AvatarAndAudit", func(t *testing.T) { testHTTPAvatarAudit(t, backend, h, founder, dataDir, founderID) })
+}
+
+func verifyIdentificationHTTP(t *testing.T, store *Store, service *identity.Service, user *apiClient) {
+	t.Helper()
+	const endpoint = "/account/identification-code"
+	status := func() any {
+		t.Helper()
+		data := testData(user.call(t, "GET", endpoint, nil, 200, nil))
+		if len(data["purposes"].([]any)) != 2 || user.last.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("unexpected identification status payload or cache policy")
+		}
+		return data["current"]
+	}
+	redeem := func(code string, consumer string, want bool) {
+		t.Helper()
+		err := store.Transact(t.Context(), func(tx identity.Tx) error {
+			got, err := service.RedeemIdentification(tx, consumer, code, func(_ *identity.User) (bool, error) { return true, nil })
+			if err == nil && got != want {
+				return fmt.Errorf("redeem for %s: got %t, want %t", consumer, got, want)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if status() != nil {
+		t.Fatal("unexpected code before issuance")
+	}
+	general := testData(user.call(t, "POST", endpoint, nil, 200, nil))
+	current := status().(map[string]any)
+	if len(current) != 2 || current["expires_at"] != general["expires_at"] || current["purpose"] != identity.GeneralIdentificationPurpose {
+		t.Fatal("displayed expiry differs from stored expiry")
+	}
+	redeem(general["code"].(string), "another_account_flow", true)
+	if status() != nil {
+		t.Fatal("redeemed code still active")
+	}
+	redeem(general["code"].(string), "another_account_flow", false)
+	scoped := testData(user.call(t, "POST", endpoint, map[string]string{"purpose": "dingtalk_corp_staff"}, 200, nil))
+	user.call(t, "POST", endpoint, map[string]string{"purpose": "unregistered"}, 422, nil)
+	if status().(map[string]any)["purpose"] != dingapps.StaffBindingPurpose {
+		t.Fatal("scoped code status lost its purpose")
+	}
+	redeem(scoped["code"].(string), "another_account_flow", false)
+	redeem(scoped["code"].(string), "dingtalk_corp_staff", true)
 }

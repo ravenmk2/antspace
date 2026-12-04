@@ -64,6 +64,12 @@ const RemoteHostsPage = lazy(() =>
     default: m.RemoteHostsPage,
   })),
 );
+const IdentificationCodePage = lazy(
+  () => import("./pages/identification-code-page"),
+);
+const ExternalAccountsPage = lazy(
+  () => import("./pages/external-accounts-page"),
+);
 const AccountPage = lazy(() =>
   import("./pages/account-page").then((m) => ({ default: m.AccountPage })),
 );
@@ -116,6 +122,8 @@ export const workspaceRoutes: RouteObject[] = [
           { index: true, element: <AccountPage /> },
           { path: "credentials", element: <CredentialCatalog personal /> },
           { path: "security", element: <AccountPage /> },
+          { path: "identification-code", element: <IdentificationCodePage /> },
+          { path: "external-accounts", element: <ExternalAccountsPage /> },
           {
             path: "integrations/:connectionId?",
             element: <IntegrationsPage scope="account" />,

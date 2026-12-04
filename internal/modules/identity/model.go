@@ -167,6 +167,7 @@ type Tx interface {
 	SaveUser(*User) error
 	WritePassword(uint64, Password, bool) error
 	ReplaceIdentificationCode(uint64, string, []byte, time.Time) error
+	CurrentIdentification(uint64) (*IdentificationStatus, error)
 	IdentificationUser(string, []byte) (uint64, error)
 	ConsumeIdentificationCode(uint64, string, []byte) (bool, error)
 	DeletePassword(uint64) error

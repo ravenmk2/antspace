@@ -13,12 +13,13 @@ export function text(value: unknown, fallback = "—") {
 export function formatDate(
   value: string | null | undefined,
   timezone?: string,
+  timeStyle: Intl.DateTimeFormatOptions["timeStyle"] = "short",
 ) {
   if (!value || !Number.isFinite(Date.parse(value))) return "暂无记录";
   try {
     return new Intl.DateTimeFormat("zh-CN", {
       dateStyle: "medium",
-      timeStyle: "short",
+      timeStyle,
       timeZone: timezone,
     }).format(new Date(value));
   } catch {

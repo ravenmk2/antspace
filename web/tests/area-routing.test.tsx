@@ -113,7 +113,15 @@ it("keeps workspace and personal settings navigation through credential routes a
     within(nav)
       .getAllByRole("link")
       .map((link) => link.textContent),
-  ).toEqual(["个人资料", "账号安全", "凭据管理", "服务连接", "远程主机"]);
+  ).toEqual([
+    "个人资料",
+    "账号安全",
+    "用户识别码",
+    "外部账号",
+    "凭据管理",
+    "服务连接",
+    "远程主机",
+  ]);
   expect(within(nav).getByRole("link", { name: "服务连接" })).toHaveAttribute(
     "aria-current",
     "page",
@@ -162,6 +170,9 @@ it("returns to the full workspace location after visiting multiple settings page
   expect(
     await screen.findByRole("heading", { name: "账号安全" }),
   ).toBeVisible();
+  expect(screen.queryByRole("button", { name: "刷新识别码" })).toBeNull();
+  await user.click(within(nav).getByRole("link", { name: "用户识别码" }));
+  expect(await screen.findByRole("combobox", { name: "用途" })).toBeVisible();
   await user.click(within(nav).getByRole("link", { name: "服务连接" }));
   const back = await screen.findByRole("link", { name: "返回原页面" });
   expect(back).toHaveAttribute("href", "/projects?view=recent#activity");

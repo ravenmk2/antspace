@@ -12,7 +12,9 @@ import (
 	"github.com/ravenmk2/antspace/internal/modules/identity"
 )
 
-const bindingHelp = "尚未绑定 AntSpace。请在「个人设置 → 账号安全」刷新识别码，再在这里发送 /绑定 <识别码>。"
+const StaffBindingPurpose = "dingtalk_corp_staff"
+
+const bindingHelp = "尚未绑定 AntSpace。请在「个人设置 → 用户识别码」选择「钉钉企业绑定」并刷新识别码，再在这里发送 /绑定 <识别码>。"
 const groupBindingHelp = "请先私聊同企业的机器人，发送 /绑定 查看绑定方法。"
 
 type StaffBinding struct {
@@ -117,7 +119,7 @@ func (s *Service) bindingCommand(ctx context.Context, tx identity.Tx, q *sqlx.Tx
 		return "识别码尝试过于频繁，请稍后重试。", nil
 	}
 	notice := "识别码无效或已过期，请刷新后重试。"
-	ok, err := s.Identity.RedeemIdentification(tx, identity.DingTalkBindingPurpose, action.Code, func(u *identity.User) (bool, error) {
+	ok, err := s.Identity.RedeemIdentification(tx, StaffBindingPurpose, action.Code, func(u *identity.User) (bool, error) {
 		res, err := q.ExecContext(ctx, `INSERT INTO dingtalk_corp_staff(corp_id,staff_id,user_id,bound_at) VALUES(?,?,?,UTC_TIMESTAMP(3))
             ON DUPLICATE KEY UPDATE id=id`, b.Corp, m.SenderStaffID, u.ID)
 		if err != nil {
@@ -128,7 +130,7 @@ func (s *Service) bindingCommand(ctx context.Context, tx identity.Tx, q *sqlx.Tx
 			return false, err
 		}
 		if bound.User != u.ID {
-			notice = "已有其他绑定。请先在原账号的「个人设置 → 账号安全」解除绑定。"
+			notice = "已有其他绑定。请先在原账号的「个人设置 → 外部账号」解除绑定。"
 			return false, nil
 		}
 		inserted, err := res.LastInsertId()

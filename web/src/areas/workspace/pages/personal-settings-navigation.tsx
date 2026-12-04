@@ -1,5 +1,12 @@
 import type { Crumb } from "@/components/layout";
-import { Cable, KeyRound, Server, UserRound } from "lucide-react";
+import {
+  Cable,
+  Fingerprint,
+  KeyRound,
+  Link2,
+  Server,
+  UserRound,
+} from "lucide-react";
 import { Link, matchPath } from "react-router";
 
 export const personalSettingsLabel = "个人设置";
@@ -11,6 +18,18 @@ const sections = [
     label: "账号安全",
     key: "security",
     icon: KeyRound,
+  },
+  {
+    to: "/account/identification-code",
+    label: "用户识别码",
+    key: "identification-code",
+    icon: Fingerprint,
+  },
+  {
+    to: "/account/external-accounts",
+    label: "外部账号",
+    key: "external-accounts",
+    icon: Link2,
   },
   {
     to: "/account/credentials",

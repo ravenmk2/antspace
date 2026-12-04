@@ -9,14 +9,13 @@ import {
   optionalEmailSchema,
   passwordSchema as newPasswordSchema,
 } from "@/domain/validation";
-import { AccountBindings } from "@/features/dingtalk/account-bindings";
 import { AccountEmailField } from "@/features/access/account-email-field";
 import { ImageEditor, type ImageValue } from "@/features/media/image-editor";
 import { useFormErrors, useSubmission } from "@/hooks/use-form";
 import { useUnsaved } from "@/hooks/use-unsaved";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, useLocation } from "react-router";
+import { Link, Navigate, useLocation } from "react-router";
 import { z } from "zod";
 import { personalSettingsSection } from "./personal-settings-navigation";
 
@@ -39,7 +38,10 @@ const passwordSchema = z
 
 export function AccountPage() {
   const { pathname, search } = useLocation();
-  const { key: section } = personalSettingsSection(pathname, search);
+  const { key: section, to } = personalSettingsSection(pathname, search);
+  if (section === "identification-code" || section === "external-accounts") {
+    return <Navigate replace to={to} />;
+  }
   return (
     <div className="page">
       <PageHeader
@@ -52,7 +54,7 @@ export function AccountPage() {
         }
         description={
           section === "security"
-            ? "管理登录密码、用户识别码和钉钉企业绑定。"
+            ? "管理账号的登录密码。"
             : section === "profile"
               ? "设置头像、显示名称和邮箱。"
               : "管理你访问服务和远程主机时使用的凭证。"
@@ -64,10 +66,7 @@ export function AccountPage() {
         {section === "profile" ? (
           <Profile />
         ) : section === "security" ? (
-          <div className="space-y-4">
-            <Password />
-            <AccountBindings />
-          </div>
+          <Password />
         ) : section === "integrations" ? (
           <CredentialEntry kind="service" />
         ) : (
