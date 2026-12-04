@@ -191,14 +191,15 @@ type Repository interface {
 
 // Action is constructed only by the consumer host, never decoded from script input.
 type Action struct {
-	Kind           string
-	Path           string
-	Args           json.RawMessage
-	ProjectID      uint64
-	ActorID        uint64
-	SubscriptionID uint64
-	ConsumptionID  uint64
-	Attempt        uint32
+	RevisionCreator uint64
+	Kind            string
+	Path            string
+	Args            json.RawMessage
+	ProjectID       uint64
+	ActorID         uint64
+	SubscriptionID  uint64
+	ConsumptionID   uint64
+	Attempt         uint32
 }
 
 type Service struct {

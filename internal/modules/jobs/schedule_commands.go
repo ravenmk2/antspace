@@ -17,6 +17,9 @@ import (
 type ScheduleTarget struct {
 	ProjectID, ActorID    uint64
 	JobCode, ScheduleCode string
+	ProjectCode           string
+	// For an event action the publisher of the immutable subscription revision is trusted host metadata.
+	RevisionCreator uint64
 }
 
 // ScheduleUpdate patches the current mode. Nil fields are preserved. A non-nil
@@ -43,7 +46,11 @@ func (s *Service) accessScheduleCode(ctx context.Context, target ScheduleTarget,
 		return httpx.Invalid("schedule_code", "invalid_format")
 	}
 	return s.transaction(ctx, func(tx identity.Tx, r Repository) error {
-		users, err := tx.LockUsers([]uint64{target.ActorID})
+		ids := []uint64{target.ActorID}
+		if target.RevisionCreator != 0 {
+			ids = append(ids, target.RevisionCreator)
+		}
+		users, err := tx.LockUsers(ids)
 		if err != nil {
 			return err
 		}
@@ -58,7 +65,11 @@ func (s *Service) accessScheduleCode(ctx context.Context, target ScheduleTarget,
 		if err != nil {
 			return err
 		}
-		if project.Role != "admin" && user.Role != "admin" {
+		if target.ProjectCode != "" && project.Code != target.ProjectCode {
+			return missing()
+		}
+		manager := project.Role == "admin" || user.Role == "admin"
+		if !manager && target.RevisionCreator == 0 {
 			return forbidden()
 		}
 		if project.EndedAt != nil {
@@ -81,6 +92,35 @@ func (s *Service) accessScheduleCode(ctx context.Context, target ScheduleTarget,
 		}
 		if p == nil {
 			return missing()
+		}
+		if !manager {
+			// A subscription publisher may delegate their own one-time plan to the
+			// job's executor. Ordinary run grants alone do not confer management.
+			publisher := users[target.RevisionCreator]
+			if user.AccountType != "robot" || p.Kind != "once" || p.Creator != target.RevisionCreator || publisher == nil || publisher.DeletedAt != nil || publisher.Status != "active" || j.RevisionID == nil {
+				return forbidden()
+			}
+			authorProject, err := projectAccess(tx, target.ProjectID, publisher.ID)
+			if err != nil {
+				return err
+			}
+			if authorProject.Role != "admin" && publisher.Role != "admin" {
+				return forbidden()
+			}
+			rev, err := r.Revision(*j.RevisionID)
+			if err != nil {
+				return err
+			}
+			if rev == nil || rev.RunAsUserID != user.ID {
+				return forbidden()
+			}
+			allowed, err := r.RunAllowed(j.ID, user.ID)
+			if err != nil {
+				return err
+			}
+			if !allowed {
+				return forbidden()
+			}
 		}
 		return fn(tx, r, user, j, p, zone)
 	})

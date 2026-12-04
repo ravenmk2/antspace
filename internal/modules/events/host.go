@@ -95,7 +95,7 @@ func (h *consumerHost) input() scriptcore.Input {
 			return locator.String(), nil
 		}},
 	}
-	for name, kind := range map[string]string{"jobStart": "jobs.start", "agentChat": "agents.chat"} {
+	for name, kind := range map[string]string{"jobStart": "jobs.start", "agentChat": "agents.chat", "scheduleGet": "jobs.schedule.get", "scheduleUpdate": "jobs.schedule.update"} {
 		functions[name] = scriptcore.Function{Async: true, Call: func(ctx context.Context, args []json.RawMessage) (any, error) { return h.action(ctx, kind, args) }}
 	}
 	for name, method := range map[string]string{"stateGet": "get", "statePut": "put", "stateDelete": "delete"} {
@@ -117,7 +117,7 @@ func (h *consumerHost) action(ctx context.Context, kind string, args []json.RawM
 		return nil, scriptcore.Failure("INVALID_ARGUMENT", "动作需要资源路径和参数对象")
 	}
 	var key string
-	if json.Unmarshal(options["requestKey"], &key) != nil || !actionKey.MatchString(key) {
+	if kind != "jobs.schedule.get" && (json.Unmarshal(options["requestKey"], &key) != nil || !actionKey.MatchString(key)) {
 		return nil, scriptcore.Failure("INVALID_REQUEST_KEY", "requestKey 必须为 1–128 位字母、数字或 _ . : -")
 	}
 	if h.s.Dispatch == nil {
@@ -128,7 +128,7 @@ func (h *consumerHost) action(ctx context.Context, kind string, args []json.RawM
 	}); err != nil {
 		return nil, scriptError(err)
 	}
-	out, actionErr := h.s.Dispatch(ctx, Action{Kind: kind, Path: path, Args: args[1], ProjectID: h.attempt.Subscription.ScopeID, ActorID: h.attempt.Revision.RunAsUserID, SubscriptionID: h.attempt.Subscription.ID, ConsumptionID: h.attempt.Consumption.ID, Attempt: h.attempt.Consumption.Attempt})
+	out, actionErr := h.s.Dispatch(ctx, Action{Kind: kind, RevisionCreator: h.attempt.Revision.Creator, Path: path, Args: args[1], ProjectID: h.attempt.Subscription.ScopeID, ActorID: h.attempt.Revision.RunAsUserID, SubscriptionID: h.attempt.Subscription.ID, ConsumptionID: h.attempt.Consumption.ID, Attempt: h.attempt.Consumption.Attempt})
 	persist, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	logErr := h.withAttempt(persist, false, func(_ identity.Tx, r Repository, c *Consumption) error {
@@ -138,7 +138,7 @@ func (h *consumerHost) action(ctx context.Context, kind string, args []json.RawM
 			level, message = "error", "动作未受理"
 			code, _ := failure(scriptError(actionErr))
 			fields["errorCode"] = code
-		} else {
+		} else if kind != "jobs.schedule.get" {
 			fields["receipt"] = out
 		}
 		return r.AppendLog(c, &Log{Kind: "action", Level: level, Message: message, Fields: safeJSON(fields)})

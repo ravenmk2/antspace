@@ -211,6 +211,9 @@ function Editor({
                   提供本次消费信息。正常返回表示消费成功，抛出异常进入重试。
                 </p>
                 <pre className="overflow-auto whitespace-pre-wrap text-xs">{`await ctx.jobs.get("build").start({ inputs: {}, requestKey: "build:" + ctx.event.id });
+const schedule = ctx.jobs.get("build").schedule("notify");
+const plan = await schedule.get();
+await schedule.update({ expectedVersion: plan.version, enabled: true, runAt: new Date(Date.now() + 180000).toISOString(), inputs: {}, requestKey: "notify:" + ctx.event.id });
 await ctx.agents.get("platform/reviewer").chat({ message: "审查内容", title: "MR 审查", requestKey: "review:" + ctx.event.id });
 const entry = await ctx.state.get("key"); // { value, etag } 或 null
 await ctx.state.put("key", { done: true }, { ifAbsent: true });
@@ -219,7 +222,7 @@ ctx.log.info("处理完成", { eventId: ctx.event.id });
 await ctx.sleep(1000);`}</pre>
                 <p>
                   路径可省略开头的 /。单段编码指向当前项目；完整路径支持
-                  platform/code、team:team-code/code、project:project-code/code。只能启动当前项目的作业。
+                  platform/code、team:team-code/code、project:project-code/code。作业和计划须属于当前项目。项目管理员可管理计划。普通运行机器人可维护订阅发布者创建的一次性计划，发布者须保有项目管理权限，机器人须是该作业的运行账号且具有运行授权。
                 </p>
                 <p>
                   requestKey

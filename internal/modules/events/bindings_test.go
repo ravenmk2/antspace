@@ -20,18 +20,24 @@ func TestConsumerSDKIsolationAndLazyReferences(t *testing.T) {
  if(!Object.isFrozen(unused) || typeof unused.start !== "function" || agent.run !== undefined) throw Error("wrong references");
  const first=await job.start({inputs:{branch:"main"},requestKey:"build:1"});
  const second=await agent.chat({message:"review",requestKey:"chat:1"});
- return {first,second};
+ const plan=job.schedule("notify");
+ const current=await plan.get();
+ await plan.update({expectedVersion:"1",requestKey:"retime:1",enabled:true,inputs:{},scheduleCode:"other"});
+ return {first,second,current};
 }`}, Reference: Reference{Event: &Record{ID: 1, Data: json.RawMessage(`{"nested":{}}`), Raw: json.RawMessage(`{}`)}}}}
 	input := h.input()
 	calls := []string{}
-	for _, name := range []string{"jobStart", "agentChat"} {
+	for _, name := range []string{"jobStart", "agentChat", "scheduleGet", "scheduleUpdate"} {
 		input.Functions[name] = scriptcore.Function{Async: true, Call: func(_ context.Context, args []json.RawMessage) (any, error) {
 			calls = append(calls, name)
+			if strings.HasPrefix(name, "schedule") && !strings.Contains(string(args[1]), `"scheduleCode":"notify"`) {
+				t.Fatalf("schedule target changed: %s", args[1])
+			}
 			return map[string]any{"path": args[0]}, nil
 		}}
 	}
 	result, err := (sobek.Executor{}).Execute(context.Background(), input)
-	if err != nil || !result.HasValue || len(calls) != 2 || !strings.Contains(string(result.Value), "platform/reviewer") {
+	if err != nil || !result.HasValue || len(calls) != 4 || !strings.Contains(string(result.Value), "platform/reviewer") {
 		t.Fatal("isolated consumer SDK", string(result.Value), calls, err)
 	}
 	input.Script = `function main(ctx){ctx.jobs.get("//build")}`

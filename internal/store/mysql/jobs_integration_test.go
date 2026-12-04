@@ -440,6 +440,32 @@ func verifyScheduleCommands(t *testing.T, db *Store, service *jobs.Service, admi
 	peerPlan := testData(admin.call(t, "POST", base+"/"+peer["id"].(string)+"/schedules", body, 200, nil))
 	peerTarget := target
 	peerTarget.JobCode = "peer-job"
+	robotTarget := peerTarget
+	robotTarget.ActorID = id(config["run_as_user_id"].(string))
+	robotTarget.RevisionCreator = id(adminID)
+	robotTarget.ProjectCode = "another-project"
+	if _, err := service.ScheduleByCode(ctx, robotTarget); err == nil {
+		t.Fatal("cross-project schedule resolved")
+	}
+	robotTarget.ProjectCode = ""
+	if _, err := service.ScheduleByCode(ctx, robotTarget); err == nil {
+		t.Fatal("executor accessed schedule without run grant")
+	}
+	if _, err := db.db.ExecContext(ctx, "INSERT INTO job_run_grant(job_id,subject_kind,subject_id,granted_by_user_id,created_at) VALUES(?,'user',?,?,UTC_TIMESTAMP(3))", peer["id"], robotTarget.ActorID, adminID); err != nil {
+		t.Fatal(err)
+	}
+	enabledByRobot := true
+	if _, err := service.UpdateScheduleByCode(ctx, robotTarget, jobs.ScheduleUpdate{ExpectedVersion: 1, RequestKey: "event:arm", Enabled: &enabledByRobot, RunAt: &future}); err != nil {
+		t.Fatal("delegated update", err)
+	}
+	robotPlan, err := service.ScheduleByCode(ctx, robotTarget)
+	if err != nil || !robotPlan.Enabled || robotPlan.Version != 2 {
+		t.Fatal("delegated schedule", robotPlan, err)
+	}
+	robotTarget.RevisionCreator = id(memberID)
+	if _, err = service.ScheduleByCode(ctx, robotTarget); err == nil {
+		t.Fatal("unrelated publisher accessed schedule")
+	}
 	resolved, err := service.ScheduleByCode(ctx, peerTarget)
 	if err != nil || resolved.ID != id(peerPlan["id"].(string)) {
 		t.Fatal("job-local code lookup", resolved, err)

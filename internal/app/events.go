@@ -3,8 +3,11 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/ravenmk2/antspace/internal/modules/agents"
 	"github.com/ravenmk2/antspace/internal/modules/events"
@@ -54,6 +57,8 @@ func newEventService(installer *install.Service, accounts *identity.Service, job
 				runID = strconv.FormatUint(*receipt.RunID, 10)
 			}
 			return map[string]any{"status": receipt.Outcome, "runId": runID, "reason": receipt.Reason}, nil
+		case "jobs.schedule.get", "jobs.schedule.update":
+			return eventSchedule(ctx, jobService, a, path, decoder)
 		case "agents.chat":
 			var w struct {
 				Message    string `json:"message"`
@@ -68,4 +73,37 @@ func newEventService(installer *install.Service, accounts *identity.Service, job
 			return nil, httpx.Invalid("operation", "unknown")
 		}
 	}}
+}
+
+func eventSchedule(ctx context.Context, service *jobs.Service, action events.Action, path resourcecode.Locator, decoder *json.Decoder) (any, error) {
+	if path.ScopeKind != "" && path.ScopeKind != "project" {
+		return nil, httpx.Invalid("path", "project_required")
+	}
+	target := jobs.ScheduleTarget{ProjectID: action.ProjectID, ActorID: action.ActorID, RevisionCreator: action.RevisionCreator, ProjectCode: path.ScopeCode, JobCode: path.Code}
+	if action.Kind == "jobs.schedule.get" {
+		var args struct {
+			Code string `json:"scheduleCode"`
+		}
+		if err := decoder.Decode(&args); err != nil {
+			return nil, httpx.Invalid("options", "invalid")
+		}
+		target.ScheduleCode = args.Code
+		return service.ScheduleByCode(ctx, target)
+	}
+	var args struct {
+		Code            string                     `json:"scheduleCode"`
+		ExpectedVersion uint64                     `json:"expectedVersion,string"`
+		RequestKey      string                     `json:"requestKey"`
+		Enabled         *bool                      `json:"enabled"`
+		RunAt           *time.Time                 `json:"runAt"`
+		Cron            *string                    `json:"cron"`
+		Inputs          map[string]json.RawMessage `json:"inputs"`
+	}
+	if err := decoder.Decode(&args); err != nil || args.ExpectedVersion == 0 {
+		return nil, httpx.Invalid("options", "invalid")
+	}
+	target.ScheduleCode = args.Code
+	// Scope script keys to the subscription even when multiple publishers use one robot.
+	key := fmt.Sprintf("event:%d:%x", action.SubscriptionID, sha256.Sum256([]byte(args.RequestKey)))
+	return service.UpdateScheduleByCode(ctx, target, jobs.ScheduleUpdate{ExpectedVersion: args.ExpectedVersion, RequestKey: key, Enabled: args.Enabled, RunAt: args.RunAt, Cron: args.Cron, Inputs: args.Inputs})
 }

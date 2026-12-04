@@ -2,7 +2,15 @@
   const freeze = Object.freeze, text = String;
   function job(path) {
     const ref = host.parsePath(path);
-    return freeze({ start(options) { return host.jobStart(ref, options ?? {}); } });
+    return freeze({
+      start(options) { return host.jobStart(ref, options ?? {}); },
+      schedule(code) {
+        return freeze({
+          get() { return host.scheduleGet(ref, { scheduleCode: code }); },
+          update(options) { return host.scheduleUpdate(ref, { ...options, scheduleCode: code }); },
+        });
+      },
+    });
   }
   function agent(path) {
     const ref = host.parsePath(path);
