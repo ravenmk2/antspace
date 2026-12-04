@@ -107,7 +107,7 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	})
 	s := dingapps.Service{Agents: f.Agents, Cloud: cloud, Store: f.Agents.Store, Identity: f.Identity, Cipher: f.Models.Cipher, Transport: transport}
 	scope := dingapps.Scope{Kind: "platform"}
-	w := dingapps.Write{Name: "Stream test", Client: "client", Corp: "corp", Secret: "secret", Robot: "robot", Enabled: true, Agent: &agent.ID, Mode: "workspace_upload", Timeout: new(uint32(30))}
+	w := dingapps.Write{Name: "Stream test", Client: "client", Corp: "corp", Secret: "secret", Robot: "robot", Enabled: true, Mode: "workspace_upload", Timeout: new(uint32(30))}
 	if _, _, e = s.Admin(ctx, f.AdminToken, scope, 0, 0, &w, nil); e != nil {
 		t.Fatal(e)
 	}
@@ -128,9 +128,10 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	}
 	defer func() { _ = ws.Close() }()
 	chat := "2"
+	conversation := "cid-test"
 	emit := func(key, body string) {
 		t.Helper()
-		payload := map[string]any{"msgId": key, "msgtype": "text", "robotCode": "robot", "chatbotCorpId": "corp", "senderCorpId": "corp", "senderStaffId": "employee", "conversationId": "cid-test", "conversationType": chat, "conversationTitle": "测试群", "text": map[string]string{"content": body}}
+		payload := map[string]any{"msgId": key, "msgtype": "text", "robotCode": "robot", "chatbotCorpId": "corp", "senderCorpId": "corp", "senderStaffId": "employee", "conversationId": conversation, "conversationType": chat, "conversationTitle": "测试群", "text": map[string]string{"content": body}}
 		if body == "<image>" {
 			payload["msgtype"] = "picture"
 			payload["content"] = map[string]string{"downloadCode": "media-code"}
@@ -147,17 +148,47 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 			t.Fatal("ack", ack, e)
 		}
 	}
-	emit("unauthorized", "private")
-	v, _, e = s.Admin(ctx, f.AdminToken, scope, id, 0, nil, nil)
-	if e != nil || len(v.Groups) != 1 || v.Groups[0].Status != "pending" {
-		t.Fatal("discovery", e, v.Groups)
+	expectNotice := func(body string) {
+		t.Helper()
+		select {
+		case m := <-sent:
+			if m["openConversationId"] != conversation || fmt.Sprint(m["msgParam"]) != fmt.Sprintf(`{"content":%q}`, body) {
+				t.Fatal("notice", m)
+			}
+		case <-ctx.Done():
+			t.Fatal("no notice", body)
+		}
 	}
-	var ignored int
-	if e = f.Store.db.Get(&ignored, "SELECT COUNT(*) FROM dingtalk_app_inbox WHERE msg_id='unauthorized' AND body_text IS NULL AND agent_input_id IS NULL"); e != nil || ignored != 1 {
-		t.Fatal("unapproved content", e)
+	emit("unauthorized", "<image>")
+	expectNotice("本群未绑定助手")
+	v, _, e = s.Admin(ctx, f.AdminToken, scope, id, 0, nil, nil)
+	if e != nil || len(v.Groups) != 0 || downloads.Load() != 0 {
+		t.Fatal("unexpected discovery/download", e)
+	}
+	emit("register", "/register")
+	expectNotice("本群已登记，请联系管理员绑定助手")
+	emit("unbound", "/new")
+	expectNotice("本群未绑定助手")
+	v, _, e = s.Admin(ctx, f.AdminToken, scope, id, 0, nil, nil)
+	if e != nil || len(v.Groups) != 1 || v.Groups[0].Enabled || v.Groups[0].Agent != nil {
+		t.Fatal("registration", e)
 	}
 	g := v.Groups[0]
-	if _, _, e = s.Admin(ctx, f.AdminToken, scope, id, g.ID, nil, &dingapps.Decision{Status: "allowed", Version: g.Version}); e != nil {
+	settings := dingapps.GroupWrite{Agent: &agent.ID, Enabled: true, Mode: "workspace_upload", Timeout: new(uint32(120)), Version: g.Version}
+	if _, _, e = s.Admin(ctx, f.AdminToken, scope, id, g.ID, nil, &settings); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = s.Admin(ctx, f.AdminToken, scope, id, g.ID, nil, &settings); e == nil {
+		t.Fatal("stale group write")
+	}
+	settings.Version++
+	emit("register-again", "/登记群")
+	expectNotice("本群已登记")
+	// A direct-chat binding can be added without reconnecting or resetting group routes.
+	w.Agent = &agent.ID
+	w.Secret = ""
+	w.Version = v.Apps[0].Version
+	if _, _, e = s.Admin(ctx, f.AdminToken, scope, id, 0, &w, nil); e != nil {
 		t.Fatal(e)
 	}
 	emit("unauthorized", "private")
@@ -191,7 +222,31 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	case <-ctx.Done():
 		t.Fatal("reply timeout")
 	}
-	emit("follow", "follow up")
+	for {
+		r, err := f.Store.db.ExecContext(ctx, "UPDATE dingtalk_app_session SET idle_since_at=UTC_TIMESTAMP(3)-INTERVAL 31 MINUTE WHERE agent_session_id=? AND idle_since_at IS NOT NULL", session)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, _ := r.RowsAffected()
+		if n == 1 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	emit("follow", "<image>")
+	for {
+		if err := cloud.ProcessPending(ctx, 50); err != nil {
+			t.Fatal(err)
+		}
+		var received bool
+		if err := f.Store.db.GetContext(ctx, &received, `SELECT EXISTS(SELECT 1 FROM dingtalk_app_inbox i JOIN dingtalk_app_inbox_attachment a ON a.inbox_id=i.id WHERE i.msg_id='follow' AND i.agent_input_id IS NOT NULL AND i.agent_id=? AND a.workspace_operation_id IS NOT NULL AND a.agent_attachment_id IS NULL)`, agent.ID); err != nil {
+			t.Fatal(err)
+		}
+		if received {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	next, _ := input("follow")
 	if next != session {
 		t.Fatal("lost context")
@@ -201,11 +256,78 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	if next == session {
 		t.Fatal("failed to reset")
 	}
-	g.Version++
-	if _, _, e = s.Admin(ctx, f.AdminToken, scope, id, g.ID, nil, &dingapps.Decision{Status: "revoked", Version: g.Version}); e != nil {
+	// A second group binds another assistant and expires the same sender's route earlier.
+	second, e := f.Agents.CreateDefinition(ctx, f.AdminToken, cryptox.ID(), a.DefinitionCreate{Code: "second_stream_helper", Name: "Second helper", Mode: "service", ScopeKind: "platform"})
+	if e != nil {
 		t.Fatal(e)
 	}
+	other := second.Data.(*a.Definition)
+	enableChatTestAgent(t, f, other)
+	conversation = "cid-second"
+	emit("register-second", "/登记群")
+	expectNotice("本群已登记，请联系管理员绑定助手")
+	v, _, e = s.Admin(ctx, f.AdminToken, scope, id, 0, nil, nil)
+	if e != nil || len(v.Groups) != 2 {
+		t.Fatal(e)
+	}
+	var gid uint64
+	for _, group := range v.Groups {
+		if group.Conversation == conversation {
+			gid = group.ID
+		}
+	}
+	secondCfg := dingapps.GroupWrite{Agent: &other.ID, Enabled: true, Mode: "image_attachment", Timeout: new(uint32(10)), Version: 1}
+	if _, _, e = s.Admin(ctx, f.AdminToken, scope, id, gid, nil, &secondCfg); e != nil {
+		t.Fatal(e)
+	}
+	emit("second-image", "<image>")
+	expectNotice("当前助手的模型不支持图片。")
+	for {
+		r, err := f.Store.db.ExecContext(ctx, "UPDATE dingtalk_app_session SET idle_since_at=UTC_TIMESTAMP(3)-INTERVAL 31 MINUTE WHERE app_id=? AND conversation_id=? AND idle_since_at IS NOT NULL", id, conversation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, _ := r.RowsAffected()
+		if n == 1 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	emit("second-text", "hello")
+	otherSession, _ := input("second-text")
+	var matched bool
+	if e = f.Store.db.GetContext(ctx, &matched, `SELECT EXISTS(SELECT 1 FROM dingtalk_app_inbox i JOIN agent_session s ON s.id=i.agent_session_id WHERE i.msg_id='second-text' AND i.session_generation=2 AND s.agent_id=? AND i.image_input_mode='image_attachment')`, other.ID); e != nil || !matched || otherSession == next {
+		t.Fatal("second group route", e)
+	}
+	settings.Agent = &other.ID
+	if _, _, e = s.Admin(ctx, f.AdminToken, scope, id, g.ID, nil, &settings); e != nil {
+		t.Fatal(e)
+	}
+	settings.Version++
+	conversation = "cid-test"
+	emit("switched", "hello")
+	switched, _ := input("switched")
+	if switched == next || switched == otherSession {
+		t.Fatal("rebound group reused another route")
+	}
+	for {
+		if e = f.Store.db.GetContext(ctx, &matched, `SELECT EXISTS(SELECT 1 FROM dingtalk_app_inbox WHERE msg_id='new' AND status='skipped')`); e != nil {
+			t.Fatal(e)
+		}
+		if matched {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	settings.Enabled = false
+	if _, _, e = s.Admin(ctx, f.AdminToken, scope, id, g.ID, nil, &settings); e != nil {
+		t.Fatal(e)
+	}
+	conversation = "cid-test"
 	emit("after-revoke", "private")
+	if e = f.Store.db.GetContext(ctx, &matched, `SELECT EXISTS(SELECT 1 FROM dingtalk_app_inbox WHERE msg_id='after-revoke' AND status='ignored' AND body_text IS NULL AND session_mapping_id IS NULL)`); e != nil || !matched {
+		t.Fatal("disabled group", e)
+	}
 	chat = "1"
 	emit("direct-reset", "/new")
 	select {
@@ -269,7 +391,7 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	case <-ctx.Done():
 		t.Fatal("image feedback timeout")
 	}
-	if e = f.Store.db.GetContext(ctx, &ready, "SELECT EXISTS(SELECT 1 FROM dingtalk_app_inbox_attachment WHERE agent_attachment_id IS NOT NULL AND workspace_operation_id IS NULL AND status='ready' AND download_code_ciphertext IS NULL)"); e != nil || !ready || downloads.Load() != 2 {
+	if e = f.Store.db.GetContext(ctx, &ready, "SELECT EXISTS(SELECT 1 FROM dingtalk_app_inbox_attachment WHERE agent_attachment_id IS NOT NULL AND workspace_operation_id IS NULL AND status='ready' AND download_code_ciphertext IS NULL)"); e != nil || !ready || downloads.Load() != 4 {
 		t.Fatal("image attachment", downloads.Load(), e)
 	}
 

@@ -28,13 +28,13 @@ func registerDingApps(api *gin.RouterGroup, o Options) {
 			}
 		}
 		var w *dingapps.Write
-		var d *dingapps.Decision
+		var d *dingapps.GroupWrite
 		if c.Param("groupID") != "" {
 			gid, ok = collaborationID(c, "groupID")
 			if !ok {
 				return
 			}
-			d = &dingapps.Decision{}
+			d = &dingapps.GroupWrite{}
 			if !httpx.Decode(c, d) {
 				return
 			}

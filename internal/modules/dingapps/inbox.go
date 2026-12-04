@@ -13,23 +13,24 @@ import (
 )
 
 type bot struct {
-	ID          uint64
-	Scope       string  `db:"scope_kind"`
-	ScopeID     uint64  `db:"scope_id"`
-	Corp        string  `db:"corp_id"`
-	Client      string  `db:"client_id"`
-	Secret      string  `db:"secret"`
-	Robot       string  `db:"robot_code"`
-	Agent       uint64  `db:"agent"`
-	Binding     uint64  `db:"binding_version"`
-	Credentials uint64  `db:"credentials_version"`
-	Mode        string  `db:"image_input_mode"`
-	Timeout     *uint32 `db:"followup_timeout_minutes"`
-	Enabled     bool
-	Token       string `db:"token"`
+	ID            uint64
+	Scope         string  `db:"scope_kind"`
+	ScopeID       uint64  `db:"scope_id"`
+	Corp          string  `db:"corp_id"`
+	Client        string  `db:"client_id"`
+	Secret        string  `db:"secret"`
+	Robot         string  `db:"robot_code"`
+	Agent         uint64  `db:"agent"`
+	Binding       uint64  `db:"binding_version"`
+	DirectVersion uint64  `db:"direct_version"`
+	Credentials   uint64  `db:"credentials_version"`
+	Mode          string  `db:"image_input_mode"`
+	Timeout       *uint32 `db:"followup_timeout_minutes"`
+	Enabled       bool
+	Token         string `db:"token"`
 }
 
-const botSelect = "SELECT a.id,a.scope_kind,a.scope_id,a.corp_id,a.client_id,COALESCE(a.secret_ciphertext,'') secret,a.credentials_version,b.robot_code,COALESCE(b.agent_id,0) agent,b.binding_version,b.image_input_mode,b.followup_timeout_minutes,(b.enabled AND (a.scope_kind='platform' OR EXISTS(SELECT 1 FROM project p WHERE p.id=a.scope_id AND p.archived_at IS NULL)) AND EXISTS(SELECT 1 FROM agent g JOIN user u ON u.id=g.robot_user_id WHERE g.id=b.agent_id AND g.scope_kind=a.scope_kind AND g.scope_key=a.scope_id AND g.enabled AND g.deleted_at IS NULL AND g.agent_type='service' AND u.status='active' AND u.deleted_at IS NULL)) enabled,IF(b.lease_until>=UTC_TIMESTAMP(3),COALESCE(b.lease_token,''),'') token FROM dingtalk_app a JOIN dingtalk_app_bot b ON b.app_id=a.id"
+const botSelect = "SELECT a.id,a.scope_kind,a.scope_id,a.corp_id,a.client_id,COALESCE(a.secret_ciphertext,'') secret,a.credentials_version,b.robot_code,COALESCE(b.agent_id,0) agent,b.binding_version,b.direct_version,b.image_input_mode,b.followup_timeout_minutes,(b.enabled AND (a.scope_kind='platform' OR EXISTS(SELECT 1 FROM project p WHERE p.id=a.scope_id AND p.archived_at IS NULL))) enabled,IF(b.lease_until>=UTC_TIMESTAMP(3),COALESCE(b.lease_token,''),'') token FROM dingtalk_app a JOIN dingtalk_app_bot b ON b.app_id=a.id"
 
 func lockBot(ctx context.Context, q *sqlx.Tx, id uint64) (b bot, e error) {
 	e = q.GetContext(ctx, &b, botSelect+" WHERE a.id=? FOR UPDATE", id)
@@ -47,13 +48,14 @@ type route struct {
 	Idle       *time.Time `db:"idle_since_at"`
 }
 type incoming struct {
+	Agent        uint64
 	ID           uint64
 	App          uint64 `db:"app_id"`
 	Chat         string `db:"chat_type"`
 	Conversation string `db:"conversation_id"`
 	Sender       string `db:"sender_staff_id"`
 	Binding      uint64 `db:"binding_version"`
-	Access       uint64 `db:"group_access_version"`
+	RouteVersion uint64 `db:"route_version"`
 	Mapping      uint64 `db:"mapping"`
 	Generation   uint64 `db:"generation"`
 	Session      uint64 `db:"session"`
@@ -63,31 +65,73 @@ type incoming struct {
 	Mode         string `db:"image_input_mode"`
 }
 
-const inboxSelect = "SELECT id,app_id,chat_type,conversation_id,sender_staff_id,binding_version,group_access_version,COALESCE(session_mapping_id,0) mapping,COALESCE(session_generation,0) generation,COALESCE(agent_session_id,0) session,COALESCE(agent_input_id,0) input,COALESCE(body_text,'') body,status,image_input_mode FROM dingtalk_app_inbox"
+const inboxSelect = "SELECT id,COALESCE(agent_id,0) agent,app_id,chat_type,conversation_id,sender_staff_id,binding_version,route_version,COALESCE(session_mapping_id,0) mapping,COALESCE(session_generation,0) generation,COALESCE(agent_session_id,0) session,COALESCE(agent_input_id,0) input,COALESCE(body_text,'') body,status,image_input_mode FROM dingtalk_app_inbox"
 
 func verifyRoute(ctx context.Context, q *sqlx.Tx, b bot, i incoming) error {
 	if !b.Enabled || b.Binding != i.Binding {
 		return revoked()
 	}
+	// Registration and unbound-group replies belong to the bot and have no assistant session.
+	if i.Mapping == 0 {
+		if i.Chat == "group" && i.Agent == 0 && i.Status == "replying" {
+			return nil
+		}
+		return revoked()
+	}
+	settings, err := conversationSettings(ctx, q, b, i.Chat, i.Conversation)
+	if err != nil {
+		return err
+	}
+	if !settings.Enabled || settings.Agent != i.Agent || settings.Version != i.RouteVersion {
+		return revoked()
+	}
+	active, err := availableAgent(ctx, q, Scope{Kind: b.Scope, ID: b.ScopeID}, i.Agent, true)
+	if err != nil {
+		return err
+	}
+	if !active {
+		return revoked()
+	}
 	var gen uint64
-	if e := q.GetContext(ctx, &gen, "SELECT session_generation FROM dingtalk_app_session WHERE id=? AND app_id=? FOR UPDATE", i.Mapping, b.ID); e != nil {
-		return e
+	if err = q.GetContext(ctx, &gen, "SELECT session_generation FROM dingtalk_app_session WHERE id=? AND app_id=? FOR UPDATE", i.Mapping, b.ID); err != nil {
+		return err
 	}
 	if gen != i.Generation {
 		return revoked()
 	}
-	if i.Chat == "group" {
-		var allowed bool
-		if e := q.GetContext(ctx, &allowed, "SELECT EXISTS(SELECT 1 FROM dingtalk_app_group WHERE app_id=? AND conversation_id=? AND access_status='allowed' AND access_version=?)", b.ID, i.Conversation, i.Access); e != nil {
-			return e
-		}
-		if !allowed {
-			return revoked()
-		}
-	}
 	return nil
 }
 func revoked() error { return httpx.E(409, "CHANNEL_REVOKED", "应用或会话授权已变更") }
+
+type conversationConfig struct {
+	Agent   uint64
+	Enabled bool
+	Mode    string
+	Timeout *uint32
+	Version uint64
+}
+
+func conversationSettings(ctx context.Context, q *sqlx.Tx, b bot, chat, conversation string) (conversationConfig, error) {
+	if chat == "direct" {
+		return conversationConfig{Agent: b.Agent, Enabled: b.Agent != 0, Mode: b.Mode, Timeout: b.Timeout, Version: b.DirectVersion}, nil
+	}
+	var cfg conversationConfig
+	err := q.QueryRowxContext(ctx, `SELECT COALESCE(agent_id,0),enabled,image_input_mode,followup_timeout_minutes,route_version FROM dingtalk_app_group WHERE app_id=? AND conversation_id=?`, b.ID, conversation).Scan(&cfg.Agent, &cfg.Enabled, &cfg.Mode, &cfg.Timeout, &cfg.Version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return conversationConfig{Mode: "workspace_upload"}, nil
+	}
+	return cfg, err
+}
+
+func registerConversation(ctx context.Context, q *sqlx.Tx, b bot, m message, existing bool) (string, error) {
+	if existing {
+		_, err := q.ExecContext(ctx, "UPDATE dingtalk_app_group SET display_name=LEFT(?,255),last_seen_at=UTC_TIMESTAMP(3) WHERE app_id=? AND conversation_id=?", m.ConversationTitle, b.ID, m.ConversationID)
+		return "本群已登记", err
+	}
+	_, err := q.ExecContext(ctx, "INSERT INTO dingtalk_app_group(app_id,conversation_id,display_name,first_seen_at,last_seen_at) VALUES(?,?,LEFT(?,255),UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))", b.ID, m.ConversationID, m.ConversationTitle)
+	return "本群已登记，请联系管理员绑定助手", err
+}
+
 func (s *Service) receive(ctx context.Context, held bot, m message) error {
 	return s.work(ctx, func(_ identity.Tx, q *sqlx.Tx) error {
 		b, e := lockBot(ctx, q, held.ID)
@@ -105,20 +149,14 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 			return e
 		}
 		chat := "direct"
-		allowed := true
-		var access uint64
 		if m.ConversationType == "2" {
 			chat = "group"
-			_, e = q.ExecContext(ctx, "INSERT INTO dingtalk_app_group(app_id,conversation_id,display_name,first_seen_at,last_seen_at) VALUES(?,?,LEFT(?,255),UTC_TIMESTAMP(3),UTC_TIMESTAMP(3)) ON DUPLICATE KEY UPDATE display_name=LEFT(?,255),last_seen_at=UTC_TIMESTAMP(3)", b.ID, m.ConversationID, m.ConversationTitle, m.ConversationTitle)
-			if e != nil {
-				return e
-			}
-			e = q.QueryRowxContext(ctx, "SELECT access_status='allowed',access_version FROM dingtalk_app_group WHERE app_id=? AND conversation_id=?", b.ID, m.ConversationID).Scan(&allowed, &access)
-			if e != nil {
-				return e
-			}
 		} else if m.ConversationType != "1" {
 			return nil
+		}
+		cfg, e := conversationSettings(ctx, q, b, chat, m.ConversationID)
+		if e != nil {
+			return e
 		}
 		body, pics, supported := m.content()
 		action := parseCommand(body, len(pics) > 0)
@@ -128,27 +166,39 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 		}
 		status := "received"
 		var mapping, generation *uint64
-		if allowed {
-			r, e := currentRoute(ctx, q, b, chat, m, access, action.ResetSession)
-			if e != nil {
-				return e
+		var text *string
+		var agent *uint64
+		switch {
+		case chat == "group" && action.Name == "register":
+			if action.Notice == "" {
+				action.Notice, e = registerConversation(ctx, q, b, m, cfg.Version != 0)
+				if e != nil {
+					return e
+				}
+			}
+		case chat == "group" && cfg.Agent == 0:
+			action = commandAction{Notice: "本群未绑定助手"}
+		case !cfg.Enabled:
+			status = "ignored"
+			action = commandAction{}
+		default:
+			if action.Name == "register" {
+				action.Notice = "请在群聊中发送 /登记群 或 /register。"
+			}
+			r, err := currentRoute(ctx, q, b, chat, m, cfg, action.ResetSession)
+			if err != nil {
+				return err
 			}
 			mapping, generation = &r.ID, &r.Generation
-		} else {
-			status = "ignored"
-			pics = nil
-			action = commandAction{}
-		}
-		var text *string
-		if allowed {
+			agent = &cfg.Agent
 			text = &action.Input
 		}
-		res, e := q.ExecContext(ctx, "INSERT INTO dingtalk_app_inbox(app_id,msg_id,chat_type,conversation_id,sender_staff_id,received_at,binding_version,group_access_version,body_text,command_name,image_input_mode,status,session_mapping_id,session_generation,next_check_at) VALUES(?,?,?,?,?,UTC_TIMESTAMP(3),?,?,?,?,?,?,?,?,UTC_TIMESTAMP(3))", b.ID, m.MsgID, chat, m.ConversationID, m.SenderStaffID, b.Binding, access, text, action.Name, b.Mode, status, mapping, generation)
+		res, e := q.ExecContext(ctx, `INSERT INTO dingtalk_app_inbox(app_id,msg_id,chat_type,conversation_id,sender_staff_id,received_at,binding_version,route_version,agent_id,body_text,command_name,image_input_mode,status,session_mapping_id,session_generation,next_check_at) VALUES(?,?,?,?,?,UTC_TIMESTAMP(3),?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(3))`, b.ID, m.MsgID, chat, m.ConversationID, m.SenderStaffID, b.Binding, cfg.Version, agent, text, action.Name, cfg.Mode, status, mapping, generation)
 		if e != nil {
 			return e
 		}
 		id, e := res.LastInsertId()
-		if e != nil || !allowed {
+		if e != nil || status == "ignored" {
 			return e
 		}
 		if action.Notice != "" {
@@ -167,12 +217,12 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 		return nil
 	})
 }
-func currentRoute(ctx context.Context, q *sqlx.Tx, b bot, chat string, m message, access uint64, reset bool) (route, error) {
+func currentRoute(ctx context.Context, q *sqlx.Tx, b bot, chat string, m message, cfg conversationConfig, reset bool) (route, error) {
 	var r route
-	args := []any{b.ID, b.Binding, chat, m.ConversationID, m.SenderStaffID, access}
-	e := q.GetContext(ctx, &r, "SELECT id,session_generation,agent_session_id,idle_since_at FROM dingtalk_app_session WHERE app_id=? AND binding_version=? AND chat_type=? AND conversation_id=? AND sender_staff_id=? AND group_access_version=? FOR UPDATE", args...)
+	args := []any{b.ID, b.Binding, chat, m.ConversationID, m.SenderStaffID, cfg.Version}
+	e := q.GetContext(ctx, &r, "SELECT id,session_generation,agent_session_id,idle_since_at FROM dingtalk_app_session WHERE app_id=? AND binding_version=? AND chat_type=? AND conversation_id=? AND sender_staff_id=? AND route_version=? FOR UPDATE", args...)
 	if errors.Is(e, sql.ErrNoRows) {
-		res, e := q.ExecContext(ctx, "INSERT INTO dingtalk_app_session(app_id,binding_version,chat_type,conversation_id,sender_staff_id,group_access_version) VALUES(?,?,?,?,?,?)", args...)
+		res, e := q.ExecContext(ctx, "INSERT INTO dingtalk_app_session(app_id,binding_version,chat_type,conversation_id,sender_staff_id,route_version) VALUES(?,?,?,?,?,?)", args...)
 		if e != nil {
 			return r, e
 		}
@@ -182,7 +232,7 @@ func currentRoute(ctx context.Context, q *sqlx.Tx, b bot, chat string, m message
 	if e != nil {
 		return r, e
 	}
-	if reset || r.Idle != nil && b.Timeout != nil && time.Now().UnixMilli()-r.Idle.UnixMilli() >= int64(*b.Timeout)*60_000 {
+	if reset || r.Idle != nil && cfg.Timeout != nil && time.Now().UnixMilli()-r.Idle.UnixMilli() >= int64(*cfg.Timeout)*60_000 {
 		r.Generation++
 		r.Session = nil
 	}

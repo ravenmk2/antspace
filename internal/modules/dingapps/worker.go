@@ -253,7 +253,7 @@ func (s *Service) step(ctx context.Context, b bot) (bool, error) {
 		if e != nil {
 			return e
 		}
-		v, e := s.Agents.ChannelSession(tx, fresh.Agent, sid, b.ID)
+		v, e := s.Agents.ChannelSession(tx, i.Agent, sid, b.ID)
 		if e != nil {
 			return e
 		}
@@ -398,7 +398,7 @@ func (s *Service) importImage(ctx context.Context, b bot, i incoming, p imagePar
 		}
 		return verifyRoute(ctx, q, fresh, i)
 	}
-	w := agents.ChannelUpload{AppID: b.ID, AgentID: b.Agent, SessionID: i.Session, PartID: p.ID, Guard: guard}
+	w := agents.ChannelUpload{AppID: b.ID, AgentID: i.Agent, SessionID: i.Session, PartID: p.ID, Guard: guard}
 	if i.Mode == "workspace_upload" {
 		if s.Cloud == nil {
 			return s.failure(ctx, b, i, "SANDBOX_NOT_CONFIGURED")

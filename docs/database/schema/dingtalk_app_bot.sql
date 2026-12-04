@@ -6,6 +6,7 @@ CREATE TABLE `dingtalk_app_bot` (
     robot_code VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     agent_id BIGINT UNSIGNED NULL,
     binding_version BIGINT UNSIGNED NOT NULL DEFAULT 1,
+    direct_version BIGINT UNSIGNED NOT NULL DEFAULT 1,
     row_version BIGINT UNSIGNED NOT NULL DEFAULT 1,
     image_input_mode VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'workspace_upload',
     followup_timeout_minutes INT UNSIGNED NULL DEFAULT 30,

@@ -15,8 +15,17 @@ type commandAction struct {
 type commandHandler func(args string, hasImages bool) commandAction
 
 var commands = map[string]commandHandler{
-	"/new": newSession,
-	"/新会话": newSession,
+	"/register": registerGroup,
+	"/登记群":      registerGroup,
+	"/new":      newSession,
+	"/新会话":      newSession,
+}
+
+func registerGroup(args string, hasImages bool) commandAction {
+	if args != "" || hasImages {
+		return commandAction{Name: "register", Notice: "请单独发送 /登记群 或 /register。"}
+	}
+	return commandAction{Name: "register"}
 }
 
 func newSession(args string, hasImages bool) commandAction {
@@ -38,5 +47,5 @@ func parseCommand(text string, hasImages bool) commandAction {
 	if run, ok := commands[name]; ok {
 		return run(args, hasImages)
 	}
-	return commandAction{Name: "unknown", Notice: "未知命令。使用 /new 开始新会话。"}
+	return commandAction{Name: "unknown", Notice: "未知命令。使用 /new 开始新会话，或在群中使用 /register 登记群。"}
 }

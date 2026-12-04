@@ -10,26 +10,28 @@ import { SimpleTable } from "@/components/table";
 import { useApiQuery } from "@/hooks/use-api";
 import { formatDate } from "@/lib/utils";
 
-interface App {
+interface AssistantSettings {
+  agent_id: string | null;
+  image_input_mode: string;
+  followup_timeout_minutes: number | null;
+}
+interface App extends AssistantSettings {
   id: string;
   name: string;
   corp_id: string;
   client_id: string;
   robot_code: string;
   enabled: boolean;
-  agent_id: string | null;
   version: string;
-  image_input_mode: string;
-  followup_timeout_minutes: number | null;
   has_secret: boolean;
   connection_status: string;
   last_error_code: string | null;
 }
-interface Group {
+interface Group extends AssistantSettings {
   id: string;
   name: string;
   conversation_id: string;
-  status: string;
+  enabled: boolean;
   version: string;
 }
 interface View {
@@ -56,7 +58,7 @@ const statusNames: Record<string, string> = {
   replying: "回复中",
   done: "已处理",
   skipped: "已跳过",
-  ignored: "未授权",
+  ignored: "已忽略",
   accepted: "钉钉已受理",
   failed: "失败",
   unknown: "结果未知",
@@ -201,10 +203,16 @@ function Editor({
     setSecret("");
     await onSaved();
   }
-  async function decide(g: Group, status: string) {
+  async function saveGroup(g: Group) {
     await request(base + "/" + app.id + "/groups/" + g.id, {
       method: "PUT",
-      body: { status, version: g.version },
+      body: {
+        enabled: g.enabled,
+        agent_id: g.agent_id,
+        image_input_mode: g.image_input_mode,
+        followup_timeout_minutes: g.followup_timeout_minutes,
+        version: g.version,
+      },
     });
     await refresh();
   }
@@ -261,42 +269,6 @@ function Editor({
               onChange={(e) => set("robot_code", e.target.value)}
             />
           </Field>
-          <Field label="服务型助手">
-            <Select
-              value={form.agent_id ?? ""}
-              onValueChange={(v) => set("agent_id", v || null)}
-            >
-              <option value="">未绑定</option>
-              {view.agents.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="收到图片时">
-            <Select
-              value={form.image_input_mode}
-              onValueChange={(v) => set("image_input_mode", v)}
-            >
-              <option value="workspace_upload">上传到工作区</option>
-              <option value="image_attachment">作为图片附件</option>
-            </Select>
-          </Field>
-          <Field label="追问超时（分钟）" hint="留空表示永不超时。">
-            <Input
-              type="number"
-              min={1}
-              max={4294967295}
-              value={form.followup_timeout_minutes ?? ""}
-              onChange={(e) =>
-                set(
-                  "followup_timeout_minutes",
-                  e.target.value === "" ? null : Number(e.target.value),
-                )
-              }
-            />
-          </Field>
           <label>
             <input
               type="checkbox"
@@ -305,6 +277,14 @@ function Editor({
             />{" "}
             启用 Stream 机器人
           </label>
+          <fieldset className="grid gap-4">
+            <legend>单聊设置</legend>
+            <SettingsFields
+              value={form}
+              agents={view.agents}
+              change={(patch) => setForm((f) => ({ ...f, ...patch }))}
+            />
+          </fieldset>
           <Button type="submit" disabled={pending}>
             保存配置
           </Button>
@@ -313,51 +293,30 @@ function Editor({
       {app.id && (
         <>
           <Panel
-            title="群聊范围"
+            title="群聊配置"
             action={
               <Button disabled={pending} onClick={() => void act(refresh)}>
                 刷新
               </Button>
             }
           >
-            <p>在企业群中添加并 @机器人 后，可在这里允许该群使用助手。</p>
-            <SimpleTable
-              label="群聊范围"
-              headers={["群名称", "群会话 ID", "授权", "操作"]}
-            >
+            <p>
+              在钉钉群中 @机器人 并发送 /登记群 或
+              /register，然后在这里绑定助手。
+            </p>
+            <SimpleTable label="群聊配置" headers={["群聊", "配置", "操作"]}>
               {view.groups.map((g) => (
-                <tr key={g.id}>
-                  <td>{g.name}</td>
-                  <td>{g.conversation_id}</td>
-                  <td>
-                    {(
-                      {
-                        allowed: "已允许",
-                        revoked: "已撤销",
-                        pending: "待授权",
-                      } as Record<string, string>
-                    )[g.status] ?? g.status}
-                  </td>
-                  <td>
-                    <Button
-                      disabled={pending}
-                      onClick={() =>
-                        void act(() =>
-                          decide(
-                            g,
-                            g.status === "allowed" ? "revoked" : "allowed",
-                          ),
-                        )
-                      }
-                    >
-                      {g.status === "allowed" ? "撤销" : "允许"}
-                    </Button>
-                  </td>
-                </tr>
+                <GroupEditor
+                  key={g.id + ":" + g.version}
+                  group={g}
+                  agents={view.agents}
+                  pending={pending}
+                  save={(g) => void act(() => saveGroup(g))}
+                />
               ))}
               {!view.groups.length && (
                 <tr>
-                  <td colSpan={4}>尚未发现群聊</td>
+                  <td colSpan={3}>尚未登记群聊</td>
                 </tr>
               )}
             </SimpleTable>
@@ -390,5 +349,114 @@ function Editor({
         </>
       )}
     </>
+  );
+}
+
+function SettingsFields({
+  value,
+  agents,
+  change,
+}: {
+  value: AssistantSettings;
+  agents: View["agents"];
+  change: (patch: Partial<AssistantSettings>) => void;
+}) {
+  return (
+    <>
+      <Field label="服务型助手">
+        <Select
+          value={value.agent_id ?? ""}
+          onValueChange={(v) => change({ agent_id: v || null })}
+        >
+          <option value="">未绑定</option>
+          {agents.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <Field label="收到图片时">
+        <Select
+          value={value.image_input_mode}
+          onValueChange={(v) => change({ image_input_mode: v })}
+        >
+          <option value="workspace_upload">上传到工作区</option>
+          <option value="image_attachment">作为图片附件</option>
+        </Select>
+      </Field>
+      <Field label="续问超时（分钟）" hint="留空表示永不超时。">
+        <Input
+          type="number"
+          min={1}
+          max={4294967295}
+          value={value.followup_timeout_minutes ?? ""}
+          onChange={(e) =>
+            change({
+              followup_timeout_minutes:
+                e.target.value === "" ? null : Number(e.target.value),
+            })
+          }
+        />
+      </Field>
+    </>
+  );
+}
+
+function GroupEditor({
+  group,
+  agents,
+  pending,
+  save,
+}: {
+  group: Group;
+  agents: View["agents"];
+  pending: boolean;
+  save: (group: Group) => void;
+}) {
+  const [draft, setDraft] = useState(group);
+  const formId = "ding-group-" + group.id;
+  return (
+    <tr>
+      <td>
+        {group.name}
+        <div>{group.conversation_id}</div>
+      </td>
+      <td>
+        <form
+          id={formId}
+          className="grid gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save(draft);
+          }}
+        >
+          <SettingsFields
+            value={draft}
+            agents={agents}
+            change={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+          />
+          <label>
+            <input
+              type="checkbox"
+              checked={draft.enabled}
+              onChange={(e) =>
+                setDraft({ ...draft, enabled: e.target.checked })
+              }
+            />{" "}
+            启用此群
+          </label>
+        </form>
+      </td>
+      <td>
+        <Button
+          form={formId}
+          type="submit"
+          disabled={pending || (draft.enabled && !draft.agent_id)}
+        >
+          保存群配置
+        </Button>
+      </td>
+    </tr>
   );
 }
