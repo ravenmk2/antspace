@@ -169,7 +169,7 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 		t.Helper()
 		select {
 		case m := <-sent:
-			if m["openConversationId"] != conversation || fmt.Sprint(m["msgParam"]) != fmt.Sprintf(`{"content":%q}`, body) {
+			if m["openConversationId"] != conversation || m["msgKey"] != "sampleText" || fmt.Sprint(m["msgParam"]) != fmt.Sprintf(`{"content":%q}`, body) {
 				t.Fatal("notice", m)
 			}
 		case <-ctx.Done():
@@ -299,11 +299,14 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	if e != nil || !claim.Claimed {
 		t.Fatal("claim", e, claim)
 	}
-	runtimeAttempt(t, f, claim.Execution, 1, modelcore.Message{Role: "assistant", Content: "final answer", Reasoning: "private reasoning"})
+	const answer = "### 进展\n\n**已完成**"
+	runtimeAttempt(t, f, claim.Execution, 1, modelcore.Message{Role: "assistant", Content: answer, Reasoning: "private reasoning"})
 	runtimeEnd(t, f, claim.Execution)
 	select {
 	case m := <-sent:
-		if m["openConversationId"] != "cid-test" || fmt.Sprint(m["msgParam"]) != `{"content":"final answer"}` {
+		var param struct{ Title, Text string }
+		raw, ok := m["msgParam"].(string)
+		if m["openConversationId"] != "cid-test" || m["msgKey"] != "sampleMarkdown" || !ok || json.Unmarshal([]byte(raw), &param) != nil || param.Title == "" || param.Text != answer {
 			t.Fatal("reply", m)
 		}
 	case <-ctx.Done():

@@ -32,13 +32,17 @@ func TestSendOutcomes(t *testing.T) {
 				if r.URL.Path != "/v1.0/robot/oToMessages/batchSend" || r.Header.Get("x-acs-dingtalk-access-token") != "token" {
 					t.Error("unexpected direct send")
 				}
+				var message struct{ MsgKey, MsgParam string }
+				if err := json.NewDecoder(r.Body).Decode(&message); err != nil || message.MsgKey != "sampleText" || message.MsgParam != `{"content":"**text**"}` {
+					t.Errorf("unexpected direct answer: %+v, %v", message, err)
+				}
 				w.WriteHeader(tc.http)
 				_, _ = io.WriteString(w, tc.response)
 			}))
 			defer api.Close()
 			transport := NewTransport()
 			transport.Base = api.URL
-			status, _ := transport.send(t.Context(), credential{Robot: "bot"}, "token", "direct", "user", "text")
+			status, _ := transport.send(t.Context(), credential{Robot: "bot"}, "token", "direct", "user", outgoing{Kind: "answer", Body: "**text**"})
 			if status != tc.status {
 				t.Fatalf("got %q, want %q", status, tc.status)
 			}

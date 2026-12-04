@@ -94,10 +94,16 @@ func (t *Transport) token(ctx context.Context, c credential) (string, apiMetadat
 	}
 	return v.AccessToken, meta, e
 }
-func (t *Transport) send(ctx context.Context, c credential, token, chat, target, body string) (string, string) {
+func (t *Transport) send(ctx context.Context, c credential, token, chat, target string, reply outgoing) (string, string) {
 	p := "/v1.0/robot/groupMessages/send"
-	msg, _ := json.Marshal(map[string]string{"content": body})
-	data := map[string]any{"msgKey": "sampleText", "msgParam": string(msg), "robotCode": c.Robot}
+	key := "sampleText"
+	param := map[string]string{"content": reply.Body}
+	if chat == "group" && reply.Kind == "answer" {
+		key = "sampleMarkdown"
+		param = map[string]string{"title": "助手回复", "text": reply.Body}
+	}
+	msg, _ := json.Marshal(param)
+	data := map[string]any{"msgKey": key, "msgParam": string(msg), "robotCode": c.Robot}
 	if chat == "group" {
 		data["openConversationId"] = target
 	} else {

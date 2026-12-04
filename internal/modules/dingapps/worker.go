@@ -192,7 +192,7 @@ func (s *Service) step(ctx context.Context, b bot, log *slog.Logger) (bool, erro
 			return e
 		}
 		var reply outgoing
-		e = q.GetContext(ctx, &reply, `SELECT r.id,r.inbox_id,r.body_text,r.attempt_count
+		e = q.GetContext(ctx, &reply, `SELECT r.id,r.inbox_id,r.reply_kind,r.body_text,r.attempt_count
     FROM dingtalk_app_reply r JOIN dingtalk_app_inbox i ON i.id=r.inbox_id
     WHERE i.app_id=? AND r.status='pending' AND r.next_attempt_at<=UTC_TIMESTAMP(3)
       AND NOT EXISTS(SELECT 1 FROM dingtalk_app_reply p WHERE p.inbox_id=r.inbox_id AND p.part_no<r.part_no AND p.status<>'accepted')
@@ -493,6 +493,7 @@ func markImageReady(ctx context.Context, q *sqlx.Tx, id uint64, attachment, oper
 type outgoing struct {
 	ID       uint64
 	Inbox    uint64 `db:"inbox_id"`
+	Kind     string `db:"reply_kind"`
 	Body     string `db:"body_text"`
 	Attempts int    `db:"attempt_count"`
 	Token    string
@@ -534,7 +535,7 @@ func (s *Service) submit(ctx context.Context, b bot, i incoming, r outgoing) err
 		if e != nil || !permitted {
 			return e
 		}
-		status, detail = s.Transport.send(ctx, c, token, i.Chat, target, r.Body)
+		status, detail = s.Transport.send(ctx, c, token, i.Chat, target, r)
 	}
 	var receipt, code *string
 	if status == "accepted" {
