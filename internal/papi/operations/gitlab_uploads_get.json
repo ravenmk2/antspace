@@ -1,0 +1,82 @@
+{
+  "api_code": "gitlab.uploads.get",
+  "title": "下载 GitLab 项目附件",
+  "summary": "通过 GitLab 官方 API 将一个或多个附件保存到目标目录，重名时自动编号。",
+  "description": "Download up to 20 files, each at most 32 MiB. Use an absolute /data directory or a directory relative to the current working directory. Missing directories are created. For each item supply either the Markdown upload_path (/uploads/<secret>/<filename>, GitLab 17.4+) or a decimal upload_id string (GitLab 17.2+, Maintainer or Owner).",
+  "effect": "write",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "conn_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20
+      },
+      "project": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048
+      },
+      "dest_dir": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024
+      },
+      "items": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 20,
+        "items": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "upload_path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2048
+                }
+              },
+              "required": [
+                "upload_path"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "upload_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 20
+                }
+              },
+              "required": [
+                "upload_id"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      }
+    },
+    "required": [
+      "conn_id",
+      "project",
+      "dest_dir",
+      "items"
+    ],
+    "additionalProperties": false
+  },
+  "example_args": {
+    "conn_id": "17",
+    "project": "97",
+    "dest_dir": ".",
+    "items": [
+      {
+        "upload_path": "/uploads/0123456789abcdef0123456789abcdef/build.log"
+      }
+    ]
+  },
+  "result_description": "items in input order with the requested selector and status. Successful entries include original_name, saved_name, absolute saved_path, size_bytes and sha256. Existing files are preserved. Other entries include an error code."
+}

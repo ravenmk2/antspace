@@ -1,0 +1,46 @@
+{
+  "api_code": "gitlab.uploads.post",
+  "title": "上传 GitLab 项目附件",
+  "summary": "将一个或多个工作文件上传到 GitLab 项目。",
+  "description": "Upload up to 20 files, each at most 32 MiB. Use absolute /data paths or paths relative to the current working directory. Each file creates a project Markdown upload. Use the returned markdown in an issue or note. Do not automatically retry an outcome_unknown item.",
+  "effect": "write",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "conn_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20
+      },
+      "project": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048
+      },
+      "file_paths": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 20,
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      }
+    },
+    "required": [
+      "conn_id",
+      "project",
+      "file_paths"
+    ],
+    "additionalProperties": false
+  },
+  "example_args": {
+    "conn_id": "17",
+    "project": "97",
+    "file_paths": [
+      "reports/build.log"
+    ]
+  },
+  "result_description": "items in input order with file_path and status. Successful entries include upload_path, markdown, full_path and upload_id when available. Other entries include an error code."
+}

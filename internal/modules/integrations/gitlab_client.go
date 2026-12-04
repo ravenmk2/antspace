@@ -27,6 +27,7 @@ const (
 	GitLabIssues        GitLabResource = "/issues"
 	GitLabBranches      GitLabResource = "/repository/branches"
 	GitLabTags          GitLabResource = "/repository/tags"
+	GitLabUploads       GitLabResource = "/uploads"
 )
 
 type GitLabClient struct {
@@ -251,6 +252,9 @@ func (g *GitLabClient) nextPage(header http.Header, current int) (*int, error) {
 }
 
 func (g *GitLabClient) failure(code, message string) *GitLabFailure {
+	if g.resource == GitLabUploads {
+		return &GitLabFailure{Code: "GITLAB_UPLOAD_" + code, Message: message}
+	}
 	if g.resource == GitLabMergeRequests {
 		return mrError(code, message)
 	}
@@ -261,6 +265,9 @@ func (g *GitLabClient) failure(code, message string) *GitLabFailure {
 }
 
 func (g *GitLabClient) unknown() *GitLabFailure {
+	if g.resource == GitLabUploads {
+		return &GitLabFailure{Code: "GITLAB_UPLOAD_OUTCOME_UNKNOWN", Message: "无法确认附件是否已上传，请勿自动重试。", Unknown: true}
+	}
 	if g.resource == GitLabMergeRequests {
 		return mrUnknown()
 	}
@@ -271,6 +278,9 @@ func (g *GitLabClient) unknown() *GitLabFailure {
 }
 
 func (g *GitLabClient) invalidResponse() error {
+	if g.resource == GitLabUploads {
+		return g.failure("INVALID_RESPONSE", "GitLab 返回了无效的附件响应。")
+	}
 	if g.resource == GitLabMergeRequests {
 		return mrInvalidResponse()
 	}

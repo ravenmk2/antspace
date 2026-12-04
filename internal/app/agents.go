@@ -77,6 +77,7 @@ func newAgentApplication(dataDir string, installer *install.Service, accounts *i
 	robotAPI := &agentDingTalk{service: &dingtalk.Service{Store: store, Cipher: installer.DingTalkSecret}}
 	service.PAPI, err = papi.NewWithOperations(papi.GitOperations{
 		List: gitAPIs.list, Init: gitAPIs.initRepo, Ensure: gitAPIs.ensure,
+		PostUploads: gitAPIs.postUploads, GetUploads: gitAPIs.getUploads,
 		Branches:      gitLabRefOperations(gitAPIs.integrations, integrations.GitLabBranches),
 		Tags:          gitLabRefOperations(gitAPIs.integrations, integrations.GitLabTags),
 		MergeRequests: gitLabMROperations(gitAPIs.integrations),

@@ -18,6 +18,7 @@ func TestPlatformAPIsUseGrantedOperationAndOriginalCall(t *testing.T) {
 	}
 	refs := GitLabRefOperations{List: handler, Get: handler, Create: handler, Delete: handler}
 	r, err := NewWithOperations(GitOperations{
+		PostUploads: handler, GetUploads: handler,
 		Branches: refs, Tags: refs,
 		Issues: GitLabIssueOperations{List: handler, Get: handler, Create: handler, Update: handler, ListNotes: handler, CreateNote: handler},
 		List:   handler, Init: handler, Ensure: handler,
@@ -31,6 +32,8 @@ func TestPlatformAPIsUseGrantedOperationAndOriginalCall(t *testing.T) {
 		sandbox            bool
 	}{
 		{"git_repo.list", `{"project_code":"123"}`, "read", false},
+		{"gitlab.uploads.post", `{"conn_id":"17","project":"97","file_paths":["build.log"]}`, "write", true},
+		{"gitlab.uploads.get", `{"conn_id":"17","project":"97","dest_dir":".","items":[{"upload_id":"12"}]}`, "write", true},
 		{"gitlab.issue.list", `{"conn_id":"17","project":"97"}`, "read", false},
 		{"gitlab.issue.get", `{"conn_id":"17","project":"97","iid":42}`, "read", false},
 		{"gitlab.issue.create", `{"conn_id":"17","project":"97","title":"Improve validation"}`, "write", false},

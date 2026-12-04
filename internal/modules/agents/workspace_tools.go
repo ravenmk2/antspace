@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"path"
 	"strings"
 
 	"github.com/ravenmk2/antspace/internal/agentcore"
@@ -49,6 +50,29 @@ func workspaceToolPath(cwd, raw string) (string, error) {
 		return workspacePath(base, false)
 	}
 	return fileCWDPath(cwd, raw)
+}
+
+// ResolveWorkspaceFilePath returns a public absolute path for a file transfer.
+func ResolveWorkspaceFilePath(cwd, raw string, directory bool) (string, error) {
+	if raw == "" || raw == "/" {
+		return "", httpx.Invalid("path", "required")
+	}
+	raw = strings.TrimPrefix(raw, "./")
+	if directory {
+		raw = strings.TrimSuffix(raw, "/")
+	}
+	name, err := workspaceToolPath(cwd, raw)
+	if err != nil {
+		return "", err
+	}
+	full := path.Join("/data", name)
+	if directory && full != "/data" && protectedNativePath(full) {
+		return "", httpx.Invalid("dest_dir", "protected")
+	}
+	if !directory && (name == "." || raw == "" || raw == ".") {
+		return "", httpx.Invalid("file_path", "file_required")
+	}
+	return full, nil
 }
 
 func workspaceToolRequest(key string, raw json.RawMessage) (workspaceToolInput, workspace.Request, error) {

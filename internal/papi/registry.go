@@ -70,10 +70,11 @@ type Registry struct {
 type OperationHandler func(context.Context, agentcore.ExecutionContext, agentcore.ID, json.RawMessage) (json.RawMessage, error)
 
 type GitOperations struct {
-	List, Init, Ensure OperationHandler
-	MergeRequests      GitLabMROperations
-	Issues             GitLabIssueOperations
-	Branches, Tags     GitLabRefOperations
+	List, Init, Ensure      OperationHandler
+	PostUploads, GetUploads OperationHandler
+	MergeRequests           GitLabMROperations
+	Issues                  GitLabIssueOperations
+	Branches, Tags          GitLabRefOperations
 }
 
 type GitLabRefOperations struct {
@@ -98,6 +99,7 @@ func New() (*Registry, error) {
 	}
 	refs := GitLabRefOperations{List: unavailable, Get: unavailable, Create: unavailable, Delete: unavailable}
 	return NewWithOperations(GitOperations{
+		PostUploads: unavailable, GetUploads: unavailable,
 		Branches: refs, Tags: refs,
 		Issues: GitLabIssueOperations{List: unavailable, Get: unavailable, Create: unavailable, Update: unavailable, ListNotes: unavailable, CreateNote: unavailable},
 		List:   unavailable, Init: unavailable, Ensure: unavailable,
@@ -111,6 +113,8 @@ var JenkinsCodes = []string{"jenkins.conn.list", "jenkins.job.list", "jenkins.jo
 
 func NewWithOperations(git GitOperations, ding DingTalkOperations, publishActivity OperationHandler, jenkins JenkinsHandler) (*Registry, error) {
 	bindings := map[string]binding{
+		"operations/gitlab_uploads_post.json":      {revision: "1", maxArgsBytes: 128 << 10, requiresSandbox: true, run: git.PostUploads},
+		"operations/gitlab_uploads_get.json":       {revision: "1", maxArgsBytes: 128 << 10, requiresSandbox: true, run: git.GetUploads},
 		"operations/gitlab_issue_list.json":        {revision: "1", maxArgsBytes: 32 << 10, run: git.Issues.List},
 		"operations/gitlab_issue_get.json":         {revision: "1", maxArgsBytes: 32 << 10, run: git.Issues.Get},
 		"operations/gitlab_issue_create.json":      {revision: "1", maxArgsBytes: 128 << 10, run: git.Issues.Create},
