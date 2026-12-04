@@ -134,7 +134,17 @@ func verifyMessageManagement(t *testing.T, db *Store, installer *install.Service
 	if err := db.db.GetContext(ctx, &config, "SELECT config FROM dingtalk_robot WHERE id=?", rid); err != nil || config != "{}" {
 		t.Fatalf("robot configuration contains duplicated fields: %q (%v)", config, err)
 	}
-	robotService := &dingtalk.Service{Identity: accounts, Store: store, Cipher: installer.DingTalkSecret, ETag: installer.DingTalkETag, Send: func(_ context.Context, _ dingtalk.Authentication, w dingtalk.TestInput) dingtalk.Diagnostic {
+	newToken := strings.Repeat("c", 32)
+	authPath := robotPath + "/authentication"
+	admin.call(t, "PUT", authPath, map[string]string{"access_token": newToken, "secret": "invalid"}, 422, headers(robotPath))
+	updated := testData(admin.call(t, "PUT", authPath, map[string]string{"access_token": newToken}, 200, headers(robotPath)))
+	if updated["has_secret"] != true {
+		t.Fatal("token-only authentication should count as configured")
+	}
+	robotService := &dingtalk.Service{Identity: accounts, Store: store, Cipher: installer.DingTalkSecret, ETag: installer.DingTalkETag, Send: func(_ context.Context, auth dingtalk.Authentication, w dingtalk.TestInput) dingtalk.Diagnostic {
+		if auth.Token != newToken || auth.Secret != "" {
+			t.Fatal("credential replacement should remove the previous signing secret")
+		}
 		if w.Format != "markdown" {
 			t.Fatal("robot snapshot")
 		}

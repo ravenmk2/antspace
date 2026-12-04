@@ -362,7 +362,7 @@ function RobotDetail({ id }: { id: string }) {
           }
         >
           <div className="flex items-center gap-4 text-sm">
-            <span className="text-muted">Access Token 与签名密钥</span>
+            <span className="text-muted">群 Webhook 凭证</span>
             <StatusBadge tone={robot.has_secret ? "neutral" : "warning"}>
               {robot.has_secret ? "已配置" : "未配置"}
             </StatusBadge>
@@ -460,6 +460,29 @@ function RobotDetail({ id }: { id: string }) {
   );
 }
 
+function parseWebhookToken(input: string) {
+  const value = input.trim();
+  const tokenPattern = /^[A-Za-z0-9_-]{16,256}$/;
+  if (tokenPattern.test(value)) return value;
+  try {
+    const url = new URL(value);
+    const token = url.searchParams.get("access_token") ?? "";
+    if (
+      url.origin === "https://oapi.dingtalk.com" &&
+      url.pathname === "/robot/send" &&
+      !url.username &&
+      !url.password &&
+      !url.hash &&
+      url.searchParams.size === 1 &&
+      tokenPattern.test(token)
+    )
+      return token;
+  } catch {
+    // The field also accepts a bare token, so invalid input may not be a URL.
+  }
+  return "";
+}
+
 function RobotEditor({
   robot,
   etag,
@@ -501,10 +524,13 @@ function RobotEditor({
       });
       return;
     }
-    if ((!robot || authOnly) && (!form.access_token || !form.secret)) {
+    const authentication = {
+      access_token: parseWebhookToken(form.access_token),
+      secret: form.secret,
+    };
+    if ((!robot || authOnly) && !authentication.access_token) {
       errors.validate({
-        access_token: !form.access_token ? "请输入 Access Token" : "",
-        secret: !form.secret ? "请输入签名密钥" : "",
+        access_token: "请输入有效的群 Webhook 地址或 Access Token",
       });
       return;
     }
@@ -517,10 +543,7 @@ function RobotEditor({
                 {
                   method: "PUT",
                   etag,
-                  body: {
-                    access_token: form.access_token,
-                    secret: form.secret,
-                  },
+                  body: authentication,
                 },
               )
             : await request<DingTalkRobot>(
@@ -533,10 +556,7 @@ function RobotEditor({
                       ? {}
                       : {
                           code: form.code.trim(),
-                          authentication: {
-                            access_token: form.access_token,
-                            secret: form.secret,
-                          },
+                          authentication,
                         }),
                     name: form.name.trim(),
                     description: form.description,
@@ -636,7 +656,7 @@ function RobotEditor({
         {(!robot || authOnly) && (
           <>
             <Field
-              label="Access Token"
+              label="群 Webhook 地址或 Access Token"
               required
               error={errors.fields.access_token}
             >
@@ -644,18 +664,24 @@ function RobotEditor({
                 type="password"
                 name="access_token"
                 autoComplete="off"
-                value={form.access_token}
                 onChange={(event) =>
                   setForm({ ...form, access_token: event.target.value })
                 }
               />
             </Field>
-            <Field label="签名密钥" required error={errors.fields.secret}>
+            <Field
+              label="签名密钥（可选）"
+              hint={
+                authOnly
+                  ? "仅在群机器人启用加签时填写。留空保存将移除原签名密钥。"
+                  : "仅在群机器人启用加签时填写。"
+              }
+              error={errors.fields.secret}
+            >
               <Input
                 type="password"
                 name="secret"
                 autoComplete="off"
-                value={form.secret}
                 onChange={(event) =>
                   setForm({ ...form, secret: event.target.value })
                 }

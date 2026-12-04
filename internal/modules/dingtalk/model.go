@@ -1,4 +1,4 @@
-// Package dingtalk manages signed custom group robots independently of email and SMS.
+// Package dingtalk manages DingTalk group webhook robots.
 package dingtalk
 
 import (
@@ -27,7 +27,7 @@ type Robot struct {
 }
 type Authentication struct {
 	Token  string `json:"access_token"`
-	Secret string `json:"secret"`
+	Secret string `json:"secret,omitempty"`
 }
 type Write struct {
 	Code           string          `json:"code"`

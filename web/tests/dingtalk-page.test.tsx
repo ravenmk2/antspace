@@ -38,6 +38,7 @@ function mount(path = "/admin/dingtalk") {
     if (url.endsWith("/auth/csrf")) return response({ csrf_token: "test" });
     if (options?.method === "POST") {
       writes.push(JSON.parse(String(options.body)));
+      if (url.endsWith("/robots")) return response(robot);
       tested = true;
       return response(result);
     }
@@ -82,13 +83,46 @@ it("focuses missing authentication and protects a new robot draft", async () => 
   await user.click(within(dialog).getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(
-      within(dialog).getByLabelText(/^Access Token/, { selector: "input" }),
+      within(dialog).getByLabelText(/群 Webhook 地址或 Access Token/, {
+        selector: "input",
+      }),
     ).toHaveFocus(),
   );
   await user.click(within(dialog).getByRole("button", { name: "取消" }));
   expect(
     await screen.findByRole("dialog", { name: "放弃未保存的修改？" }),
   ).toBeVisible();
+});
+it("extracts the token from a group webhook and allows unsigned creation", async () => {
+  const state = mount();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "新建机器人" }));
+  const dialog = within(screen.getByRole("dialog"));
+  await user.type(dialog.getByRole("textbox", { name: /名称/ }), "Webhook");
+  const input = dialog.getByLabelText(/群 Webhook 地址或 Access Token/, {
+    selector: "input",
+  });
+  const token = "token-for-test-12345";
+  await user.click(input);
+  await user.paste(`https://example.org/robot/send?access_token=${token}`);
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  expect(
+    dialog.getByText("请输入有效的群 Webhook 地址或 Access Token"),
+  ).toBeVisible();
+  expect(state.writes).toHaveLength(0);
+  await user.click(input);
+  await user.keyboard("{Control>}a{/Control}");
+  await user.paste(
+    `https://oapi.dingtalk.com/robot/send?access_token=${token}`,
+  );
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(state.writes).toEqual([
+      expect.objectContaining({
+        authentication: { access_token: token, secret: "" },
+      }),
+    ]),
+  );
 });
 it("sends the exact body and refreshes the detail result", async () => {
   const state = mount("/admin/dingtalk/1");

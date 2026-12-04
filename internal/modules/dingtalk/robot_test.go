@@ -2,7 +2,9 @@ package dingtalk
 
 import (
 	"encoding/json"
+	"net/url"
 	"testing"
+	"time"
 )
 
 func TestRobotResultDoesNotTreatHTTP200AsAcceptance(t *testing.T) {
@@ -23,6 +25,24 @@ func TestSignatureBindsSecretAndTimestamp(t *testing.T) {
 	a := signature("SECtest", "1577262236757")
 	if a == signature("SECother", "1577262236757") || a == signature("SECtest", "1577262236758") || a != signature("SECtest", "1577262236757") {
 		t.Fatal("unstable or unbound signature")
+	}
+}
+
+func TestWebhookURLWithOptionalSignature(t *testing.T) {
+	const token = "token-for-test-12345"
+	const secret = "SECabcdefghijklmnop"
+	now := time.UnixMilli(1577262236757)
+	unsigned := Authentication{Token: token}
+	if got := webhookURL(unsigned, now); got != "https://oapi.dingtalk.com/robot/send?access_token="+token {
+		t.Fatal("unsigned webhook should only include the token")
+	}
+	signed, err := url.Parse(webhookURL(Authentication{Token: token, Secret: secret}, now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := signed.Query()
+	if query.Get("access_token") != token || query.Get("timestamp") != "1577262236757" || query.Get("sign") != signature(secret, "1577262236757") {
+		t.Fatal("signed webhook credentials do not match")
 	}
 }
 

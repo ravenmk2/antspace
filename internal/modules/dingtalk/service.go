@@ -74,8 +74,11 @@ func checkTag(got, want string) error {
 func missing() error { return httpx.E(404, "NOT_FOUND", "机器人不存在") }
 func busy() error    { return httpx.E(409, "TEST_IN_PROGRESS", "机器人正在发送测试") }
 func validateAuth(a Authentication) error {
-	if !regexp.MustCompile(`^[A-Za-z0-9_-]{16,256}$`).MatchString(a.Token) || !regexp.MustCompile(`^SEC[A-Za-z0-9]{16,256}$`).MatchString(a.Secret) {
-		return httpx.Invalid("authentication", "invalid_token_or_secret")
+	if !regexp.MustCompile(`^[A-Za-z0-9_-]{16,256}$`).MatchString(a.Token) {
+		return httpx.Invalid("access_token", "invalid_format")
+	}
+	if a.Secret != "" && !regexp.MustCompile(`^SEC[A-Za-z0-9]{16,256}$`).MatchString(a.Secret) {
+		return httpx.Invalid("secret", "invalid_format")
 	}
 	return nil
 }

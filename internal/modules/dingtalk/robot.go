@@ -21,14 +21,23 @@ func signature(secret, timestamp string) string {
 	mac.Write([]byte(timestamp + "\n" + secret))
 	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
+
+func webhookURL(a Authentication, now time.Time) string {
+	q := url.Values{"access_token": {a.Token}}
+	if a.Secret != "" {
+		timestamp := strconv.FormatInt(now.UnixMilli(), 10)
+		q.Set("timestamp", timestamp)
+		q.Set("sign", signature(a.Secret, timestamp))
+	}
+	return "https://oapi.dingtalk.com/robot/send?" + q.Encode()
+}
+
 func sendRobot(ctx context.Context, a Authentication, w TestInput) Diagnostic {
 	b, err := robotPayload(w)
 	if err != nil {
 		return Diagnostic{Status: "failed_before_submit", Stage: "prepare", Reason: "invalid_message"}
 	}
-	timestamp := strconv.FormatInt(time.Now().UnixMilli(), 10)
-	q := url.Values{"access_token": {a.Token}, "timestamp": {timestamp}, "sign": {signature(a.Secret, timestamp)}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://oapi.dingtalk.com/robot/send?"+q.Encode(), bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, webhookURL(a, time.Now()), bytes.NewReader(b))
 	if err != nil {
 		return Diagnostic{Status: "failed_before_submit", Stage: "prepare", Reason: "invalid_request"}
 	}
