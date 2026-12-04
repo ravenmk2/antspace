@@ -185,7 +185,7 @@ func (s *Service) Admin(ctx context.Context, raw string, scope Scope, id, group 
 				return e
 			}
 		}
-		return q.SelectContext(ctx, &view.Agents, "SELECT id,name FROM agent WHERE scope_kind=? AND scope_key=? AND agent_type='service' AND deleted_at IS NULL AND enabled=1 ORDER BY name,id", scope.Kind, scope.ID)
+		return q.SelectContext(ctx, &view.Agents, "SELECT id,name FROM agent WHERE scope_kind=? AND scope_key=? AND agent_type='service' AND executor_kind='robot' AND deleted_at IS NULL AND enabled=1 ORDER BY name,id", scope.Kind, scope.ID)
 	})
 	return
 }

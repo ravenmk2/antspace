@@ -28,7 +28,9 @@ export function AgentDebugPage() {
           }
           description={
             query.data?.data.agent_type === "service"
-              ? `运行账号：机器人 ${query.data.data.robot_user_id} · 由作业或事件订阅发起。`
+              ? query.data.data.executor_kind === "robot"
+                ? `运行账号：机器人 ${query.data.data.robot_user_id}`
+                : "运行账号：对话用户"
               : undefined
           }
           actions={
@@ -56,7 +58,7 @@ export function AgentDebugPage() {
               expectedAgentId={agentId}
             />
           ) : (
-            <Notice>从作业或事件订阅发起运行，在运行记录中查看详情。</Notice>
+            <Notice>服务会话可从运行记录中打开。</Notice>
           )
         ) : query.data ? (
           <Notice>对话型助手请从工作台开始对话。</Notice>

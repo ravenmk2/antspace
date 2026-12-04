@@ -562,7 +562,7 @@ export function AgentCreatePage() {
                     {
                       value: "service",
                       title: "服务型",
-                      hint: "仅供作业和事件订阅调用",
+                      hint: "由服务入口发起运行",
                       Icon: Bot,
                     },
                   ] as const
@@ -594,24 +594,25 @@ export function AgentCreatePage() {
               </div>
               <p className={styles.hint}>助手类型创建后固定。</p>
             </fieldset>
-            {draft.agent_type === "chat" && (
-              <Field label="运行账号">
-                <Select
-                  value={draft.executor_kind}
-                  onValueChange={(value) => {
-                    resetRobot();
-                    setDraft({
-                      ...draft,
-                      executor_kind: value === "robot" ? "robot" : "chat_user",
-                      use_policy: value === "robot" ? "allowlist" : "scope",
-                    });
-                  }}
-                >
-                  <option value="chat_user">对话用户 · 个人云电脑</option>
-                  <option value="robot">机器人 · 助手独立云电脑池</option>
-                </Select>
-              </Field>
-            )}
+            <Field label="运行账号">
+              <Select
+                value={draft.executor_kind}
+                onValueChange={(value) => {
+                  resetRobot();
+                  setDraft({
+                    ...draft,
+                    executor_kind: value === "robot" ? "robot" : "chat_user",
+                    use_policy:
+                      draft.agent_type === "chat" && value === "robot"
+                        ? "allowlist"
+                        : "scope",
+                  });
+                }}
+              >
+                <option value="chat_user">对话用户 · 个人云电脑</option>
+                <option value="robot">机器人 · 助手独立云电脑池</option>
+              </Select>
+            </Field>
             <Field label="谁可以使用">
               <Select
                 value={draft.use_policy}

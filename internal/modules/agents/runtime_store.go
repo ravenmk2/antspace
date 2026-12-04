@@ -49,14 +49,18 @@ func executionAccount(tx identity.Tx, v *SessionRow, active bool) (*identity.Use
 	}
 	switch v.ExecutionMode {
 	case "chat":
-		if v.ChatUserID == nil || *v.ChatUserID == 0 || (v.ExecutorKind == "chat_user") != (*v.ChatUserID == v.RunAsUserID) {
+		if v.ChatUserID == nil || *v.ChatUserID == 0 {
 			return nil, integrity()
 		}
 	case "service":
-		if v.ExecutorKind != "robot" || v.ChatUserID != nil {
+		if v.ExecutorKind == "robot" && v.ChatUserID != nil {
 			return nil, integrity()
 		}
 	default:
+		return nil, integrity()
+	}
+	isChatUser := v.ChatUserID != nil && *v.ChatUserID == v.RunAsUserID
+	if (v.ExecutorKind == "chat_user") != isChatUser {
 		return nil, integrity()
 	}
 	users, err := tx.LockUsers([]uint64{v.RunAsUserID})

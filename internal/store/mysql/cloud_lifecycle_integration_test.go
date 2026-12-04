@@ -97,6 +97,108 @@ func cloudLifecycleIntegration(t *testing.T, f *agentIntegrationFixture) {
 			t.Fatal(action, err)
 		}
 	}
+	t.Run("service_chat_user", func(t *testing.T) {
+		catalog := host.Catalog
+		host.Catalog = runtimeTestCatalog()
+		t.Cleanup(func() { host.Catalog = catalog })
+		member, token := favoriteTestUser(t, f, "service_chat_member")
+		created, err := host.CreateDefinition(ctx, f.AdminToken, cryptox.ID(), a.DefinitionCreate{Code: "service_chat_member", Name: "Service chat", Mode: "service", ExecutorKind: "chat_user", ScopeKind: "platform"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent := created.Data.(*a.Definition)
+		if agent.RobotUserID != nil || agent.PoolCapacity != nil {
+			t.Fatal("unexpected robot configuration")
+		}
+		tools, err := host.GetToolBindings(ctx, f.AdminToken, agent.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = host.PutToolBindings(ctx, f.AdminToken, agent.ID, tools.Tag, a.ToolBindingsWrite{Items: []a.ToolBindingWrite{{ToolKey: "subagent", Policy: "allow", Constraints: json.RawMessage(`{}`)}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		enableChatTestAgent(t, f, agent)
+		key := cryptox.ID()
+		start := func() (a.ChatReceipt, error) {
+			return host.ChatServiceAsUser(ctx, token, agent.ID, key, "Delegate review", "")
+		}
+		receipt, err := start()
+		if err != nil {
+			t.Fatal(err)
+		}
+		replay, err := start()
+		if err != nil || !replay.Replayed || replay.SessionID != receipt.SessionID || replay.InputID != receipt.InputID {
+			t.Fatal("replayed admission", replay, err)
+		}
+		_, err = host.ChatServiceAsUser(ctx, token, agent.ID, key, "Changed", "")
+		modelsExpectCode(t, err, "REQUEST_CONFLICT")
+		_, err = host.GetSession(ctx, token, receipt.SessionID)
+		modelsExpectCode(t, err, "FORBIDDEN")
+		request := core.ClaimRequest{Candidate: core.Candidate{SessionID: core.ID(receipt.SessionID), InputID: core.ID(receipt.InputID)}, Epoch: host.Epoch}
+		claim, err := claimCloudRoot(t, f, svc, request)
+		if err != nil || !claim.Claimed {
+			t.Fatal("claim service chat", claim, err)
+		}
+		x := claim.Execution
+		if x.Authorization.AccountID != core.ID(member.ID) || x.Principal.ID != core.ID(member.ID) || x.Authorization.AccountType != "human" || x.Policy.ApprovalPolicy != "preauthorized_only" || x.Binding == nil {
+			t.Fatal("service principal or policy", x)
+		}
+		computer := readComputer(x.Binding.ComputerID)
+		if computer.OwnerUserID != member.ID || computer.AllocationKind != "personal" {
+			t.Fatal("personal workspace", computer)
+		}
+		call := runtimeAttempt(t, f, x, 1, modelcore.Message{Role: "assistant", ToolCalls: []modelcore.ToolCall{{ID: "service-child", Name: "subagent", Arguments: `{"task":"review"}`}}}).Calls[0]
+		permit, err := host.PrepareDispatch(ctx, x.Ref, call.ID)
+		if err != nil || permit.Kind != "execute" {
+			t.Fatal(permit.Kind, err)
+		}
+		child, err := host.CreateChild(ctx, core.ChildRequest{Parent: call, Content: []core.TextBlock{{Type: "text", Text: "review"}}})
+		if err != nil || !child.Created || child.Execution.Principal != x.Principal {
+			t.Fatal("child principal", err)
+		}
+		runtimeAttempt(t, f, child.Execution, 1, modelcore.Message{Role: "assistant", Content: "Reviewed"})
+		if _, err := host.EndChild(ctx, child.Execution.Ref, core.ChildEnd{End: core.RunEnd{Status: core.Succeeded}}); err != nil {
+			t.Fatal(err)
+		}
+		runtimeAttempt(t, f, x, 2, modelcore.Message{Role: "assistant", Content: "Completed"})
+		finish(x)
+		key = cryptox.ID()
+		pending, err := start()
+		if err != nil {
+			t.Fatal(err)
+		}
+		disabled, disabledToken := favoriteTestUser(t, f, "service_disabled")
+		beforeDisable, err := host.ChatServiceAsUser(ctx, disabledToken, agent.ID, cryptox.ID(), "Queued", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.Store.db.ExecContext(ctx, "UPDATE `user` SET status='disabled' WHERE id=?", disabled.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = host.ChatServiceAsUser(ctx, disabledToken, agent.ID, cryptox.ID(), "Disabled", ""); err == nil {
+			t.Fatal("disabled account admitted")
+		}
+		request.Candidate = core.Candidate{SessionID: core.ID(beforeDisable.SessionID), InputID: core.ID(beforeDisable.InputID)}
+		if claim, err = host.ClaimRoot(ctx, request); err != nil || claim.Claimed {
+			t.Fatal("disabled queued turn", claim, err)
+		}
+		current, err := host.GetDefinition(ctx, f.AdminToken, agent.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = host.PatchDefinition(ctx, f.AdminToken, agent.ID, current.Tag, a.DefinitionPatch{UsePolicy: a.Field[string]{Set: true, Value: "allowlist"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = start()
+		modelsExpectCode(t, err, "AGENT_ACCESS_REVOKED")
+		request.Candidate = core.Candidate{SessionID: core.ID(pending.SessionID), InputID: core.ID(pending.InputID)}
+		claim, err = host.ClaimRoot(ctx, request)
+		if err != nil || claim.Claimed {
+			t.Fatal("revoked queued turn", claim, err)
+		}
+	})
 	t.Run("personal_parallel_and_rebuild", func(t *testing.T) {
 		agent := runtimeTestAgent(t, f)
 		first := runtimeClaim(t, f, runtimeSession(t, f, agent.ID).Configuration.ID, "first personal session")

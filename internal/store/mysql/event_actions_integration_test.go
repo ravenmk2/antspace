@@ -101,6 +101,14 @@ func eventActionsIntegration(t *testing.T, f *agentIntegrationFixture) {
 		_, err = f.Agents.SubmitInput(ctx, token, detail.Configuration.ID, cryptox.ID(), a.InputCreate{Content: []agentcore.TextBlock{{Type: "text", Text: "Try again"}}, ExpectedHash: detail.Selection.Hash})
 		modelsExpectCode(t, err, "AGENT_ACCESS_REVOKED")
 	})
+	t.Run("automation requires a conversation user", func(t *testing.T) {
+		created, err := f.Agents.CreateDefinition(ctx, raw, cryptox.ID(), a.DefinitionCreate{Code: "requires_user", Name: "Conversation user", Mode: "service", ExecutorKind: "chat_user", ScopeKind: "platform"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.Agents.ChatAutomation(ctx, a.AutomationChat{ProjectID: p.ID, ActorID: robot.ID, CallerID: 991, ConsumptionID: 101, Path: resourcecode.Locator{ScopeKind: "platform", Code: created.Data.(*a.Definition).Code}, Message: "Review", RequestKey: "missing-user"})
+		modelsExpectCode(t, err, "CHAT_USER_REQUIRED")
+	})
 	jobService := &jobs.Service{Identity: f.Identity, Store: func() (identity.Store, error) { return f.Store, nil }, Executor: jobVM.Executor{}}
 	j, _, err := jobService.Save(ctx, raw, p.ID, 0, jobs.Write{Code: "build", Name: "Build", Enabled: true, MaxConcurrency: 1, BusyPolicy: "skip", TimeoutMS: 1000, Config: &jobs.Config{RunAsUserID: robot.ID, Script: `function main(){return 1}`}})
 	if err != nil {

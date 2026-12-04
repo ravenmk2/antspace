@@ -225,7 +225,9 @@ export function AgentOverview({ agent }: { agent: AgentDefinition }) {
         </h2>
         <p className="text-sm text-muted">
           {agent.agent_type === "service"
-            ? "由作业或事件订阅发起，使用机器人的资源权限和本助手的云电脑池。"
+            ? agent.executor_kind === "robot"
+              ? "由服务入口发起，使用机器人的资源权限和本助手的云电脑池。"
+              : "由服务入口提供对话用户，使用该用户的资源权限和个人云电脑。"
             : agent.executor_kind === "robot"
               ? "通过工作台对话，使用机器人的资源权限和本助手的云电脑池。"
               : "使用当前对话用户的身份和个人云电脑。启用后可前往工作台，以本人身份验证已保存的配置。"}

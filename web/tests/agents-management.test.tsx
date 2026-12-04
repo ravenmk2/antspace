@@ -237,6 +237,7 @@ it.each([
   ["chat", "chat_user"],
   ["chat", "robot"],
   ["service", "robot"],
+  ["service", "chat_user"],
 ] as const)(
   "retains the %s/%s create payload and original key after an unknown result",
   async (agentType, executorKind) => {
@@ -265,6 +266,14 @@ it.each([
     if (agentType === "service") {
       const drawer = screen.getByRole("dialog", { name: "新建助手" });
       await user.click(within(drawer).getByRole("radio", { name: /服务型/ }));
+      if (executorKind === "chat_user") {
+        await user.click(
+          within(drawer).getByRole("combobox", { name: "运行账号" }),
+        );
+        await user.click(
+          await screen.findByRole("option", { name: "对话用户 · 个人云电脑" }),
+        );
+      }
       expect(
         within(drawer).queryByRole("textbox", { name: "欢迎语" }),
       ).not.toBeInTheDocument();
