@@ -284,7 +284,25 @@ func resolveWorkspaceUploads(tx identity.Tx, session *SessionRow, actor uint64, 
 }
 
 func sessionMatchesComputer(s *SessionRow, c *CloudComputerRow) bool {
-	return c != nil && c.OwnerUserID == s.RunAsUserID && (s.ExecutorKind == "robot" && c.AllocationKind == "robot_pool" && c.PoolAgentID != nil && *c.PoolAgentID == s.AgentID && sameWorkspaceUser(s.ChatUserID, c.WorkspaceUserID) || s.ExecutorKind == "chat_user" && c.AllocationKind == "personal")
+	if c == nil || c.OwnerUserID != s.RunAsUserID {
+		return false
+	}
+	if s.ExecutorKind == "chat_user" {
+		return c.AllocationKind == cloudPersonal
+	}
+	if s.ExecutorKind != "robot" || c.PoolAgentID == nil || *c.PoolAgentID != s.AgentID {
+		return false
+	}
+	switch c.AllocationKind {
+	case cloudDedicated:
+		return c.WorkspaceUserID != nil && *c.WorkspaceUserID == workspaceUser(s)
+	case cloudSharedPool:
+		return c.WorkspaceUserID == nil
+	case cloudLegacyPool:
+		return sameWorkspaceUser(s.ChatUserID, c.WorkspaceUserID)
+	default:
+		return false
+	}
 }
 
 func sameWorkspaceUser(a, b *uint64) bool {

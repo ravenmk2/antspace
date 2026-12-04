@@ -90,3 +90,20 @@ func TestRobotPoolWorkspaceBelongsToOneRequester(t *testing.T) {
 		}
 	}
 }
+
+func TestRobotServiceWorkspaceUsesExecutionAccount(t *testing.T) {
+	session := &SessionRow{AgentID: 11, ExecutorKind: "robot", RunAsUserID: 8, ExecutionMode: "service"}
+	computer := &CloudComputerRow{PoolAgentID: new(uint64(11)), OwnerUserID: 8, AllocationKind: cloudDedicated, WorkspaceUserID: new(uint64(8))}
+	if !sessionMatchesComputer(session, computer) || session.ChatUserID != nil {
+		t.Fatal("service workspace changed caller identity")
+	}
+	computer.AllocationKind = cloudLegacyPool
+	computer.WorkspaceUserID = nil
+	if !sessionMatchesComputer(session, computer) {
+		t.Fatal("lost historical service binding")
+	}
+	session.AgentID++
+	if sessionMatchesComputer(session, computer) {
+		t.Fatal("shared robot leaked another agent's workspace")
+	}
+}

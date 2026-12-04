@@ -25,12 +25,19 @@ CREATE TABLE `cloud_computer` (
     `created_at` DATETIME(3) NOT NULL,
     `updated_at` DATETIME(3) NOT NULL,
     `personal_owner_id` BIGINT UNSIGNED GENERATED ALWAYS AS (CASE WHEN allocation_kind='personal' AND deleted_at IS NULL THEN owner_user_id ELSE NULL END) STORED,
+    `dedicated_workspace_user_id` BIGINT UNSIGNED GENERATED ALWAYS AS (CASE WHEN allocation_kind='user_dedicated' AND deleted_at IS NULL THEN workspace_user_id ELSE NULL END) STORED,
     PRIMARY KEY (id),
+    UNIQUE KEY uq_cloud_dedicated_user (pool_agent_id,dedicated_workspace_user_id),
     UNIQUE KEY uq_cloud_personal_owner (personal_owner_id),
     UNIQUE KEY uq_cloud_volume_id (volume_id),
     UNIQUE KEY uq_cloud_volume_name (volume_name),
     UNIQUE KEY uq_cloud_instance (sandbox_instance_id),
-    CONSTRAINT ck_cloud_pool_agent CHECK ((allocation_kind='personal' AND pool_agent_id IS NULL) OR (allocation_kind='robot_pool' AND pool_agent_id IS NOT NULL)),
-    KEY idx_cloud_pool (pool_agent_id,deleted_at,idle_since,id),
+    CONSTRAINT ck_cloud_pool_agent CHECK (
+        (allocation_kind='personal' AND pool_agent_id IS NULL AND workspace_user_id IS NULL)
+        OR (allocation_kind='user_dedicated' AND pool_agent_id IS NOT NULL AND workspace_user_id IS NOT NULL)
+        OR (allocation_kind='shared_pool' AND pool_agent_id IS NOT NULL AND workspace_user_id IS NULL)
+        OR (allocation_kind='robot_pool' AND pool_agent_id IS NOT NULL)
+    ),
+    KEY idx_cloud_pool (pool_agent_id,allocation_kind,deleted_at,idle_since,id),
     KEY idx_cloud_owner (owner_user_id,deleted_at,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

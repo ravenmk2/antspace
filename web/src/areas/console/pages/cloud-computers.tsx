@@ -1,3 +1,4 @@
+import { cloudComputerModeNames } from "@/types/agents";
 import { lazy, Suspense, useState } from "react";
 import { TerminalSquare } from "lucide-react";
 import { RowAction, RowActions } from "@/components/row-actions";
@@ -155,9 +156,8 @@ export function CloudComputersPage() {
               </td>
               <td>{v.owner_user_id}</td>
               <td>
-                {v.allocation_kind === "robot_pool"
-                  ? `助手 #${v.pool_agent_id}`
-                  : "个人电脑"}
+                {cloudComputerModeNames[v.allocation_kind]}
+                {v.pool_agent_id && " · 助手 #" + v.pool_agent_id}
               </td>
               <td>
                 <CloudStatus state={v.state} />
@@ -318,7 +318,7 @@ export function CloudComputerDetailPage() {
                     {actionNames[kind]}
                   </Button>
                 ))}
-                {v.allocation_kind === "robot_pool" && v.state === "ready" && (
+                {v.allocation_kind !== "personal" && v.state === "ready" && (
                   <Button variant="outline" onClick={() => setFiles(!files)}>
                     {files ? "收起文件" : "打开机器人文件"}
                   </Button>
@@ -362,7 +362,7 @@ export function CloudComputerDetailPage() {
                 </p>
               </div>
             </details>
-            {files && v.allocation_kind === "robot_pool" && (
+            {files && v.allocation_kind !== "personal" && (
               <Panel bodyClassName="p-5">
                 <WorkspaceFiles computerId={v.id} />
               </Panel>

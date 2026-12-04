@@ -198,7 +198,7 @@ func (s *Service) ListDefinitions(ctx context.Context, raw string, q Query) (*Re
 			if e = s.definition(v); e != nil {
 				return e
 			}
-			items = append(items, DefinitionSummary{ID: v.ID, Code: v.Code, Name: v.Name, Description: v.Description, Mode: v.Mode, ExecutorKind: v.ExecutorKind, UsePolicy: v.UsePolicy, Enabled: v.Enabled, DefaultModelBindingID: v.DefaultModelBindingID, ScopeKind: v.ScopeKind, ScopeID: v.ScopeID, RobotUserID: v.RobotUserID, PoolCapacity: v.PoolCapacity, ModelCount: v.ModelCount, ToolCount: v.ToolCount, MCPCount: v.MCPCount, Version: v.Version, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt})
+			items = append(items, DefinitionSummary{ID: v.ID, Code: v.Code, Name: v.Name, Description: v.Description, Mode: v.Mode, ExecutorKind: v.ExecutorKind, UsePolicy: v.UsePolicy, Enabled: v.Enabled, DefaultModelBindingID: v.DefaultModelBindingID, ScopeKind: v.ScopeKind, ScopeID: v.ScopeID, RobotUserID: v.RobotUserID, CloudComputerMode: v.CloudComputerMode, PoolCapacity: v.PoolCapacity, ModelCount: v.ModelCount, ToolCount: v.ToolCount, MCPCount: v.MCPCount, Version: v.Version, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt})
 		}
 		out.Data = items
 		out.Pagination = &Pagination{Page: q.Page, PageSize: q.PageSize, Total: total}
@@ -281,7 +281,7 @@ func (s *Service) CreateDefinition(ctx context.Context, raw, key string, w Defin
 		}
 		code := w.Code
 		var e error
-		v := &Definition{Code: code, Name: w.Name, Description: w.Description, Greeting: w.Greeting, Mode: w.Mode, ExecutorKind: w.ExecutorKind, UsePolicy: w.UsePolicy, SystemPrompt: w.SystemPrompt, RuntimePolicy: defaultRuntimePolicy(), SchemaVersion: 1, RowVersion: 1, Creator: a.User.ID, ScopeKind: w.ScopeKind, PoolCapacity: w.PoolCapacity}
+		v := &Definition{Code: code, Name: w.Name, Description: w.Description, Greeting: w.Greeting, Mode: w.Mode, ExecutorKind: w.ExecutorKind, UsePolicy: w.UsePolicy, SystemPrompt: w.SystemPrompt, RuntimePolicy: defaultRuntimePolicy(), SchemaVersion: 1, RowVersion: 1, Creator: a.User.ID, ScopeKind: w.ScopeKind, CloudComputerMode: w.CloudComputerMode, PoolCapacity: w.PoolCapacity}
 		if w.RuntimePolicy != nil {
 			v.RuntimePolicy = *w.RuntimePolicy
 		}
@@ -292,7 +292,13 @@ func (s *Service) CreateDefinition(ctx context.Context, raw, key string, w Defin
 			}
 			v.ScopeID = &scopeID
 		}
-		if v.ExecutorKind == "robot" && v.PoolCapacity == nil {
+		if v.CloudComputerMode == "" {
+			v.CloudComputerMode = cloudPersonal
+			if v.ExecutorKind == "robot" {
+				v.CloudComputerMode = cloudDedicated
+			}
+		}
+		if v.CloudComputerMode == cloudSharedPool && v.PoolCapacity == nil {
 			v.PoolCapacity = new(1)
 		}
 		if w.Enabled.Set && w.Enabled.Value {
@@ -347,10 +353,10 @@ func (s *Service) CreateDefinition(ctx context.Context, raw, key string, w Defin
 }
 func (s *Service) PatchDefinition(ctx context.Context, raw string, id uint64, tag string, w DefinitionPatch) (*Result, error) {
 	return s.agentAccess(ctx, raw, id, func(tx identity.Tx, r Repository, a *identity.Auth, out *Result) error {
-		if !w.Name.Set && !w.Description.Set && !w.Greeting.Set && !w.SystemPrompt.Set && !w.Enabled.Set && !w.RuntimePolicy.Set && !w.PoolCapacity.Set && !w.UsePolicy.Set && !w.UseGrants.Set {
+		if !w.Name.Set && !w.Description.Set && !w.Greeting.Set && !w.SystemPrompt.Set && !w.Enabled.Set && !w.RuntimePolicy.Set && !w.CloudComputerMode.Set && !w.PoolCapacity.Set && !w.UsePolicy.Set && !w.UseGrants.Set {
 			return httpx.Invalid("body", "empty_patch")
 		}
-		if w.Name.Null || w.Description.Null || w.Greeting.Null || w.SystemPrompt.Null || w.Enabled.Null || w.RuntimePolicy.Null || w.PoolCapacity.Null || w.UsePolicy.Null || w.UseGrants.Null {
+		if w.Name.Null || w.Description.Null || w.Greeting.Null || w.SystemPrompt.Null || w.Enabled.Null || w.RuntimePolicy.Null || w.CloudComputerMode.Null || w.UsePolicy.Null || w.UseGrants.Null {
 			return httpx.Invalid("body", "null_not_allowed")
 		}
 		// The parent/model locks precede the Agent lock when enabling execution.
@@ -399,14 +405,25 @@ func (s *Service) PatchDefinition(ctx context.Context, raw string, id uint64, ta
 		if w.RuntimePolicy.Set {
 			v.RuntimePolicy = w.RuntimePolicy.Value
 		}
+		if w.CloudComputerMode.Set {
+			v.CloudComputerMode = w.CloudComputerMode.Value
+			if v.CloudComputerMode != cloudSharedPool {
+				v.PoolCapacity = nil
+			} else if v.PoolCapacity == nil {
+				v.PoolCapacity = new(1)
+			}
+		}
 		if w.PoolCapacity.Set {
-			v.PoolCapacity = &w.PoolCapacity.Value
+			v.PoolCapacity = nil
+			if !w.PoolCapacity.Null {
+				v.PoolCapacity = &w.PoolCapacity.Value
+			}
 		}
 		if e = validateDefinition(v); e != nil {
 			return e
 		}
 		if !same(old, v) || w.UseGrants.Set {
-			if w.PoolCapacity.Set {
+			if old.CloudComputerMode != v.CloudComputerMode || !same(old.PoolCapacity, v.PoolCapacity) {
 				cr, err := CloudStateFor(tx)
 				if err != nil {
 					return err
@@ -418,7 +435,7 @@ func (s *Service) PatchDefinition(ctx context.Context, raw string, id uint64, ta
 				if b == nil {
 					return integrity()
 				}
-				b.PoolCapacity = v.PoolCapacity
+				b.CloudComputerMode, b.PoolCapacity = v.CloudComputerMode, v.PoolCapacity
 				b.RowVersion++
 				if err = cr.UpdateSpecBinding(b, a.User.ID); err != nil {
 					return err

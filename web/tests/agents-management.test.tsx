@@ -69,6 +69,7 @@ const agent: AgentDefinition = {
   scope_kind: "platform",
   scope_id: null,
   robot_user_id: "9",
+  cloud_computer_mode: "shared_pool",
   pool_capacity: 1,
   deleted_at: null,
   version: "version-1",
@@ -271,7 +272,7 @@ it.each([
           within(drawer).getByRole("combobox", { name: "运行账号" }),
         );
         await user.click(
-          await screen.findByRole("option", { name: "对话用户 · 个人云电脑" }),
+          await screen.findByRole("option", { name: "对话用户 · 用户自有" }),
         );
       }
       expect(
@@ -282,7 +283,7 @@ it.each([
         await user.click(screen.getByRole("combobox", { name: "运行账号" }));
         await user.click(
           await screen.findByRole("option", {
-            name: "机器人 · 助手独立云电脑池",
+            name: "机器人 · 助手云电脑",
           }),
         );
       }
@@ -412,7 +413,7 @@ it("uses the refreshed spec binding version after saving pool capacity", async (
   const field = await screen.findByRole("spinbutton", { name: "池容量" });
   await user.clear(field);
   await user.type(field, "2");
-  await user.click(screen.getByRole("button", { name: "保存容量" }));
+  await user.click(screen.getByRole("button", { name: "保存分配设置" }));
   await waitFor(() => expect(bindingVersion).toBe(2));
   await user.click(screen.getByRole("combobox", { name: "沙箱规格" }));
   await user.click(await screen.findByRole("option", { name: "构建规格" }));

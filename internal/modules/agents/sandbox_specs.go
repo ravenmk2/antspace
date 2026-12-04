@@ -24,13 +24,14 @@ type BindingWrite struct {
 	SpecID Field[string] `json:"spec_id"`
 }
 type SpecBinding struct {
-	PoolCapacity *int         `db:"pool_capacity" json:"pool_capacity"`
-	ID           uint64       `db:"id" json:"-"`
-	AgentID      *uint64      `db:"agent_id" json:"agent_id,string"`
-	SpecID       *uint64      `db:"spec_id" json:"spec_id,string"`
-	RowVersion   uint64       `db:"row_version" json:"-"`
-	Spec         *SandboxSpec `json:"spec"`
-	Version      string       `json:"version"`
+	CloudComputerMode string       `db:"cloud_computer_mode" json:"cloud_computer_mode"`
+	PoolCapacity      *int         `db:"pool_capacity" json:"pool_capacity"`
+	ID                uint64       `db:"id" json:"-"`
+	AgentID           *uint64      `db:"agent_id" json:"agent_id,string"`
+	SpecID            *uint64      `db:"spec_id" json:"spec_id,string"`
+	RowVersion        uint64       `db:"row_version" json:"-"`
+	Spec              *SandboxSpec `json:"spec"`
+	Version           string       `json:"version"`
 }
 type SpecReference struct {
 	AgentID *uint64 `db:"agent_id" json:"agent_id,string"`
@@ -284,5 +285,5 @@ func insertRobotSpecBinding(tx identity.Tx, agent *Definition, spec *uint64) err
 			return e
 		}
 	}
-	return cr.InsertSpecBinding(&agent.ID, spec, agent.PoolCapacity, agent.Creator)
+	return cr.InsertSpecBinding(&agent.ID, spec, agent.CloudComputerMode, agent.PoolCapacity, agent.Creator)
 }

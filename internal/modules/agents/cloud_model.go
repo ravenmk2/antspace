@@ -36,6 +36,7 @@ type CloudEnvironment struct {
 }
 
 type CloudView struct {
+	WorkspaceUserID        *uint64             `json:"workspace_user_id,string"`
 	PoolAgentID            *uint64             `json:"pool_agent_id,string"`
 	TerminalSessions       int                 `json:"terminal_sessions"`
 	ID                     uint64              `json:"id,string"`

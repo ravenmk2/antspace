@@ -364,16 +364,22 @@ func verifyUserEmailSchema(t *testing.T, ctx context.Context, s *Store) {
 
 func verifyPhysicalConstraints(t *testing.T, store *Store) {
 	t.Helper()
-	var constraints []struct {
+	type schemaConstraint struct {
 		Table string `db:"TABLE_NAME"`
 		Kind  string `db:"CONSTRAINT_TYPE"`
 		Name  string `db:"CONSTRAINT_NAME"`
 	}
+	var constraints []schemaConstraint
 	err := store.db.Select(&constraints, "SELECT TABLE_NAME,CONSTRAINT_TYPE,CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA=DATABASE() AND CONSTRAINT_TYPE IN ('FOREIGN KEY','CHECK') ORDER BY TABLE_NAME")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(constraints) != 2 || constraints[0].Table != "cloud_computer" || constraints[0].Kind != "CHECK" || constraints[0].Name != "ck_cloud_pool_agent" || constraints[1].Table != "job_schedule" || constraints[1].Kind != "CHECK" || constraints[1].Name != "chk_job_schedule_mode" {
+	expected := []schemaConstraint{
+		{"cloud_computer", "CHECK", "ck_cloud_pool_agent"},
+		{"cloud_computer_spec_binding", "CHECK", "ck_cloud_binding_mode"},
+		{"job_schedule", "CHECK", "chk_job_schedule_mode"},
+	}
+	if !slices.Equal(constraints, expected) {
 		t.Fatalf("unexpected schema constraints: %+v", constraints)
 	}
 }

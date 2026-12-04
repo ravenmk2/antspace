@@ -74,6 +74,7 @@ type Definition struct {
 	ScopeKind             string          `db:"scope_kind" json:"scope_kind"`
 	ScopeID               *uint64         `db:"scope_id" json:"scope_id,string"`
 	RobotUserID           *uint64         `db:"robot_user_id" json:"robot_user_id,string"`
+	CloudComputerMode     string          `db:"cloud_computer_mode" json:"cloud_computer_mode"`
 	PoolCapacity          *int            `db:"pool_capacity" json:"pool_capacity"`
 	ConfigVersion         uint64          `db:"config_version" json:"-"`
 	DeletedAt             *time.Time      `db:"deleted_at" json:"deleted_at"`
@@ -115,6 +116,7 @@ type DefinitionSummary struct {
 	ScopeKind             string    `json:"scope_kind"`
 	ScopeID               *uint64   `json:"scope_id,string"`
 	RobotUserID           *uint64   `json:"robot_user_id,string"`
+	CloudComputerMode     string    `json:"cloud_computer_mode"`
 	PoolCapacity          *int      `json:"pool_capacity"`
 	ModelCount            int       `json:"model_binding_count"`
 	ToolCount             int       `json:"tool_binding_count"`
@@ -124,32 +126,34 @@ type DefinitionSummary struct {
 	UpdatedAt             time.Time `json:"updated_at"`
 }
 type DefinitionCreate struct {
-	RobotUserID   *uint64        `json:"robot_user_id,string,omitempty"`
-	ExecutorKind  string         `json:"executor_kind"`
-	UsePolicy     string         `json:"use_policy"`
-	Code          string         `json:"code"`
-	SandboxSpecID *uint64        `json:"sandbox_spec_id,string"`
-	Name          string         `json:"name"`
-	Mode          string         `json:"agent_type"`
-	ScopeKind     string         `json:"scope_kind"`
-	ScopeID       *string        `json:"scope_id"`
-	PoolCapacity  *int           `json:"pool_capacity"`
-	Description   string         `json:"description"`
-	Greeting      string         `json:"greeting,omitempty"`
-	SystemPrompt  string         `json:"system_prompt"`
-	Enabled       Field[bool]    `json:"enabled"`
-	RuntimePolicy *RuntimePolicy `json:"runtime_policy"`
+	RobotUserID       *uint64        `json:"robot_user_id,string,omitempty"`
+	ExecutorKind      string         `json:"executor_kind"`
+	UsePolicy         string         `json:"use_policy"`
+	Code              string         `json:"code"`
+	SandboxSpecID     *uint64        `json:"sandbox_spec_id,string"`
+	Name              string         `json:"name"`
+	Mode              string         `json:"agent_type"`
+	ScopeKind         string         `json:"scope_kind"`
+	ScopeID           *string        `json:"scope_id"`
+	CloudComputerMode string         `json:"cloud_computer_mode,omitempty"`
+	PoolCapacity      *int           `json:"pool_capacity"`
+	Description       string         `json:"description"`
+	Greeting          string         `json:"greeting,omitempty"`
+	SystemPrompt      string         `json:"system_prompt"`
+	Enabled           Field[bool]    `json:"enabled"`
+	RuntimePolicy     *RuntimePolicy `json:"runtime_policy"`
 }
 type DefinitionPatch struct {
-	UsePolicy     Field[string]        `json:"use_policy"`
-	UseGrants     Field[[]UseGrant]    `json:"use_grants"`
-	Name          Field[string]        `json:"name"`
-	Description   Field[string]        `json:"description"`
-	Greeting      Field[string]        `json:"greeting"`
-	SystemPrompt  Field[string]        `json:"system_prompt"`
-	Enabled       Field[bool]          `json:"enabled"`
-	RuntimePolicy Field[RuntimePolicy] `json:"runtime_policy"`
-	PoolCapacity  Field[int]           `json:"pool_capacity"`
+	UsePolicy         Field[string]        `json:"use_policy"`
+	UseGrants         Field[[]UseGrant]    `json:"use_grants"`
+	Name              Field[string]        `json:"name"`
+	Description       Field[string]        `json:"description"`
+	Greeting          Field[string]        `json:"greeting"`
+	SystemPrompt      Field[string]        `json:"system_prompt"`
+	Enabled           Field[bool]          `json:"enabled"`
+	RuntimePolicy     Field[RuntimePolicy] `json:"runtime_policy"`
+	CloudComputerMode Field[string]        `json:"cloud_computer_mode"`
+	PoolCapacity      Field[int]           `json:"pool_capacity"`
 }
 type Query struct {
 	Page, PageSize     int

@@ -151,7 +151,7 @@ func sandboxChatAgentWithRobot(t *testing.T, f *agentIntegrationFixture, mode st
 	if e != nil {
 		t.Fatal(e)
 	}
-	patched, e := f.Agents.PatchDefinition(f.Context, f.AdminToken, agent.ID, current.Tag, a.DefinitionPatch{Enabled: a.Field[bool]{Set: true, Value: true}, PoolCapacity: a.Field[int]{Set: true, Value: 2}})
+	patched, e := f.Agents.PatchDefinition(f.Context, f.AdminToken, agent.ID, current.Tag, a.DefinitionPatch{Enabled: a.Field[bool]{Set: true, Value: true}, CloudComputerMode: a.Field[string]{Set: true, Value: "shared_pool"}, PoolCapacity: a.Field[int]{Set: true, Value: 2}})
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -36,8 +36,8 @@ func agentRobotIdentity(t *testing.T, f *agentIntegrationFixture) {
 		t.Fatal(err)
 	}
 	agent := created.Data.(*a.Definition)
-	if agent.RobotUserID == nil || agent.PoolCapacity == nil || *agent.PoolCapacity != 1 {
-		t.Fatal("service agent did not atomically create a dedicated robot and default pool capacity")
+	if agent.RobotUserID == nil || agent.CloudComputerMode != "user_dedicated" || agent.PoolCapacity != nil {
+		t.Fatal("service agent did not atomically create a dedicated robot and unlimited user-dedicated mode")
 	}
 	robot, actor, err := f.Identity.User(ctx, raw, *agent.RobotUserID)
 	if err != nil {
@@ -71,6 +71,7 @@ func agentRobotIdentity(t *testing.T, f *agentIntegrationFixture) {
 	if otherID == nil || *otherID == robot.ID || countRobots() != initial+2 {
 		t.Fatal("same-name assistants must own distinct robot accounts")
 	}
+	chat.CloudComputerMode = "shared_pool"
 	chat.Code, chat.RobotUserID, chat.PoolCapacity = cryptox.ID(), &robot.ID, new(3)
 	shared, err := svc.CreateDefinition(ctx, raw, cryptox.ID(), chat)
 	if err != nil {

@@ -36,11 +36,17 @@ func (t *agentsTx) UnresolvedCloudToolCalls(root uint64) ([]a.ToolCallRow, error
 
 func (t *agentsTx) PersonalComputer(owner uint64, lock bool) (*a.CloudComputerRow, error) {
 	q := "SELECT " + computerColumns + " FROM cloud_computer WHERE personal_owner_id=?"
+	return t.findCloudComputer(q, lock, owner)
+}
+func (t *agentsTx) DedicatedComputer(agent, user uint64) (*a.CloudComputerRow, error) {
+	return t.findCloudComputer("SELECT "+computerColumns+" FROM cloud_computer WHERE pool_agent_id=? AND dedicated_workspace_user_id=?", true, agent, user)
+}
+func (t *agentsTx) findCloudComputer(q string, lock bool, args ...any) (*a.CloudComputerRow, error) {
 	if lock {
 		q += " FOR UPDATE"
 	}
 	v := &a.CloudComputerRow{}
-	e := t.tx.GetContext(t.ctx, v, q, owner)
+	e := t.tx.GetContext(t.ctx, v, q, args...)
 	if errors.Is(e, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -50,7 +56,7 @@ func (t *agentsTx) PersonalComputer(owner uint64, lock bool) (*a.CloudComputerRo
 	return v, e
 }
 func (t *agentsTx) PoolComputers(agent uint64, lock bool) ([]a.CloudComputerRow, error) {
-	q := "SELECT " + computerColumns + " FROM cloud_computer WHERE pool_agent_id=? AND allocation_kind='robot_pool' AND deleted_at IS NULL ORDER BY idle_since,id"
+	q := "SELECT " + computerColumns + " FROM cloud_computer WHERE pool_agent_id=? AND allocation_kind='shared_pool' AND deleted_at IS NULL ORDER BY idle_since,id"
 	if lock {
 		q += " FOR UPDATE"
 	}
@@ -76,7 +82,7 @@ func (t *agentsTx) Computers(q a.CloudQuery) ([]a.CloudComputerRow, int, error) 
 		args = append(args, q.PoolAgentID)
 	}
 	if q.PoolRobotID != 0 {
-		where += " AND owner_user_id=? AND allocation_kind='robot_pool'"
+		where += " AND owner_user_id=? AND pool_agent_id IS NOT NULL"
 		args = append(args, q.PoolRobotID)
 	}
 	if q.State != "" {

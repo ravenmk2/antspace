@@ -309,7 +309,7 @@ func (s *Service) ClaimRoot(ctx context.Context, request agentcore.ClaimRequest)
 		out.Claimed = true
 		out.Execution = agentcore.ExecutionContext{Ref: plan.Run.Ref, AgentID: agentcore.ID(v.AgentID), Principal: coreS.Principal, ContentSessionID: agentcore.ID(v.ID), Policy: snapshot.Policy, Authorization: frozen.Authorization, Model: model, Deadline: row.DeadlineAt}
 		if computer != nil {
-			out.Execution.Binding, e = s.Sandboxes.createCloudLease(tx, computer, agent, row, frozen.Row.CWD)
+			out.Execution.Binding, e = s.Sandboxes.createCloudLease(tx, computer, row, frozen.Row.CWD)
 			if e != nil {
 				return e
 			}

@@ -2,11 +2,12 @@ import { useState } from "react";
 import { Link } from "react-router";
 import type { ApiResponse } from "@/api/client";
 import { Button } from "@/components/button";
-import { Field, Input, Select } from "@/components/fields";
+import { Field, Select } from "@/components/fields";
 import { AsyncBoundary } from "@/components/feedback";
 import { Panel } from "@/components/layout";
 import { useApiQuery } from "@/hooks/use-api";
-import type { AgentDefinition } from "@/types/agents";
+import { AssignmentFields } from "@/features/agents/cloud/assignment-fields";
+import { cloudComputerModeNames, type AgentDefinition } from "@/types/agents";
 import type { SpecBinding, SandboxSpec } from "@/types/cloud-computer";
 import { agentAdminRoot, sandboxAdminRoot } from "../data/agent-api";
 import { ConfigActions, useResourceSave } from "../resources/admin-shared";
@@ -36,8 +37,16 @@ export function CloudSpecBindingEditor({
           <Panel title="助手云电脑池" bodyClassName="p-6">
             <dl className="agent-read-facts">
               <div>
-                <dt>池容量</dt>
-                <dd>{agent.data.pool_capacity ?? 1} 台</dd>
+                <dt>分配模式</dt>
+                <dd>
+                  {cloudComputerModeNames[agent.data.cloud_computer_mode]}
+                </dd>
+                {agent.data.cloud_computer_mode === "shared_pool" && (
+                  <>
+                    <dt>池容量</dt>
+                    <dd>{agent.data.pool_capacity} 台</dd>
+                  </>
+                )}
               </div>
             </dl>
             <Link
@@ -48,7 +57,7 @@ export function CloudSpecBindingEditor({
             </Link>
           </Panel>
         ) : (
-          <PoolCapacity initial={agent} onSaved={refresh} />
+          <PoolSettings initial={agent} onSaved={refresh} />
         ))}
       <AsyncBoundary
         loading={query.isPending}
@@ -73,22 +82,27 @@ export function CloudSpecBindingEditor({
     </div>
   );
 }
-function PoolCapacity({
+export function PoolSettings({
   initial,
   onSaved,
 }: {
   initial: ApiResponse<AgentDefinition>;
   onSaved: () => void;
 }) {
-  const [capacity, setCapacity] = useState(initial.data.pool_capacity ?? 1),
-    [baseline, setBaseline] = useState(capacity);
+  const [mode, setMode] = useState(initial.data.cloud_computer_mode);
+  const [capacity, setCapacity] = useState(initial.data.pool_capacity ?? 1);
+  const [baseline, setBaseline] = useState(initial.data);
+  const dirty =
+    mode !== baseline.cloud_computer_mode ||
+    (mode === "shared_pool" && capacity !== baseline.pool_capacity);
   const save = useResourceSave({
     path: `${agentAdminRoot}/definitions/${initial.data.id}`,
     initial,
-    dirty: capacity !== baseline,
+    dirty,
     adopt: (v) => {
-      setCapacity(v.pool_capacity!);
-      setBaseline(v.pool_capacity!);
+      setMode(v.cloud_computer_mode);
+      setCapacity(v.pool_capacity ?? 1);
+      setBaseline(v);
     },
     complete: onSaved,
   });
@@ -98,7 +112,10 @@ function PoolCapacity({
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          void save.save({ pool_capacity: capacity });
+          void save.save({
+            cloud_computer_mode: mode,
+            pool_capacity: mode === "shared_pool" ? capacity : null,
+          });
         }}
       >
         {save.recovery}
@@ -106,7 +123,7 @@ function PoolCapacity({
           <div>
             <h2 className="font-semibold">助手云电脑池</h2>
             <p className="mt-1 text-sm text-muted">
-              电脑按需创建，每轮独占。新会话优先使用空闲最久的电脑，继续会话等待原电脑。
+              模式变更对尚未绑定电脑的会话生效，已有会话继续使用原电脑。
             </p>
           </div>
           <Button
@@ -122,24 +139,19 @@ function PoolCapacity({
             variant="outline"
           />
         </div>
-        <Field label="池容量" hint="缩小容量不会自动删除已有电脑。">
-          <Input
-            className="max-w-48"
-            type="number"
-            min={1}
-            max={100}
-            required
-            value={capacity}
-            disabled={save.pending || save.blocked}
-            onChange={(e) => setCapacity(Number(e.target.value))}
-          />
-        </Field>
+        <AssignmentFields
+          mode={mode}
+          capacity={capacity}
+          setMode={setMode}
+          setCapacity={setCapacity}
+          disabled={save.pending || save.blocked}
+        />
         <Button
           type="submit"
           pending={save.pending}
-          disabled={save.blocked || capacity === baseline}
+          disabled={save.blocked || !dirty}
         >
-          保存容量
+          保存分配设置
         </Button>
       </form>
     </Panel>

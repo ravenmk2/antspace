@@ -1,3 +1,4 @@
+import { AssignmentFields } from "@/features/agents/cloud/assignment-fields";
 import { resourceCodeSchema } from "@/domain/validation";
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import {
@@ -401,6 +402,9 @@ export function AgentCreatePage() {
   const navigate = useNavigate(),
     errors = useFormErrors();
   const [specID, setSpecID] = useState("");
+  const [robotMode, setRobotMode] =
+    useState<AgentDefinition["cloud_computer_mode"]>("user_dedicated");
+  const [capacity, setCapacity] = useState(1);
   const [existingRobot, setExistingRobot] = useState(false);
   const [robot, setRobot] = useState<RobotAccount>();
   const [pickingRobot, setPickingRobot] = useState(false);
@@ -450,6 +454,12 @@ export function AgentCreatePage() {
           draft.executor_kind === "robot" && existingRobot && !robot
             ? "请选择运行机器人"
             : "",
+        pool_capacity:
+          draft.executor_kind === "robot" &&
+          robotMode === "shared_pool" &&
+          (!Number.isInteger(capacity) || capacity < 1 || capacity > 100)
+            ? "池容量须为 1–100 的整数"
+            : "",
         name: draft.name.trim() ? "" : "请输入助手名称",
         scope_id:
           draft.scope_kind !== "platform" && !draft.scope_id
@@ -467,6 +477,11 @@ export function AgentCreatePage() {
         method: "POST",
         body: {
           ...draft,
+          cloud_computer_mode:
+            draft.executor_kind === "robot" ? robotMode : "personal",
+          ...(draft.executor_kind === "robot" && robotMode === "shared_pool"
+            ? { pool_capacity: capacity }
+            : {}),
           ...(draft.executor_kind === "robot" && existingRobot && robot
             ? { robot_user_id: robot.id }
             : {}),
@@ -484,6 +499,7 @@ export function AgentCreatePage() {
         "name",
         "description",
         "robot_user_id",
+        "pool_capacity",
         "greeting",
         "scope_id",
         "scope_kind",
@@ -609,10 +625,17 @@ export function AgentCreatePage() {
                   });
                 }}
               >
-                <option value="chat_user">对话用户 · 个人云电脑</option>
-                <option value="robot">机器人 · 助手独立云电脑池</option>
+                <option value="chat_user">对话用户 · 用户自有</option>
+                <option value="robot">机器人 · 助手云电脑</option>
               </Select>
             </Field>
+            <AssignmentFields
+              mode={draft.executor_kind === "robot" ? robotMode : "personal"}
+              capacity={capacity}
+              capacityError={errors.fields.pool_capacity}
+              setMode={setRobotMode}
+              setCapacity={setCapacity}
+            />
             <Field label="谁可以使用">
               <Select
                 value={draft.use_policy}

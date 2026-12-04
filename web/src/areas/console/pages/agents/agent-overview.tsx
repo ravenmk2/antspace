@@ -1,3 +1,4 @@
+import { cloudComputerModeNames } from "@/types/agents";
 import { Link } from "react-router";
 import {
   ArrowRight,
@@ -224,6 +225,7 @@ export function AgentOverview({ agent }: { agent: AgentDefinition }) {
           运行与调试
         </h2>
         <p className="text-sm text-muted">
+          云电脑分配模式：{cloudComputerModeNames[agent.cloud_computer_mode]}。
           {agent.agent_type === "service"
             ? agent.executor_kind === "robot"
               ? "由服务入口发起，使用机器人的资源权限和本助手的云电脑池。"

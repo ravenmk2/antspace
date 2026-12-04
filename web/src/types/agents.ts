@@ -1,6 +1,13 @@
 import type { DiagnosticDetail } from "./agent-events";
 import type { JsonObject, ModelProtocol } from "./models";
 
+export type CloudComputerMode = "personal" | "user_dedicated" | "shared_pool";
+export const cloudComputerModeNames = {
+  personal: "用户自有",
+  user_dedicated: "用户专属",
+  shared_pool: "池内共享",
+  robot_pool: "历史专用机",
+} as const;
 export type AgentExecutor = "chat_user" | "robot";
 export type UsePolicy = "scope" | "allowlist";
 export interface AgentUseGrant {
@@ -59,6 +66,7 @@ export interface AgentDefinition extends Versioned, Timestamped {
   scope_kind: AgentScope;
   scope_id: string | null;
   robot_user_id: string | null;
+  cloud_computer_mode: CloudComputerMode;
   pool_capacity: number | null;
   enabled: boolean;
   system_prompt: string;
@@ -81,6 +89,7 @@ export interface AgentCreate {
   use_policy: UsePolicy;
   scope_kind: AgentScope;
   scope_id?: string | null;
+  cloud_computer_mode?: CloudComputerMode;
   pool_capacity?: number;
   description?: string;
   greeting?: string;
@@ -99,6 +108,7 @@ export type AgentPatch = Partial<
     | "runtime_policy"
     | "use_policy"
     | "use_grants"
+    | "cloud_computer_mode"
     | "pool_capacity"
   >
 >;

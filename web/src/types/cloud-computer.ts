@@ -1,5 +1,9 @@
 import type { DiagnosticDetail } from "./agent-events";
-import type { SandboxNetworkPolicy, Versioned } from "./agents";
+import type {
+  CloudComputerMode,
+  SandboxNetworkPolicy,
+  Versioned,
+} from "./agents";
 import type { ResourceAuthentication } from "./agent-resources";
 
 export type CapabilityState = "supported" | "unsupported" | "unknown";
@@ -65,7 +69,8 @@ export interface CloudComputer extends Versioned {
   id: string;
   owner_user_id: string;
   pool_agent_id: string | null;
-  allocation_kind: "personal" | "robot_pool";
+  allocation_kind: CloudComputerMode | "robot_pool";
+  workspace_user_id: string | null;
   state: CloudState;
   backend_generation: string;
   sandbox_instance_id: string;

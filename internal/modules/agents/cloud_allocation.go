@@ -16,6 +16,24 @@ import (
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
 )
 
+const (
+	cloudPersonal   = "personal"
+	cloudDedicated  = "user_dedicated"
+	cloudSharedPool = "shared_pool"
+	cloudLegacyPool = "robot_pool"
+)
+
+func exclusiveComputer(v *CloudComputerRow) bool {
+	return v.AllocationKind == cloudSharedPool || v.AllocationKind == cloudLegacyPool
+}
+
+func workspaceUser(session *SessionRow) uint64 {
+	if session.ChatUserID != nil {
+		return *session.ChatUserID
+	}
+	return session.RunAsUserID
+}
+
 func sessionCWD(session *SessionRow) (string, error) {
 	if session == nil || session.ID == 0 {
 		return "", integrity()
@@ -65,50 +83,29 @@ func (s *CloudService) allocateSession(cr CloudRepository, st StateRepository, c
 			}
 		}
 	} else {
-		if agent.RobotUserID == nil || *agent.RobotUserID != session.RunAsUserID || agent.PoolCapacity == nil {
+		if agent.RobotUserID == nil || *agent.RobotUserID != session.RunAsUserID {
 			return nil, integrity()
 		}
-		binding, e := cr.SpecBinding(&agent.ID, true)
-		if e != nil {
-			return nil, e
-		}
-		if binding == nil || binding.PoolCapacity == nil {
+		switch agent.CloudComputerMode {
+		case cloudDedicated:
+			user := workspaceUser(session)
+			computer, e = cr.DedicatedComputer(agent.ID, user)
+			if e == nil && computer == nil {
+				computer, e = newComputer(cr, c, session.RunAsUserID, cloudDedicated, &agent.ID, &user, now)
+			}
+		case cloudSharedPool:
+			computer, e = s.sharedPoolComputer(cr, c, agent, session, now)
+		default:
 			return nil, integrity()
 		}
-		pool, e := cr.PoolComputers(agent.ID, true)
-		if e != nil {
+		if e != nil || computer == nil {
 			return nil, e
 		}
-		hasPrivateWorkspace := false
-		for i := range pool {
-			v := &pool[i]
-			if !sessionMatchesComputer(session, v) {
-				continue
-			}
-			hasPrivateWorkspace = true
-			if v.State != "ready" && v.State != "paused" && v.State != "uninitialized" {
-				continue
-			}
-			activity, e := cr.CloudActivity(v.ID)
-			if e != nil {
-				return nil, e
-			}
-			if activity.Leases == 0 && activity.Operations == 0 && activity.References == 0 && activity.Transfers == 0 && activity.Unknown == 0 {
-				computer = v
-				break
-			}
-		}
-		if computer == nil && len(pool) < *binding.PoolCapacity {
-			computer, e = newComputer(cr, c, session.RunAsUserID, "robot_pool", &agent.ID, session.ChatUserID, now)
-			if e != nil {
-				return nil, e
-			}
-		}
-		if computer == nil {
-			if session.ChatUserID != nil && !hasPrivateWorkspace {
-				return nil, httpx.E(409, "ROBOT_WORKSPACE_CAPACITY", "机器人云电脑池已分配给其他对话用户，请联系管理员调整容量")
-			}
+		if computer.State == "deleting" {
 			return nil, nil
+		}
+		if !sessionMatchesComputer(session, computer) {
+			return nil, integrity()
 		}
 	}
 	if session.CloudComputerID == nil {
@@ -124,6 +121,36 @@ func (s *CloudService) allocateSession(cr CloudRepository, st StateRepository, c
 	}
 	return computer, nil
 }
+func (s *CloudService) sharedPoolComputer(cr CloudRepository, c *SandboxConnection, agent *Definition, session *SessionRow, now time.Time) (*CloudComputerRow, error) {
+	if agent.PoolCapacity == nil {
+		return nil, integrity()
+	}
+	pool, err := cr.PoolComputers(agent.ID, true)
+	if err != nil {
+		return nil, err
+	}
+	for i := range pool {
+		v := &pool[i]
+		if !sessionMatchesComputer(session, v) {
+			return nil, integrity()
+		}
+		if v.State != "ready" && v.State != "paused" && v.State != "uninitialized" {
+			continue
+		}
+		activity, err := cr.CloudActivity(v.ID)
+		if err != nil {
+			return nil, err
+		}
+		if activity.Leases == 0 && activity.Operations == 0 && activity.References == 0 && activity.Transfers == 0 && activity.Unknown == 0 {
+			return v, nil
+		}
+	}
+	if len(pool) >= *agent.PoolCapacity {
+		return nil, nil
+	}
+	return newComputer(cr, c, session.RunAsUserID, cloudSharedPool, &agent.ID, nil, now)
+}
+
 func (s *CloudService) requiresEnvironment(ctx context.Context, tx identity.Tx, r Repository, agentID uint64) (bool, error) {
 	tools, e := r.ToolBindings(agentID, false)
 	if e != nil {
@@ -196,14 +223,14 @@ func (s *CloudService) prepareCloudAdmission(ctx context.Context, tx identity.Tx
 	if e != nil {
 		return nil, false, e
 	}
-	if agent.ExecutorKind == "robot" && (activity.Leases > 0 || activity.References > 0 || activity.Transfers > 0 || activity.Unknown > 0) {
+	if exclusiveComputer(v) && (activity.Leases > 0 || activity.References > 0 || activity.Transfers > 0 || activity.Unknown > 0) {
 		return v, false, nil
 	}
 	lifecycle, e := cr.ActiveCloudOperation(v.ID)
 	if e != nil {
 		return v, false, e
 	}
-	if lifecycle != nil || v.State == "provisioning" || agent.ExecutorKind == "robot" && activity.Operations > 0 {
+	if lifecycle != nil || v.State == "provisioning" || exclusiveComputer(v) && activity.Operations > 0 {
 		return v, false, nil
 	}
 	if v.State == "unavailable" {
@@ -254,6 +281,9 @@ func (s *CloudService) prepareCloudAdmission(ctx context.Context, tx identity.Tx
 		return v, false, e
 	}
 	for _, lease := range leases {
+		if lease.Mode == "exclusive" {
+			return v, false, nil
+		}
 		frozen, e := st.RunContext(lease.RootRunID)
 		if e != nil {
 			return v, false, e
@@ -278,13 +308,13 @@ func (s *CloudService) prepareCloudAdmission(ctx context.Context, tx identity.Tx
 	_, e = s.queueCloudOperation(cr, c, v, kind, "system", "system", nil, nil, now)
 	return v, false, e
 }
-func (s *CloudService) createCloudLease(tx identity.Tx, computer *CloudComputerRow, agent *Definition, root *RunRow, cwd string) (*agentcore.BindingRef, error) {
+func (s *CloudService) createCloudLease(tx identity.Tx, computer *CloudComputerRow, root *RunRow, cwd string) (*agentcore.BindingRef, error) {
 	cr, e := CloudStateFor(tx)
 	if e != nil {
 		return nil, e
 	}
 	mode := "shared"
-	if agent.ExecutorKind == "robot" {
+	if exclusiveComputer(computer) {
 		mode = "exclusive"
 	}
 	st, e := StateFor(tx)

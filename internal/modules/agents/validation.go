@@ -200,11 +200,24 @@ func validateDefinition(v *Definition) error {
 	if v.ExecutorKind != "robot" && v.ExecutorKind != "chat_user" {
 		return httpx.Invalid("executor_kind", "invalid_identity")
 	}
-	if v.ExecutorKind == "chat_user" && v.PoolCapacity != nil {
-		return httpx.Invalid("pool_capacity", "robot_executor_required")
+	switch v.CloudComputerMode {
+	case cloudPersonal:
+		if v.ExecutorKind != "chat_user" {
+			return httpx.Invalid("cloud_computer_mode", "chat_user_required")
+		}
+	case cloudDedicated, cloudSharedPool:
+		if v.ExecutorKind != "robot" {
+			return httpx.Invalid("cloud_computer_mode", "robot_executor_required")
+		}
+	default:
+		return httpx.Invalid("cloud_computer_mode", "unsupported")
 	}
-	if v.ExecutorKind == "robot" && (v.PoolCapacity == nil || *v.PoolCapacity < 1 || *v.PoolCapacity > 100) {
-		return httpx.Invalid("pool_capacity", "invalid_range")
+	if v.CloudComputerMode == cloudSharedPool {
+		if v.PoolCapacity == nil || *v.PoolCapacity < 1 || *v.PoolCapacity > 100 {
+			return httpx.Invalid("pool_capacity", "invalid_range")
+		}
+	} else if v.PoolCapacity != nil {
+		return httpx.Invalid("pool_capacity", "shared_pool_required")
 	}
 	if e := validatePolicy(v.RuntimePolicy); e != nil {
 		return e

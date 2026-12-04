@@ -32,6 +32,7 @@ export const computer: CloudComputer = {
   owner_user_id: "4",
   pool_agent_id: null,
   allocation_kind: "personal",
+  workspace_user_id: null,
   state: "ready",
   backend_generation: "1",
   sandbox_instance_id: "1",

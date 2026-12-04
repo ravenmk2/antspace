@@ -1,3 +1,4 @@
+import { cloudComputerModeNames } from "@/types/agents";
 import { StatusBadge, ErrorNotice } from "@/components/feedback";
 import { DescriptionList } from "@/components/layout";
 import type { CloudComputer, CloudState } from "@/types/cloud-computer";
@@ -51,11 +52,18 @@ export function ComputerFacts({
                 {
                   label: "归属",
                   value:
-                    computer.allocation_kind === "robot_pool"
+                    computer.allocation_kind !== "personal"
                       ? `机器人 ${computer.owner_user_id}`
                       : `真人用户 ${computer.owner_user_id}`,
                 },
               ]
+            : []),
+          {
+            label: "分配模式",
+            value: cloudComputerModeNames[computer.allocation_kind],
+          },
+          ...(admin && computer.workspace_user_id
+            ? [{ label: "工作区用户", value: computer.workspace_user_id }]
             : []),
           { label: "实际镜像", value: env?.image || "尚未创建运行环境" },
           {

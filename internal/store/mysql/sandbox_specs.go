@@ -53,7 +53,7 @@ func (t *agentsTx) SpecReferences(id uint64) ([]a.SpecReference, error) {
 	return rows, err
 }
 func (t *agentsTx) SpecBinding(agent *uint64, lock bool) (*a.SpecBinding, error) {
-	q := "SELECT id,agent_id,pool_capacity,spec_id,row_version FROM cloud_computer_spec_binding WHERE owner_key=COALESCE(?,0)"
+	q := "SELECT id,agent_id,cloud_computer_mode,pool_capacity,spec_id,row_version FROM cloud_computer_spec_binding WHERE owner_key=COALESCE(?,0)"
 	if lock {
 		q += " FOR UPDATE"
 	}
@@ -64,12 +64,12 @@ func (t *agentsTx) SpecBinding(agent *uint64, lock bool) (*a.SpecBinding, error)
 	}
 	return &b, err
 }
-func (t *agentsTx) InsertSpecBinding(agent, spec *uint64, capacity *int, user uint64) error {
-	_, err := t.tx.ExecContext(t.ctx, "INSERT INTO cloud_computer_spec_binding(agent_id,spec_id,pool_capacity,row_version,updated_by_user_id,created_at,updated_at) VALUES(?,?,?,1,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))", agent, spec, capacity, user)
+func (t *agentsTx) InsertSpecBinding(agent, spec *uint64, mode string, capacity *int, user uint64) error {
+	_, err := t.tx.ExecContext(t.ctx, "INSERT INTO cloud_computer_spec_binding(agent_id,spec_id,cloud_computer_mode,pool_capacity,row_version,updated_by_user_id,created_at,updated_at) VALUES(?,?,?,?,1,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))", agent, spec, mode, capacity, user)
 	return err
 }
 func (t *agentsTx) UpdateSpecBinding(b *a.SpecBinding, user uint64) error {
-	_, err := t.tx.ExecContext(t.ctx, "UPDATE cloud_computer_spec_binding SET spec_id=?,pool_capacity=?,row_version=?,updated_by_user_id=?,updated_at=UTC_TIMESTAMP(3) WHERE id=?", b.SpecID, b.PoolCapacity, b.RowVersion, user, b.ID)
+	_, err := t.tx.ExecContext(t.ctx, "UPDATE cloud_computer_spec_binding SET spec_id=?,cloud_computer_mode=?,pool_capacity=?,row_version=?,updated_by_user_id=?,updated_at=UTC_TIMESTAMP(3) WHERE id=?", b.SpecID, b.CloudComputerMode, b.PoolCapacity, b.RowVersion, user, b.ID)
 	return err
 }
 func specNameError(err error) error {

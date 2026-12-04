@@ -248,6 +248,77 @@ func cloudLifecycleIntegration(t *testing.T, f *agentIntegrationFixture) {
 			t.Fatal("rebuild may not substitute an empty volume")
 		}
 	})
+	t.Run("dedicated_parallel_and_mode_switch", func(t *testing.T) {
+		agent := sandboxRobotChatAgent(t, f, "dedicated")
+		setMode := func(mode string) {
+			t.Helper()
+			def, err := host.GetDefinition(ctx, f.AdminToken, agent.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = host.PatchDefinition(ctx, f.AdminToken, agent.ID, def.Tag, a.DefinitionPatch{CloudComputerMode: a.Field[string]{Set: true, Value: mode}})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		setMode("user_dedicated")
+		one := runtimeSession(t, f, agent.ID).Configuration.ID
+		two := runtimeSession(t, f, agent.ID).Configuration.ID
+		// Concurrent first admissions must agree on the same durable computer.
+		results := make(chan error, 2)
+		for _, id := range []uint64{one, two} {
+			go func() { _, err := svc.PrepareSessionWorkspace(ctx, f.AdminToken, id); results <- err }()
+		}
+		for range 2 {
+			if err := <-results; err != nil {
+				t.Fatal(err)
+			}
+		}
+		first := runtimeClaim(t, f, one, "first dedicated session")
+		second := runtimeClaim(t, f, two, "second dedicated session")
+		id := first.Binding.ComputerID
+		if second.Binding.ComputerID != id || first.Binding.ID == second.Binding.ID || readComputer(id).ActiveLeases != 2 {
+			t.Fatal("dedicated sessions did not run concurrently on one computer")
+		}
+		finish(first)
+		finish(second)
+		user, token := favoriteTestUser(t, f, "cloud_mode_member")
+		prepare := func() core.ID {
+			t.Helper()
+			r, err := host.CreateSession(ctx, token, cryptox.ID(), a.SessionCreate{AgentID: strconv.FormatUint(agent.ID, 10)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			session := r.Data.(a.SessionDetail).Configuration.ID
+			if _, err = svc.PrepareSessionWorkspace(ctx, token, session); err != nil {
+				t.Fatal(err)
+			}
+			var computer core.ID
+			if err = f.Store.db.GetContext(ctx, &computer, "SELECT cloud_computer_id FROM agent_session WHERE id=?", session); err != nil {
+				t.Fatal(err)
+			}
+			return computer
+		}
+		other := prepare()
+		machine := readComputer(other)
+		if other == id || machine.WorkspaceUserID == nil || *machine.WorkspaceUserID != user.ID {
+			t.Fatal("second user reused private computer")
+		}
+		setMode("shared_pool")
+		fresh := runtimeClaim(t, f, runtimeSession(t, f, agent.ID).Configuration.ID, "new shared session")
+		if fresh.Binding.ComputerID == id || readComputer(fresh.Binding.ComputerID).AllocationKind != "shared_pool" {
+			t.Fatal("dedicated computer exposed to pool")
+		}
+		finish(fresh)
+		if prepare() != fresh.Binding.ComputerID {
+			t.Fatal("shared pool did not reuse idle computer across users")
+		}
+		continued := runtimeClaim(t, f, one, "continue on original volume")
+		if continued.Binding.ComputerID != id {
+			t.Fatal("mode change moved bound session")
+		}
+		finish(continued)
+	})
 	t.Run("robot_pool_and_session_affinity", func(t *testing.T) {
 		agent := sandboxRobotChatAgent(t, f, "pool")
 		oneSession := runtimeSession(t, f, agent.ID).Configuration.ID
