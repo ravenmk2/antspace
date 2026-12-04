@@ -261,10 +261,26 @@ func (s *Store) schemaReady(ctx context.Context, target int64) error {
 		return err
 	}
 	var tables int
-	if err = s.db.GetContext(ctx, &tables, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' AND TABLE_NAME IN ('user','user_password','avatar_file','session','system_setting','system_instance','audit_event','activity','icon_file','project','team','project_member','team_member','project_team','role','role_binding','user_sidebar_preference','user_project_shortcut','user_team_shortcut','service_connection','service_connection_grant','service_connection_gitlab','credential','remote_host','remote_host_key','credential_preference','project_repository','project_repository_label','project_repository_label_binding','email_profile','email_sender_name','email_template','email_send_log','sms_profile','sms_template','sms_send_log','dingtalk_robot','dingtalk_app','dingtalk_app_bot','dingtalk_app_group','dingtalk_app_session','dingtalk_app_inbox','dingtalk_app_inbox_attachment','dingtalk_app_reply')"); err != nil {
+	if err = s.db.GetContext(ctx, &tables, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' AND TABLE_NAME IN ('user','user_password','avatar_file','session','system_setting','system_instance','audit_event','activity','icon_file','project','team','project_member','team_member','project_team','role','role_binding','user_sidebar_preference','user_project_shortcut','user_team_shortcut','service_connection','service_connection_grant','service_connection_gitlab','credential','remote_host','remote_host_key','credential_preference','project_repository','project_repository_label','project_repository_label_binding','email_profile','email_sender_name','email_template','email_send_log','sms_profile','sms_template','sms_send_log','dingtalk_robot','dingtalk_app','dingtalk_app_bot','dingtalk_app_group','dingtalk_app_session','dingtalk_app_inbox','dingtalk_app_inbox_attachment','dingtalk_app_reply','user_identification_code','dingtalk_corp_staff')"); err != nil {
 		return err
 	}
-	if tables != 44 {
+	if tables != 46 {
+		return install.ErrIncompleteSchema
+	}
+	var bindingIndexes int
+	if err = s.db.GetContext(ctx, &bindingIndexes, `SELECT COUNT(*) FROM (
+        SELECT table_name,index_name,GROUP_CONCAT(column_name ORDER BY seq_in_index) fields
+        FROM information_schema.statistics WHERE table_schema=DATABASE() AND non_unique=0
+          AND table_name IN ('user_identification_code','dingtalk_corp_staff','dingtalk_app_session')
+        GROUP BY table_name,index_name
+    ) idx WHERE (table_name,index_name,fields) IN (
+        ('user_identification_code','PRIMARY','user_id'),('user_identification_code','uq_user_identification_hash','code_hash'),
+        ('dingtalk_corp_staff','uq_corp_staff','corp_id,staff_id'),('dingtalk_corp_staff','uq_user_corp','user_id,corp_id'),
+        ('dingtalk_app_session','uq_app_session_route','app_id,binding_version,chat_type,conversation_id,sender_staff_id,route_version,staff_binding_id')
+    )`); err != nil {
+		return err
+	}
+	if bindingIndexes != 5 {
 		return install.ErrIncompleteSchema
 	}
 	var publishIndex string

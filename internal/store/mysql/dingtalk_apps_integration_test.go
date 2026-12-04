@@ -22,6 +22,7 @@ import (
 	"github.com/ravenmk2/antspace/internal/modelcore"
 	a "github.com/ravenmk2/antspace/internal/modules/agents"
 	"github.com/ravenmk2/antspace/internal/modules/dingapps"
+	"github.com/ravenmk2/antspace/internal/modules/identity"
 	m "github.com/ravenmk2/antspace/internal/modules/models"
 	"github.com/ravenmk2/antspace/internal/platform/cryptox"
 )
@@ -33,7 +34,7 @@ func init() {
 	}{"dingtalk_apps", dingAppsRoundTrip})
 }
 func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
-	ctx, cancel := context.WithTimeout(f.Context, 80*time.Second)
+	ctx, cancel := context.WithTimeout(f.Context, 120*time.Second)
 	defer cancel()
 	created, e := f.Agents.CreateDefinition(ctx, f.AdminToken, cryptox.ID(), a.DefinitionCreate{Code: "stream_helper", Name: "Stream helper", Mode: "service", ScopeKind: "platform"})
 	if e != nil {
@@ -175,6 +176,76 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 			t.Fatal("no notice", body)
 		}
 	}
+	// Binding is a bot command even before a direct assistant is selected.
+	chat = "1"
+	member, memberToken := favoriteTestUser(t, f, "ding_bound_member")
+	f.Identity.IdentificationHash = func(code string) ([]byte, error) { return cryptox.Digest(code), nil }
+	directNotice := func(fragment string) {
+		t.Helper()
+		select {
+		case m := <-sent:
+			if fmt.Sprint(m["userIds"]) != "[employee]" || !strings.Contains(fmt.Sprint(m["msgParam"]), fragment) {
+				t.Fatalf("unexpected direct notice, wanted %q", fragment)
+			}
+		case <-ctx.Done():
+			t.Fatal("no direct notice", fragment)
+		}
+	}
+	emit("no-direct-agent", "hello")
+	directNotice("尚未绑定 助手测试")
+	issue := func() string {
+		t.Helper()
+		c, _, err := f.Identity.RefreshIdentification(ctx, memberToken, identity.DingTalkBindingPurpose)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Code
+	}
+	expired := issue()
+	if _, err := f.Store.db.ExecContext(ctx, "UPDATE user_identification_code SET expires_at=UTC_TIMESTAMP(3)-INTERVAL 1 SECOND WHERE user_id=?", member.ID); err != nil {
+		t.Fatal(err)
+	}
+	emit("expired-code", "/绑定 "+expired)
+	directNotice("已过期")
+	oldCode, code := issue(), issue()
+	emit("stale-code", "/bind "+oldCode)
+	directNotice("已过期")
+	chat = "2"
+	emit("code-in-group", "/绑定 "+code)
+	expectNotice("请刷新识别码，再私聊机器人完成绑定。")
+	chat = "1"
+	emit("bind-member", "/绑定 "+code)
+	emit("bind-member", "/绑定 "+code)
+	directNotice("已绑定 助手测试")
+	// A second application can see the corporate binding without having a direct assistant.
+	peer := dingapps.Write{Name: "Peer bot", Client: "peer-client", Corp: w.Corp, Secret: "peer-secret", Robot: w.Robot, Enabled: true, Mode: w.Mode}
+	if _, _, err := s.Admin(ctx, f.AdminToken, scope, 0, 0, &peer, nil); err != nil {
+		t.Fatal(err)
+	}
+	originalSocket := ws
+	select {
+	case ws = <-sockets:
+	case <-ctx.Done():
+		t.Fatal("peer stream unavailable")
+	}
+	defer func(c *websocket.Conn) { _ = c.Close() }(ws)
+	emit("peer-status", "/bind")
+	directNotice("已绑定 助手测试")
+	ws = originalSocket
+	emit("used-code", "/bind "+code)
+	directNotice("已过期")
+	list, _, err := s.MyBindings(ctx, memberToken)
+	if err != nil || len(list) != 1 || list[0].Staff != "employee" || list[0].Corp != "corp" {
+		t.Fatal("enterprise binding", err)
+	}
+	var leaked bool
+	if err = f.Store.db.GetContext(ctx, &leaked, "SELECT EXISTS(SELECT 1 FROM dingtalk_app_inbox WHERE msg_id IN ('bind-member','code-in-group') AND (body_text IS NOT NULL OR session_mapping_id IS NOT NULL))"); err != nil || leaked {
+		t.Fatal("binding command entered a conversation", err)
+	}
+	if _, err = s.Unbind(ctx, memberToken, list[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	chat = "2"
 	emit("unauthorized", "<image>")
 	expectNotice("本群未绑定助手")
 	v, _, e = s.Admin(ctx, f.AdminToken, scope, id, 0, nil, nil)
@@ -435,10 +506,84 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 		t.Fatal(e)
 	}
 	emit("vision-reset", "/new")
+	directNotice("已开始新会话")
 	emit("vision-image", "<image>")
 	_, visionInput := input("vision-image")
 	if e = f.Store.db.GetContext(ctx, &ready, "SELECT EXISTS(SELECT 1 FROM agent_attachment WHERE bound_input_id=? AND state='bound')", visionInput); e != nil || !ready {
 		t.Fatal("image binding", e)
+	}
+
+	// Both delivery modes use the same binding, but have separate conversations.
+	service, err := f.Agents.CreateDefinition(ctx, f.AdminToken, cryptox.ID(), a.DefinitionCreate{Code: "stream_personal", Name: "Personal", Mode: "service", ExecutorKind: "chat_user", ScopeKind: "platform"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	personal := service.Data.(*a.Definition)
+	enableChatTestAgent(t, f, personal)
+	v, _, err = s.Admin(ctx, f.AdminToken, scope, id, 0, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Version = v.Apps[0].Version
+	w.Agent = &personal.ID
+	if _, _, err = s.Admin(ctx, f.AdminToken, scope, id, 0, &w, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range v.Groups {
+		if item.ID == g.ID {
+			settings.Version = item.Version
+		}
+	}
+	settings.Enabled = true
+	settings.Agent = &personal.ID
+	if _, _, err = s.Admin(ctx, f.AdminToken, scope, id, g.ID, nil, &settings); err != nil {
+		t.Fatal(err)
+	}
+	emit("direct-needs-bind", "first")
+	directNotice("尚未绑定")
+	emit("bind-personal", "/bind "+issue())
+	directNotice("已绑定")
+	emit("personal-direct", "hello")
+	personalDirect, _ := input("personal-direct")
+	chat = "2"
+	conversation = "cid-test"
+	emit("personal-group", "hello")
+	groupSession, _ := input("personal-group")
+	var correct int
+	if err = f.Store.db.GetContext(ctx, &correct, "SELECT COUNT(*) FROM agent_session WHERE id IN (?,?) AND executor_kind='chat_user' AND chat_user_id=? AND run_as_user_id=?", personalDirect, groupSession, member.ID, member.ID); err != nil || correct != 2 {
+		t.Fatal("incorrect chat principal", err)
+	}
+	list, _, err = s.MyBindings(ctx, memberToken)
+	if err != nil || len(list) != 1 {
+		t.Fatal(err)
+	}
+	if _, err = s.Unbind(ctx, memberToken, list[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	err = f.Store.Transact(ctx, func(tx identity.Tx) error {
+		repo, e := a.RepositoryFor(tx)
+		if e != nil {
+			return e
+		}
+		active, e := repo.ChannelStaffActive(groupSession, member.ID)
+		if active {
+			t.Fatal("revoked queue can start a personal run")
+		}
+		return e
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	emit("group-needs-bind", "hello")
+	expectNotice("请先私聊同企业的机器人，发送 /绑定 查看绑定方法。")
+	chat = "1"
+	emit("rebind-personal", "/bind "+issue())
+	directNotice("已绑定")
+	chat = "2"
+	emit("rebound-group", "hello")
+	again, _ := input("rebound-group")
+	if again == groupSession {
+		t.Fatal("rebound employee resumed revoked session")
 	}
 
 }

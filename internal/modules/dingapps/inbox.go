@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jmoiron/sqlx"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
+	"github.com/ravenmk2/antspace/internal/modules/settings"
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
 )
 
@@ -48,6 +50,7 @@ type route struct {
 	Idle       *time.Time `db:"idle_since_at"`
 }
 type incoming struct {
+	ChatUser     uint64 `db:"chat_user"`
 	Agent        uint64
 	ID           uint64
 	App          uint64 `db:"app_id"`
@@ -65,15 +68,15 @@ type incoming struct {
 	Mode         string `db:"image_input_mode"`
 }
 
-const inboxSelect = "SELECT id,COALESCE(agent_id,0) agent,app_id,chat_type,conversation_id,sender_staff_id,binding_version,route_version,COALESCE(session_mapping_id,0) mapping,COALESCE(session_generation,0) generation,COALESCE(agent_session_id,0) session,COALESCE(agent_input_id,0) input,COALESCE(body_text,'') body,status,image_input_mode FROM dingtalk_app_inbox"
+const inboxSelect = "SELECT COALESCE((SELECT cs.user_id FROM dingtalk_app_session ds JOIN dingtalk_corp_staff cs ON cs.id=ds.staff_binding_id WHERE ds.id=dingtalk_app_inbox.session_mapping_id),0) chat_user,id,COALESCE(agent_id,0) agent,app_id,chat_type,conversation_id,sender_staff_id,binding_version,route_version,COALESCE(session_mapping_id,0) mapping,COALESCE(session_generation,0) generation,COALESCE(agent_session_id,0) session,COALESCE(agent_input_id,0) input,COALESCE(body_text,'') body,status,image_input_mode FROM dingtalk_app_inbox"
 
-func verifyRoute(ctx context.Context, q *sqlx.Tx, b bot, i incoming) error {
+func verifyRoute(ctx context.Context, tx identity.Tx, q *sqlx.Tx, b bot, i incoming) error {
 	if !b.Enabled || b.Binding != i.Binding {
 		return revoked()
 	}
-	// Registration and unbound-group replies belong to the bot and have no assistant session.
+	// Bot commands and admission notices have no assistant session.
 	if i.Mapping == 0 {
-		if i.Chat == "group" && i.Agent == 0 && i.Status == "replying" {
+		if i.Agent == 0 && i.Status == "replying" {
 			return nil
 		}
 		return revoked()
@@ -85,19 +88,35 @@ func verifyRoute(ctx context.Context, q *sqlx.Tx, b bot, i incoming) error {
 	if !settings.Enabled || settings.Agent != i.Agent || settings.Version != i.RouteVersion {
 		return revoked()
 	}
-	active, err := availableAgent(ctx, q, Scope{Kind: b.Scope, ID: b.ScopeID}, i.Agent, true)
+	kind, err := availableExecutor(ctx, q, Scope{Kind: b.Scope, ID: b.ScopeID}, i.Agent, true)
 	if err != nil {
 		return err
 	}
-	if !active {
+	if kind == "" {
 		return revoked()
 	}
-	var gen uint64
-	if err = q.GetContext(ctx, &gen, "SELECT session_generation FROM dingtalk_app_session WHERE id=? AND app_id=? FOR UPDATE", i.Mapping, b.ID); err != nil {
+	var gen, bindingID uint64
+	if err = q.QueryRowxContext(ctx, "SELECT session_generation,staff_binding_id FROM dingtalk_app_session WHERE id=? AND app_id=? FOR UPDATE", i.Mapping, b.ID).Scan(&gen, &bindingID); err != nil {
 		return err
 	}
-	if gen != i.Generation {
+	if gen != i.Generation || (kind == "chat_user") != (bindingID != 0) {
 		return revoked()
+	}
+	if bindingID != 0 {
+		bound, err := staffBinding(ctx, q, b.Corp, i.Sender)
+		if err != nil {
+			return err
+		}
+		if bound.ID != bindingID || bound.User != i.ChatUser {
+			return revoked()
+		}
+		allowed, err := staffMayUse(tx, i.Agent, bound.User)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return revoked()
+		}
 	}
 	return nil
 }
@@ -133,7 +152,7 @@ func registerConversation(ctx context.Context, q *sqlx.Tx, b bot, m message, exi
 }
 
 func (s *Service) receive(ctx context.Context, held bot, m message) error {
-	return s.work(ctx, func(_ identity.Tx, q *sqlx.Tx) error {
+	return s.work(ctx, func(tx identity.Tx, q *sqlx.Tx) error {
 		b, e := lockBot(ctx, q, held.ID)
 		if e != nil {
 			return e
@@ -169,6 +188,14 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 		var text *string
 		var agent *uint64
 		switch {
+		case action.Name == "bind":
+			action.Notice, e = s.bindingCommand(ctx, tx, q, b, m, action)
+			if e != nil {
+				return e
+			}
+			if chat == "direct" && action.Code != "" {
+				action.Name = "bind_attempt"
+			}
 		case chat == "group" && action.Name == "register":
 			if action.Notice == "" {
 				action.Notice, e = registerConversation(ctx, q, b, m, cfg.Version != 0)
@@ -178,6 +205,15 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 			}
 		case chat == "group" && cfg.Agent == 0:
 			action = commandAction{Notice: "本群未绑定助手"}
+		case chat == "direct" && cfg.Agent == 0:
+			bound, err := staffBinding(ctx, q, b.Corp, m.SenderStaffID)
+			if err != nil {
+				return err
+			}
+			action = commandAction{Notice: bindingStatus(bound)}
+			if bound.ID != 0 {
+				action.Notice += " 当前机器人尚未配置单聊助手。"
+			}
 		case !cfg.Enabled:
 			status = "ignored"
 			action = commandAction{}
@@ -185,7 +221,39 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 			if action.Name == "register" {
 				action.Notice = "请在群聊中发送 /登记群 或 /register。"
 			}
-			r, err := currentRoute(ctx, q, b, chat, m, cfg, action.ResetSession)
+			var bindingID uint64
+			kind, err := availableExecutor(ctx, q, Scope{Kind: b.Scope, ID: b.ScopeID}, cfg.Agent, true)
+			if err != nil {
+				return err
+			}
+			if kind == "" {
+				action = commandAction{Notice: "当前助手不可用。"}
+				break
+			}
+			if kind == "chat_user" {
+				bound, err := staffBinding(ctx, q, b.Corp, m.SenderStaffID)
+				if err != nil {
+					return err
+				}
+				if bound.ID == 0 {
+					notice := bindingHelp
+					if chat == "group" {
+						notice = groupBindingHelp
+					}
+					action = commandAction{Notice: notice}
+					break
+				}
+				allowed, err := staffMayUse(tx, cfg.Agent, bound.User)
+				if err != nil {
+					return err
+				}
+				if !allowed {
+					action = commandAction{Notice: "当前账号无法使用此助手。"}
+					break
+				}
+				bindingID = bound.ID
+			}
+			r, err := currentRoute(ctx, q, b, chat, m, cfg, bindingID, action.ResetSession)
 			if err != nil {
 				return err
 			}
@@ -202,7 +270,7 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 			return e
 		}
 		if action.Notice != "" {
-			return queueReply(ctx, q, uint64(id), "notice", action.Notice, nil)
+			return queueReply(ctx, tx, q, uint64(id), "notice", action.Notice, nil)
 		}
 		for n, code := range pics {
 			sealed, e := s.Cipher(fmt.Sprintf("dingtalk/app/%d/message/%d/%d", b.ID, id, n), code, true)
@@ -217,12 +285,12 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 		return nil
 	})
 }
-func currentRoute(ctx context.Context, q *sqlx.Tx, b bot, chat string, m message, cfg conversationConfig, reset bool) (route, error) {
+func currentRoute(ctx context.Context, q *sqlx.Tx, b bot, chat string, m message, cfg conversationConfig, bindingID uint64, reset bool) (route, error) {
 	var r route
-	args := []any{b.ID, b.Binding, chat, m.ConversationID, m.SenderStaffID, cfg.Version}
-	e := q.GetContext(ctx, &r, "SELECT id,session_generation,agent_session_id,idle_since_at FROM dingtalk_app_session WHERE app_id=? AND binding_version=? AND chat_type=? AND conversation_id=? AND sender_staff_id=? AND route_version=? FOR UPDATE", args...)
+	args := []any{b.ID, b.Binding, chat, m.ConversationID, m.SenderStaffID, cfg.Version, bindingID}
+	e := q.GetContext(ctx, &r, "SELECT id,session_generation,agent_session_id,idle_since_at FROM dingtalk_app_session WHERE app_id=? AND binding_version=? AND chat_type=? AND conversation_id=? AND sender_staff_id=? AND route_version=? AND staff_binding_id=? FOR UPDATE", args...)
 	if errors.Is(e, sql.ErrNoRows) {
-		res, e := q.ExecContext(ctx, "INSERT INTO dingtalk_app_session(app_id,binding_version,chat_type,conversation_id,sender_staff_id,route_version) VALUES(?,?,?,?,?,?)", args...)
+		res, e := q.ExecContext(ctx, "INSERT INTO dingtalk_app_session(app_id,binding_version,chat_type,conversation_id,sender_staff_id,route_version,staff_binding_id) VALUES(?,?,?,?,?,?,?)", args...)
 		if e != nil {
 			return r, e
 		}
@@ -239,7 +307,18 @@ func currentRoute(ctx context.Context, q *sqlx.Tx, b bot, chat string, m message
 	_, e = q.ExecContext(ctx, "UPDATE dingtalk_app_session SET idle_since_at=NULL,session_generation=?,agent_session_id=? WHERE id=?", r.Generation, r.Session, r.ID)
 	return r, e
 }
-func queueReply(ctx context.Context, q *sqlx.Tx, id uint64, kind, body string, event *uint64) error {
+func queueReply(ctx context.Context, tx identity.Tx, q *sqlx.Tx, id uint64, kind, body string, event *uint64) error {
+	if strings.Contains(body, "AntSpace") {
+		entries, err := tx.Settings(false)
+		if err != nil {
+			return err
+		}
+		snapshot, err := settings.Parse(entries)
+		if err != nil {
+			return err
+		}
+		body = strings.ReplaceAll(body, "AntSpace", snapshot.Values.Name)
+	}
 	// Limit UTF-8 bytes per send and preserve rune boundaries.
 	start, n := 0, 1
 	insert := func(part string) error {

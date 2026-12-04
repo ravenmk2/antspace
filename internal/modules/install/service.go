@@ -692,6 +692,17 @@ func (s *Service) SMSETag(value string) string {
 }
 
 // DingTalkSecret isolates this module's encrypted authentication material.
+func (s *Service) IdentificationHash(code string) ([]byte, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.state != Ready || len(s.key) != 32 {
+		return nil, errors.New("installation is not ready")
+	}
+	mac := hmac.New(sha256.New, cryptox.Derive(s.key, "user-identification-code"))
+	mac.Write([]byte(code))
+	return mac.Sum(nil), nil
+}
+
 func (s *Service) DingTalkSecret(purpose, value string, seal bool) (string, error) {
 	if !strings.HasPrefix(purpose, "dingtalk/") {
 		return "", errors.New("invalid secret purpose")

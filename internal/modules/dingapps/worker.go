@@ -201,7 +201,7 @@ func (s *Service) step(ctx context.Context, b bot, log *slog.Logger) (bool, erro
 			if e = q.GetContext(ctx, &i, inboxSelect+" WHERE id=? FOR UPDATE", reply.Inbox); e != nil {
 				return e
 			}
-			if e = verifyRoute(ctx, q, fresh, i); e != nil {
+			if e = verifyRoute(ctx, tx, q, fresh, i); e != nil {
 				return discardRevoked(ctx, q, i, e)
 			}
 			reply.Token = cryptox.ID()
@@ -229,7 +229,7 @@ func (s *Service) step(ctx context.Context, b bot, log *slog.Logger) (bool, erro
 		if e != nil {
 			return e
 		}
-		if e = verifyRoute(ctx, q, fresh, i); e != nil {
+		if e = verifyRoute(ctx, tx, q, fresh, i); e != nil {
 			return discardRevoked(ctx, q, i, e)
 		}
 		if i.Status == "replying" {
@@ -245,7 +245,7 @@ func (s *Service) step(ctx context.Context, b bot, log *slog.Logger) (bool, erro
 				return e
 			}
 			if event != 0 {
-				return queueReply(ctx, q, i.ID, "answer", body, &event)
+				return queueReply(ctx, tx, q, i.ID, "answer", body, &event)
 			}
 			return delay(ctx, q, i.ID)
 		}
@@ -254,7 +254,7 @@ func (s *Service) step(ctx context.Context, b bot, log *slog.Logger) (bool, erro
 		if e != nil {
 			return e
 		}
-		v, e := s.Agents.ChannelSession(tx, i.Agent, sid, b.ID)
+		v, e := s.Agents.ChannelSession(tx, i.Agent, sid, b.ID, i.ChatUser)
 		if e != nil {
 			return e
 		}
@@ -342,7 +342,7 @@ func discardRevoked(ctx context.Context, q *sqlx.Tx, i incoming, e error) error 
 	return finish(ctx, q, i, "skipped")
 }
 func (s *Service) failure(ctx context.Context, b bot, i incoming, code, noticeCode string, partID uint64) error {
-	return s.work(ctx, func(_ identity.Tx, q *sqlx.Tx) error {
+	return s.work(ctx, func(tx identity.Tx, q *sqlx.Tx) error {
 		fresh, e := lockBot(ctx, q, b.ID)
 		if e != nil {
 			return e
@@ -350,7 +350,7 @@ func (s *Service) failure(ctx context.Context, b bot, i incoming, code, noticeCo
 		if fresh.Token != b.Token {
 			return revoked()
 		}
-		if e = verifyRoute(ctx, q, fresh, i); e != nil {
+		if e = verifyRoute(ctx, tx, q, fresh, i); e != nil {
 			return discardRevoked(ctx, q, i, e)
 		}
 		var state string
@@ -378,7 +378,7 @@ func (s *Service) failure(ctx context.Context, b bot, i incoming, code, noticeCo
 				body = "图片导入失败，请重新发送。"
 			}
 		}
-		return queueReply(ctx, q, i.ID, "notice", body, nil)
+		return queueReply(ctx, tx, q, i.ID, "notice", body, nil)
 	})
 }
 
@@ -410,9 +410,9 @@ func (s *Service) importImage(ctx context.Context, b bot, i incoming, p imagePar
 		if fresh.Token != b.Token {
 			return revoked()
 		}
-		return verifyRoute(ctx, q, fresh, i)
+		return verifyRoute(ctx, tx, q, fresh, i)
 	}
-	w := agents.ChannelUpload{AppID: b.ID, AgentID: i.Agent, SessionID: i.Session, PartID: p.ID, Guard: guard}
+	w := agents.ChannelUpload{ChatUserID: i.ChatUser, AppID: b.ID, AgentID: i.Agent, SessionID: i.Session, PartID: p.ID, Guard: guard}
 	if i.Mode == "workspace_upload" {
 		if s.Cloud == nil {
 			return fail("IMAGE_WORKSPACE_PREPARE_FAILED", httpx.E(503, "SANDBOX_NOT_CONFIGURED", "沙箱不可用"))
@@ -511,7 +511,7 @@ func (s *Service) submit(ctx context.Context, b bot, i incoming, r outgoing) err
 	token, _, tokenErr := s.Transport.token(ctx, c)
 	if tokenErr == nil {
 		var permitted bool
-		e = s.work(ctx, func(_ identity.Tx, q *sqlx.Tx) error {
+		e = s.work(ctx, func(tx identity.Tx, q *sqlx.Tx) error {
 			permitted = false
 			fresh, err := lockBot(ctx, q, b.ID)
 			if err != nil {
@@ -520,7 +520,7 @@ func (s *Service) submit(ctx context.Context, b bot, i incoming, r outgoing) err
 			if fresh.Token != b.Token || fresh.Credentials != b.Credentials {
 				return revoked()
 			}
-			if err = verifyRoute(ctx, q, fresh, i); err != nil {
+			if err = verifyRoute(ctx, tx, q, fresh, i); err != nil {
 				if safeCode(err) != "CHANNEL_REVOKED" {
 					return err
 				}

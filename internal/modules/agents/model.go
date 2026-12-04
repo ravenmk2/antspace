@@ -295,6 +295,7 @@ type Repository interface {
 	UseGrants(agentID uint64) ([]UseGrant, error)
 	ReplaceUseGrants(*Definition, []UseGrant, uint64) error
 	CanUseAgent(agentID, userID uint64, admin bool) (bool, error)
+	ChannelStaffActive(sessionID, userID uint64) (bool, error)
 	ScopeExists(kind string, id *uint64) (bool, error)
 	AccountResourceGrants(userID uint64, admin bool) ([]agentcore.ResourceGrant, error)
 	AgentHasActiveWork(uint64) (bool, error)

@@ -7,6 +7,7 @@ import (
 
 // Commands receive the original argument text so each command can define its own syntax.
 type commandAction struct {
+	Code         string
 	Name         string
 	Input        string
 	Notice       string
@@ -15,10 +16,20 @@ type commandAction struct {
 type commandHandler func(args string, hasImages bool) commandAction
 
 var commands = map[string]commandHandler{
+	"/bind":     bindAccount,
+	"/绑定":       bindAccount,
 	"/register": registerGroup,
 	"/登记群":      registerGroup,
 	"/new":      newSession,
 	"/新会话":      newSession,
+}
+
+func bindAccount(args string, hasImages bool) commandAction {
+	cmd := commandAction{Name: "bind", Code: args}
+	if hasImages || strings.ContainsFunc(args, unicode.IsSpace) {
+		cmd.Notice = "请单独发送 /绑定 或 /绑定 <识别码>。"
+	}
+	return cmd
 }
 
 func registerGroup(args string, hasImages bool) commandAction {

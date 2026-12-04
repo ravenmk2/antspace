@@ -45,8 +45,9 @@ type App struct {
 	Error      *string `json:"last_error_code" db:"last_error_code"`
 }
 type AgentOption struct {
-	ID   uint64 `json:"id,string"`
-	Name string `json:"name"`
+	ExecutorKind string `json:"executor_kind" db:"executor_kind"`
+	ID           uint64 `json:"id,string"`
+	Name         string `json:"name"`
 }
 type Group struct {
 	ID           uint64  `json:"id,string"`
@@ -185,7 +186,7 @@ func (s *Service) Admin(ctx context.Context, raw string, scope Scope, id, group 
 				return e
 			}
 		}
-		return q.SelectContext(ctx, &view.Agents, "SELECT id,name FROM agent WHERE scope_kind=? AND scope_key=? AND agent_type='service' AND executor_kind='robot' AND deleted_at IS NULL AND enabled=1 ORDER BY name,id", scope.Kind, scope.ID)
+		return q.SelectContext(ctx, &view.Agents, "SELECT id,name,executor_kind FROM agent WHERE scope_kind=? AND scope_key=? AND agent_type='service' AND deleted_at IS NULL AND enabled=1 ORDER BY name,id", scope.Kind, scope.ID)
 	})
 	return
 }
@@ -257,22 +258,24 @@ func validateSettings(ctx context.Context, q *sqlx.Tx, scope Scope, agent *uint6
 	if agent == nil {
 		return nil
 	}
-	ok, err := availableAgent(ctx, q, scope, *agent, enabled)
+	kind, err := availableExecutor(ctx, q, scope, *agent, enabled)
 	if err != nil {
 		return err
 	}
-	if !ok {
+	if kind == "" {
 		return httpx.Invalid("agent_id", "unavailable")
 	}
 	return nil
 }
 
-func availableAgent(ctx context.Context, q *sqlx.Tx, scope Scope, id uint64, active bool) (bool, error) {
-	var ok bool
-	err := q.GetContext(ctx, &ok, `SELECT EXISTS(
-    SELECT 1 FROM agent a JOIN user u ON u.id=a.robot_user_id
-    WHERE a.scope_kind=? AND a.scope_key=? AND a.id=? AND a.agent_type='service' AND a.deleted_at IS NULL
-      AND (?=0 OR (a.enabled=1 AND a.default_model_binding_id IS NOT NULL AND u.status='active' AND u.deleted_at IS NULL))
- )`, scope.Kind, scope.ID, id, active)
-	return ok, err
+func availableExecutor(ctx context.Context, q *sqlx.Tx, scope Scope, id uint64, active bool) (string, error) {
+	var kind string
+	err := q.GetContext(ctx, &kind, `SELECT a.executor_kind FROM agent a LEFT JOIN user u ON u.id=a.robot_user_id
+       WHERE a.scope_kind=? AND a.scope_key=? AND a.id=? AND a.agent_type='service' AND a.deleted_at IS NULL
+       AND (?=0 OR (a.enabled=1 AND a.default_model_binding_id IS NOT NULL))
+       AND (a.executor_kind='chat_user' OR (a.executor_kind='robot' AND (?=0 OR (u.status='active' AND u.deleted_at IS NULL))))`, scope.Kind, scope.ID, id, active, active)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return kind, err
 }

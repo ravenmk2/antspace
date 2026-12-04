@@ -1,6 +1,17 @@
 -- +goose NO TRANSACTION
 -- +goose Up
 
+CREATE TABLE `dingtalk_corp_staff` (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    corp_id VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    staff_id VARCHAR(256) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    bound_at DATETIME(3) NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_corp_staff (corp_id,staff_id),
+    UNIQUE KEY uq_user_corp (user_id,corp_id)
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 CREATE TABLE `dingtalk_app` (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     scope_kind VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -65,11 +76,12 @@ CREATE TABLE `dingtalk_app_session` (
     conversation_id VARCHAR(256) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     sender_staff_id VARCHAR(256) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     route_version BIGINT UNSIGNED NOT NULL,
+    staff_binding_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
     session_generation BIGINT UNSIGNED NOT NULL DEFAULT 1,
     idle_since_at DATETIME(3) NULL,
     agent_session_id BIGINT UNSIGNED NULL,
     PRIMARY KEY (id),
-    UNIQUE KEY uq_app_session_route (app_id,binding_version,chat_type,conversation_id,sender_staff_id,route_version),
+    UNIQUE KEY uq_app_session_route (app_id,binding_version,chat_type,conversation_id,sender_staff_id,route_version,staff_binding_id),
     UNIQUE KEY uq_app_session_agent (agent_session_id)
 ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 

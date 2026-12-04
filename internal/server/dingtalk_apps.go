@@ -10,6 +10,22 @@ func registerDingApps(api *gin.RouterGroup, o Options) {
 	if o.DingApps == nil {
 		return
 	}
+	api.GET("/account/dingtalk-bindings", func(c *gin.Context) {
+		list, auth, err := o.DingApps.MyBindings(c.Request.Context(), rawSession(c))
+		if collaborationFinish(c, o, auth, err) {
+			httpx.Data(c, 200, list)
+		}
+	})
+	api.DELETE("/account/dingtalk-bindings/:id", func(c *gin.Context) {
+		id, ok := parseID(c)
+		if !ok {
+			return
+		}
+		auth, err := o.DingApps.Unbind(c.Request.Context(), rawSession(c), id)
+		if collaborationFinish(c, o, auth, err) {
+			c.Status(204)
+		}
+	})
 	handle := func(c *gin.Context) {
 		scope := dingapps.Scope{Kind: "platform"}
 		var id, gid uint64

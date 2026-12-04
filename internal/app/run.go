@@ -102,6 +102,7 @@ func Run(ctx context.Context, args []string, version string, out, errOut io.Writ
 		}
 		return nil, httpx.E(503, "INSTANCE_NOT_READY", "系统尚未就绪")
 	})
+	accounts.IdentificationHash = installer.IdentificationHash
 	modelService := newModelService(installer, accounts)
 	webAccessService := newWebAccessService(installer, accounts)
 	agentApp, err := newAgentApplication(r.DataDir, installer, accounts, modelService, webAccessService)

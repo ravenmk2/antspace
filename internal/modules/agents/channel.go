@@ -14,7 +14,7 @@ import (
 )
 
 // ChannelSession is called in the channel's authorized, locked admission transaction.
-func (s *Service) ChannelSession(tx identity.Tx, agentID, sessionID, appID uint64) (*SessionRow, error) {
+func (s *Service) ChannelSession(tx identity.Tx, agentID, sessionID, appID, chatUser uint64) (*SessionRow, error) {
 	r, e := RepositoryFor(tx)
 	if e != nil {
 		return nil, e
@@ -27,23 +27,31 @@ func (s *Service) ChannelSession(tx identity.Tx, agentID, sessionID, appID uint6
 	if e != nil {
 		return nil, e
 	}
-	if a == nil || !a.Enabled || a.DeletedAt != nil || a.Mode != "service" || a.RobotUserID == nil || a.DefaultModelBindingID == nil {
+	if a == nil || !a.Enabled || a.DeletedAt != nil || a.Mode != "service" || a.DefaultModelBindingID == nil {
 		return nil, httpx.E(409, "AGENT_UNAVAILABLE", "助手不可用")
+	}
+	runAs := a.RobotUserID
+	var chatID *uint64
+	if a.ExecutorKind == "chat_user" && chatUser != 0 {
+		chatID = &chatUser
+		runAs = chatID
+	} else if a.ExecutorKind != "robot" || chatUser != 0 || runAs == nil {
+		return nil, httpx.E(409, "AGENT_UNAVAILABLE", "助手运行身份已变化")
 	}
 	if sessionID != 0 {
 		v, e := st.Session(sessionID, true)
 		if e != nil {
 			return nil, e
 		}
-		if v == nil || v.CreatedByActorKind != "dingtalk_app" || v.CreatedByActorID != idString(appID) || v.AgentID != a.ID || v.ExecutionMode != "service" || v.ArchivedAt != nil || v.RunAsUserID != *a.RobotUserID {
+		if v == nil || v.CreatedByActorKind != "dingtalk_app" || v.CreatedByActorID != idString(appID) || v.AgentID != a.ID || v.ExecutionMode != "service" || v.ArchivedAt != nil || v.RunAsUserID != *runAs || v.ExecutorKind != a.ExecutorKind {
 			return nil, missing()
 		}
-		_, e = executionAccount(tx, v, true)
+		e = authorizeChannelSession(tx, r, a, v)
 		return v, e
 	}
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	v := &SessionRow{AgentID: a.ID, RunAsUserID: *a.RobotUserID, ExecutionMode: "service", ExecutorKind: "robot", SessionKind: "root", Title: "钉钉会话", CreatedByActorKind: "dingtalk_app", CreatedByActorID: idString(appID), LockedModelConfig: json.RawMessage("null"), SelectedModelBindingID: *a.DefaultModelBindingID, NextInputOrder: 1, RowVersion: 1, CreatedAt: now, UpdatedAt: now, LastActivityAt: now}
-	if _, e = executionAccount(tx, v, true); e != nil {
+	v := &SessionRow{AgentID: a.ID, RunAsUserID: *runAs, ChatUserID: chatID, ExecutionMode: "service", ExecutorKind: a.ExecutorKind, SessionKind: "root", Title: "钉钉会话", CreatedByActorKind: "dingtalk_app", CreatedByActorID: idString(appID), LockedModelConfig: json.RawMessage("null"), SelectedModelBindingID: *a.DefaultModelBindingID, NextInputOrder: 1, RowVersion: 1, CreatedAt: now, UpdatedAt: now, LastActivityAt: now}
+	if e = authorizeChannelSession(tx, r, a, v); e != nil {
 		return nil, e
 	}
 	bs, e := r.ModelBindings(a.ID, false)
@@ -60,6 +68,14 @@ func (s *Service) ChannelSession(tx identity.Tx, agentID, sessionID, appID uint6
 	}
 	return v, s.pinSessionTitle(st, v, "default", now)
 }
+func authorizeChannelSession(tx identity.Tx, r Repository, a *Definition, v *SessionRow) error {
+	user, err := executionAccount(tx, v, true)
+	if err != nil {
+		return err
+	}
+	return requireSessionAgent(r, a, user)
+}
+
 func (s *Service) ChannelInput(tx identity.Tx, v *SessionRow, appID, inboxID uint64, body string, refs []agentcore.FileRef, uploadKeys []string) (uint64, []agentcore.CommitReceipt, error) {
 	r, e := RepositoryFor(tx)
 	if e != nil {
@@ -133,8 +149,8 @@ func ChannelReply(tx identity.Tx, inbox, session, input uint64) (string, uint64,
 // ChannelGuard verifies the live application binding, group authorization and session generation.
 type ChannelGuard func(identity.Tx) error
 type ChannelUpload struct {
-	AppID, AgentID, SessionID, PartID uint64
-	Guard                             ChannelGuard
+	AppID, AgentID, SessionID, PartID, ChatUserID uint64
+	Guard                                         ChannelGuard
 }
 
 func (w ChannelUpload) Key() string { return fmt.Sprintf("dingtalk-app-image-%d", w.PartID) }
@@ -182,7 +198,7 @@ func (s *Service) ChannelImage(ctx context.Context, w ChannelUpload, name string
 			if e := w.Guard(tx); e != nil {
 				return e
 			}
-			v, e := s.ChannelSession(tx, w.AgentID, w.SessionID, w.AppID)
+			v, e := s.ChannelSession(tx, w.AgentID, w.SessionID, w.AppID, w.ChatUserID)
 			if e != nil {
 				return e
 			}
@@ -223,7 +239,7 @@ func (s *CloudService) PrepareChannelWorkspace(ctx context.Context, w ChannelUpl
 		if e := w.Guard(tx); e != nil {
 			return e
 		}
-		v, e := s.Host.ChannelSession(tx, w.AgentID, w.SessionID, w.AppID)
+		v, e := s.Host.ChannelSession(tx, w.AgentID, w.SessionID, w.AppID, w.ChatUserID)
 		if e != nil {
 			return e
 		}
@@ -273,7 +289,7 @@ func (s *CloudService) ChannelWorkspace(ctx context.Context, w ChannelUpload, na
 		if e := w.Guard(tx); e != nil {
 			return e
 		}
-		v, e := s.Host.ChannelSession(tx, w.AgentID, w.SessionID, w.AppID)
+		v, e := s.Host.ChannelSession(tx, w.AgentID, w.SessionID, w.AppID, w.ChatUserID)
 		if e != nil {
 			return e
 		}

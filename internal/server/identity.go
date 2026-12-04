@@ -197,6 +197,23 @@ func registerIdentity(api *gin.RouterGroup, o Options) {
 		}
 		respondUser(c, o, u, a, 200)
 	})
+	business.POST("/account/identification-code", func(c *gin.Context) {
+		var body struct {
+			Purpose string `json:"purpose"`
+		}
+		if !httpx.Decode(c, &body) {
+			return
+		}
+		if body.Purpose != identity.DingTalkBindingPurpose {
+			httpx.Write(c, httpx.Invalid("purpose", "invalid"))
+			return
+		}
+		code, auth, err := service.RefreshIdentification(c.Request.Context(), rawSession(c), body.Purpose)
+		if collaborationFinish(c, o, auth, err) {
+			c.Header("Cache-Control", "no-store")
+			httpx.Data(c, 200, code)
+		}
+	})
 	business.PUT("/account/password", func(c *gin.Context) {
 		var body struct {
 			Current string `json:"current_password"`

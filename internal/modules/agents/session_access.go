@@ -61,5 +61,11 @@ func sessionCallerAllowed(tx identity.Tx, r Repository, v *SessionRow, agent *De
 	if caller == nil || caller.Status != "active" || caller.DeletedAt != nil {
 		return false, nil
 	}
+	if v.CreatedByActorKind == "dingtalk_app" && v.ExecutorKind == "chat_user" {
+		active, err := r.ChannelStaffActive(v.ID, caller.ID)
+		if err != nil || !active {
+			return false, err
+		}
+	}
 	return canUseSessionAgent(r, agent, caller)
 }

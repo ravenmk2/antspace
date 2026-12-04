@@ -22,11 +22,12 @@ var userTagPattern = regexp.MustCompile(`^"u-[1-9][0-9]*-v[1-9][0-9]*"$`)
 var settingsTagPattern = regexp.MustCompile(`^"settings-[0-9a-f]{64}"$`)
 
 type Service struct {
-	connections connections
-	provider    Provider
-	slots       chan struct{}
-	dummy       string
-	now         func() time.Time
+	IdentificationHash func(string) ([]byte, error)
+	connections        connections
+	provider           Provider
+	slots              chan struct{}
+	dummy              string
+	now                func() time.Time
 }
 
 func New(provider Provider) *Service {

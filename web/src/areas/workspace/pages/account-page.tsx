@@ -9,6 +9,7 @@ import {
   optionalEmailSchema,
   passwordSchema as newPasswordSchema,
 } from "@/domain/validation";
+import { AccountBindings } from "@/features/dingtalk/account-bindings";
 import { AccountEmailField } from "@/features/access/account-email-field";
 import { ImageEditor, type ImageValue } from "@/features/media/image-editor";
 import { useFormErrors, useSubmission } from "@/hooks/use-form";
@@ -51,7 +52,7 @@ export function AccountPage() {
         }
         description={
           section === "security"
-            ? "管理登录密码，保护你的账号访问。"
+            ? "管理登录密码、用户识别码和钉钉企业绑定。"
             : section === "profile"
               ? "设置头像、显示名称和邮箱。"
               : "管理你访问服务和远程主机时使用的凭证。"
@@ -63,7 +64,10 @@ export function AccountPage() {
         {section === "profile" ? (
           <Profile />
         ) : section === "security" ? (
-          <Password />
+          <div className="space-y-4">
+            <Password />
+            <AccountBindings />
+          </div>
         ) : section === "integrations" ? (
           <CredentialEntry kind="service" />
         ) : (

@@ -321,3 +321,27 @@ func (t *identityTx) RecentEvents(limit int) ([]identity.Event, error) {
 }
 
 var _ identity.Store = (*Store)(nil)
+
+func (t *identityTx) ReplaceIdentificationCode(user uint64, purpose string, hash []byte, until time.Time) error {
+	if _, err := t.tx.ExecContext(t.ctx, "DELETE FROM user_identification_code WHERE user_id=?", user); err != nil {
+		return err
+	}
+	_, err := t.tx.ExecContext(t.ctx, "INSERT INTO user_identification_code(user_id,purpose,code_hash,expires_at) VALUES(?,?,?,?)", user, purpose, hash, until)
+	return err
+}
+func (t *identityTx) IdentificationUser(purpose string, hash []byte) (uint64, error) {
+	var id uint64
+	err := t.tx.GetContext(t.ctx, &id, "SELECT user_id FROM user_identification_code WHERE purpose=? AND code_hash=? AND expires_at>UTC_TIMESTAMP(3)", purpose, hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
+}
+func (t *identityTx) ConsumeIdentificationCode(id uint64, purpose string, hash []byte) (bool, error) {
+	res, err := t.tx.ExecContext(t.ctx, "DELETE FROM user_identification_code WHERE user_id=? AND purpose=? AND code_hash=?", id, purpose, hash)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}

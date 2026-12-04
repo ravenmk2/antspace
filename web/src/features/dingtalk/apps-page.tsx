@@ -36,7 +36,7 @@ interface Group extends AssistantSettings {
 }
 interface View {
   apps: App[];
-  agents: { id: string; name: string }[];
+  agents: { id: string; name: string; executor_kind: "robot" | "chat_user" }[];
   groups: Group[];
   messages: {
     id: string;
@@ -371,7 +371,8 @@ function SettingsFields({
           <option value="">未绑定</option>
           {agents.map((a) => (
             <option key={a.id} value={a.id}>
-              {a.name}
+              {a.name} ·{" "}
+              {a.executor_kind === "chat_user" ? "对话用户" : "机器人账号"}
             </option>
           ))}
         </Select>
