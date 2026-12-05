@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -32,10 +33,6 @@ func TestSendOutcomes(t *testing.T) {
 				if r.URL.Path != "/v1.0/robot/oToMessages/batchSend" || r.Header.Get("x-acs-dingtalk-access-token") != "token" {
 					t.Error("unexpected direct send")
 				}
-				var message struct{ MsgKey, MsgParam string }
-				if err := json.NewDecoder(r.Body).Decode(&message); err != nil || message.MsgKey != "sampleText" || message.MsgParam != `{"content":"**text**"}` {
-					t.Errorf("unexpected direct answer: %+v, %v", message, err)
-				}
 				w.WriteHeader(tc.http)
 				_, _ = io.WriteString(w, tc.response)
 			}))
@@ -45,6 +42,43 @@ func TestSendOutcomes(t *testing.T) {
 			status, _ := transport.send(t.Context(), credential{Robot: "bot"}, "token", "direct", "user", outgoing{Kind: "answer", Body: "**text**"})
 			if status != tc.status {
 				t.Fatalf("got %q, want %q", status, tc.status)
+			}
+		})
+	}
+}
+
+func TestSendReplyFormat(t *testing.T) {
+	const body = "### 进展\n\n**已完成**"
+	markdown := map[string]string{"title": "助手回复", "text": body}
+	plain := map[string]string{"content": body}
+	for _, tc := range []struct {
+		chat, kind, key string
+		param           map[string]string
+	}{
+		{"direct", "answer", "sampleMarkdown", markdown},
+		{"group", "answer", "sampleMarkdown", markdown},
+		{"direct", "notice", "sampleText", plain},
+		{"group", "notice", "sampleText", plain},
+	} {
+		t.Run(tc.chat+"/"+tc.kind, func(t *testing.T) {
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var message struct{ MsgKey, MsgParam string }
+				if err := json.NewDecoder(r.Body).Decode(&message); err != nil {
+					t.Error(err)
+					return
+				}
+				var param map[string]string
+				if err := json.Unmarshal([]byte(message.MsgParam), &param); err != nil || message.MsgKey != tc.key || !maps.Equal(param, tc.param) {
+					t.Errorf("got %q %q, want %q %v (decode error %v)", message.MsgKey, message.MsgParam, tc.key, tc.param, err)
+				}
+				_, _ = io.WriteString(w, `{"processQueryKey":"receipt"}`)
+			}))
+			defer api.Close()
+			transport := NewTransport()
+			transport.Base = api.URL
+			status, detail := transport.send(t.Context(), credential{Robot: "bot"}, "token", tc.chat, "target", outgoing{Kind: tc.kind, Body: body})
+			if status != "accepted" {
+				t.Fatalf("send = %q, %q", status, detail)
 			}
 		})
 	}

@@ -98,7 +98,7 @@ func (t *Transport) send(ctx context.Context, c credential, token, chat, target 
 	p := "/v1.0/robot/groupMessages/send"
 	key := "sampleText"
 	param := map[string]string{"content": reply.Body}
-	if chat == "group" && reply.Kind == "answer" {
+	if reply.Kind == "answer" {
 		key = "sampleMarkdown"
 		param = map[string]string{"title": "助手回复", "text": reply.Body}
 	}
