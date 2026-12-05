@@ -48,19 +48,23 @@ func TestSendOutcomes(t *testing.T) {
 }
 
 func TestSendReplyFormat(t *testing.T) {
-	const body = "### 进展\n\n**已完成**"
-	markdown := map[string]string{"title": "助手回复", "text": body}
-	plain := map[string]string{"content": body}
+	const formatted = "进展\r\n  - 已完成部署\n"
+	const plain = "部署完成\n版本号 1.2.3"
+	markdown := map[string]string{"title": "助手回复", "text": formatted}
+	notice := map[string]string{"content": formatted}
+	text := map[string]string{"content": plain}
 	for _, tc := range []struct {
-		chat, kind, key string
-		param           map[string]string
+		chat, kind, body, key string
+		param                 map[string]string
 	}{
-		{"direct", "answer", "sampleMarkdown", markdown},
-		{"group", "answer", "sampleMarkdown", markdown},
-		{"direct", "notice", "sampleText", plain},
-		{"group", "notice", "sampleText", plain},
+		{"direct", "answer", formatted, "sampleMarkdown", markdown},
+		{"group", "answer", formatted, "sampleMarkdown", markdown},
+		{"direct", "answer", plain, "sampleText", text},
+		{"group", "answer", plain, "sampleText", text},
+		{"direct", "notice", formatted, "sampleText", notice},
+		{"group", "notice", formatted, "sampleText", notice},
 	} {
-		t.Run(tc.chat+"/"+tc.kind, func(t *testing.T) {
+		t.Run(tc.chat+"/"+tc.kind+"/"+tc.key, func(t *testing.T) {
 			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var message struct{ MsgKey, MsgParam string }
 				if err := json.NewDecoder(r.Body).Decode(&message); err != nil {
@@ -76,11 +80,31 @@ func TestSendReplyFormat(t *testing.T) {
 			defer api.Close()
 			transport := NewTransport()
 			transport.Base = api.URL
-			status, detail := transport.send(t.Context(), credential{Robot: "bot"}, "token", tc.chat, "target", outgoing{Kind: tc.kind, Body: body})
+			status, detail := transport.send(t.Context(), credential{Robot: "bot"}, "token", tc.chat, "target", outgoing{Kind: tc.kind, Body: tc.body})
 			if status != "accepted" {
 				t.Fatalf("send = %q, %q", status, detail)
 			}
 		})
+	}
+}
+
+func TestHasMarkdown(t *testing.T) {
+	for _, body := range []string{
+		"  #123", "正文\n\t>引用", "- 一项", "* 一项", "+ 一项", "12. 一项",
+		"**未闭合", "含有*斜体*", "_斜体_", "__加粗__", "见 `main`", "[文档](", "![图](media)",
+		"```go", "~~~go", "正文\r\n---\r\n", "|名称|状态|", "名称 | 状态",
+	} {
+		if !hasMarkdown(body) {
+			t.Errorf("missed Markdown marker in %q", body)
+		}
+	}
+	for _, body := range []string{
+		"", "部署完成\n版本号 1.2.3", "https://example.org/a_b", "release_notes.txt",
+		"2 * 3", "请查看工单 #123", "2026-12-05",
+	} {
+		if hasMarkdown(body) {
+			t.Errorf("unexpected Markdown marker in %q", body)
+		}
 	}
 }
 

@@ -94,11 +94,30 @@ func (t *Transport) token(ctx context.Context, c credential) (string, apiMetadat
 	}
 	return v.AccessToken, meta, e
 }
+
+var (
+	markdownBlock    = regexp.MustCompile(`^(?:[#>]|[-+*][ \t]|[0-9]+[.)][ \t]|~{3}|-{3,}$)`)
+	markdownEmphasis = regexp.MustCompile(`\*\*|__|\*[^*]+\*|_[^_]+_`)
+	markdownTableRow = regexp.MustCompile(`\|.*\||[ \t]\|[ \t]`)
+)
+
+// A single recognizable marker is enough, even in incomplete Markdown.
+func hasMarkdown(body string) bool {
+	for line := range strings.SplitSeq(body, "\n") {
+		line = strings.TrimSpace(line)
+		if markdownBlock.MatchString(line) || strings.ContainsRune(line, '`') ||
+			strings.Contains(line, "](") || markdownEmphasis.MatchString(line) || markdownTableRow.MatchString(line) {
+			return true
+		}
+	}
+	return false
+}
+
 func (t *Transport) send(ctx context.Context, c credential, token, chat, target string, reply outgoing) (string, string) {
 	p := "/v1.0/robot/groupMessages/send"
 	key := "sampleText"
 	param := map[string]string{"content": reply.Body}
-	if reply.Kind == "answer" {
+	if reply.Kind == "answer" && hasMarkdown(reply.Body) {
 		key = "sampleMarkdown"
 		param = map[string]string{"title": "助手回复", "text": reply.Body}
 	}
