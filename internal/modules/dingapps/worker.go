@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
+
 	"github.com/jmoiron/sqlx"
 	"github.com/ravenmk2/antspace/internal/agentcore"
 	"github.com/ravenmk2/antspace/internal/modules/agents"
@@ -36,6 +38,7 @@ func (s *Service) Work(ctx context.Context, log *slog.Logger) {
 	active := map[uint64]bool{}
 	done := make(chan uint64)
 	for ctx.Err() == nil {
+		changed := s.configSignal()
 		var ids []uint64
 		e := s.work(ctx, func(_ identity.Tx, q *sqlx.Tx) error {
 			return q.SelectContext(ctx, &ids, "SELECT app_id FROM dingtalk_app_bot WHERE enabled=1 ORDER BY app_id")
@@ -55,11 +58,17 @@ func (s *Service) Work(ctx context.Context, log *slog.Logger) {
 				})
 			}
 		}
-		t := time.NewTimer(2 * time.Second)
+		wait := workqueue.AuditInterval
+		if e != nil {
+			wait = 2 * time.Second
+		}
+		t := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			t.Stop()
 			return
+		case <-changed:
+			t.Stop()
 		case id := <-done:
 			delete(active, id)
 		case <-t.C:
@@ -97,17 +106,9 @@ func (s *Service) own(ctx context.Context, id uint64, log *slog.Logger) {
 	run, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() { s.connect(run, b, log) })
-	wg.Go(func() {
-		for run.Err() == nil {
-			busy, e := s.step(run, b, log)
-			if e != nil && run.Err() == nil {
-				log.Warn("DingTalk work deferred", "app", id, "code", safeCode(e))
-			}
-			if !busy || e != nil {
-				pause(run, time.Second)
-			}
-		}
-	})
+	worker := s.attachWorker(id)
+	defer s.detachWorker(id, worker)
+	wg.Go(func() { s.runBotQueue(run, b, worker, log) })
 	for pause(ctx, 5*time.Second) {
 		e = s.work(ctx, func(_ identity.Tx, q *sqlx.Tx) error {
 			fresh, e := lockBot(ctx, q, id)
@@ -247,7 +248,7 @@ func (s *Service) step(ctx context.Context, b bot, log *slog.Logger) (bool, erro
 			if event != 0 {
 				return queueReply(ctx, tx, q, i.ID, "answer", body, &event)
 			}
-			return delay(ctx, q, i.ID)
+			return delay(ctx, q, i.ID, workqueue.AuditInterval)
 		}
 		var sid uint64
 		e = q.GetContext(ctx, &sid, "SELECT COALESCE(agent_session_id,0) FROM dingtalk_app_session WHERE id=?", i.Mapping)
@@ -281,7 +282,7 @@ func (s *Service) step(ctx context.Context, b bot, log *slog.Logger) (bool, erro
 					return markImageReady(ctx, q, p.ID, attachment, operation)
 				}
 				img = &p
-				return delay(ctx, q, i.ID)
+				return delay(ctx, q, i.ID, time.Second)
 			}
 			if i.Mode == "workspace_upload" {
 				keys = append(keys, (agents.ChannelUpload{PartID: p.ID}).Key())
@@ -317,8 +318,8 @@ func (s *Service) step(ctx context.Context, b bot, log *slog.Logger) (bool, erro
 	}
 	return i.ID != 0, nil
 }
-func delay(ctx context.Context, q *sqlx.Tx, id uint64) error {
-	_, e := q.ExecContext(ctx, "UPDATE dingtalk_app_inbox SET next_check_at=UTC_TIMESTAMP(3)+INTERVAL 1 SECOND WHERE id=?", id)
+func delay(ctx context.Context, q *sqlx.Tx, id uint64, wait time.Duration) error {
+	_, e := q.ExecContext(ctx, "UPDATE dingtalk_app_inbox SET next_check_at=TIMESTAMPADD(MICROSECOND,?,UTC_TIMESTAMP(3)) WHERE id=?", wait.Microseconds(), id)
 	return e
 }
 func finish(ctx context.Context, q *sqlx.Tx, i incoming, state string) error {

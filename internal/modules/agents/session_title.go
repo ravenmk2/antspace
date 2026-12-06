@@ -112,10 +112,10 @@ func (s *Service) commitSessionTitle(st StateRepository, v *SessionRow, row *Ses
 // RunSessionTitles owns the auxiliary worker lifetime and makes one attempt
 // per queued revision. Crashed or failed calls require an explicit refresh.
 func (s *Service) RunSessionTitles(ctx context.Context, report func(error)) {
-	workqueue.Run(ctx, func() workqueue.Signal { return s.workSignal(workqueue.Titles) }, s.processTitles, report)
+	workqueue.Run(ctx, func() workqueue.Signal { return s.WorkSignal(workqueue.Titles) }, s.processTitles, report)
 }
 
-func (s *Service) workSignal(k workqueue.Kind) workqueue.Signal {
+func (s *Service) WorkSignal(k workqueue.Kind) workqueue.Signal {
 	store, err := s.Store()
 	if err != nil {
 		return nil

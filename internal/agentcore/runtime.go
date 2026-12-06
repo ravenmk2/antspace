@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
+
 	"github.com/ravenmk2/antspace/internal/diagnostic"
 	"github.com/ravenmk2/antspace/internal/modelcore"
 )
@@ -16,6 +18,8 @@ type HooksFactory func(context.Context, ExecutionContext) (EngineHooks, error)
 // Runtime schedules admitted root Runs and their one-level children. It has no
 // inference loop, no distributed lease, and can resume a parked parent at a durable step boundary.
 type Runtime struct {
+	WorkSignal              func(workqueue.Kind) workqueue.Signal
+	WorkerDelay             func(context.Context, workqueue.Kind) (time.Duration, error)
 	Epoch                   string
 	Store                   RunStore
 	Recovery                RecoveryStore
@@ -80,17 +84,51 @@ func (r *Runtime) Run(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
-	ticker := time.NewTicker(r.PollInterval)
-	defer ticker.Stop()
+	candidates := time.NewTimer(0)
+	deadlines := time.NewTimer(0)
+	defer candidates.Stop()
+	defer deadlines.Stop()
 	for {
-		if err := r.tick(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			r.report(err)
+		var ready, due workqueue.Signal
+		if r.WorkSignal != nil {
+			ready = r.WorkSignal(workqueue.Candidates)
+			due = r.WorkSignal(workqueue.Deadlines)
 		}
+		scanDue := false
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-ticker.C:
+		case <-ready:
 		case <-r.wake:
+		case <-candidates.C:
+		case <-due:
+			scanDue = true
+		case <-deadlines.C:
+			scanDue = true
+		}
+		delay := r.PollInterval
+		var err error
+		if scanDue {
+			err = r.converge(ctx)
+			if err == nil && r.WorkerDelay != nil {
+				delay, err = r.WorkerDelay(ctx, workqueue.Deadlines)
+			}
+			if err != nil {
+				delay = r.PollInterval
+			}
+			deadlines.Reset(delay)
+		} else {
+			err = r.discover(ctx)
+			if err == nil && r.WorkerDelay != nil {
+				delay, err = r.WorkerDelay(ctx, workqueue.Candidates)
+			}
+			if err != nil {
+				delay = r.PollInterval
+			}
+			candidates.Reset(delay)
+		}
+		if err != nil && ctx.Err() == nil {
+			r.report(err)
 		}
 	}
 }
@@ -139,9 +177,9 @@ func (r *Runtime) Cancel(run ID) {
 	}
 }
 
-func (r *Runtime) tick(ctx context.Context) error {
+func (r *Runtime) converge(ctx context.Context) error {
 	maintenanceCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	receipts, err := r.Recovery.ConvergeDue(maintenanceCtx, time.Now().UTC(), 100)
+	receipts, err := r.Recovery.ConvergeDue(workqueue.Processing(maintenanceCtx, workqueue.Deadlines), time.Now().UTC(), 100)
 	cancel()
 	if err != nil {
 		return err
@@ -149,6 +187,10 @@ func (r *Runtime) tick(ctx context.Context) error {
 	for _, receipt := range receipts {
 		r.committed(ctx, receipt)
 	}
+	return nil
+}
+
+func (r *Runtime) discover(ctx context.Context) error {
 	r.mu.Lock()
 	slots := r.MaxRoots - len(r.active) + r.parked
 	r.mu.Unlock()

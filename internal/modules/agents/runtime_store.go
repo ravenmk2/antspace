@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
+
 	"github.com/ravenmk2/antspace/internal/agentcore"
 	"github.com/ravenmk2/antspace/internal/diagnostic"
 	"github.com/ravenmk2/antspace/internal/modelcore"
@@ -321,4 +323,17 @@ func (s *Service) ClaimRoot(ctx context.Context, request agentcore.ClaimRequest)
 		s.Committed(ctx, out.Receipt)
 	}
 	return out, e
+}
+
+func (s *Service) WorkerDelay(ctx context.Context, kind workqueue.Kind) (time.Duration, error) {
+	store, err := s.Store()
+	if err != nil {
+		return 0, err
+	}
+	if plan, ok := store.(interface {
+		WorkerDelay(context.Context, workqueue.Kind, string) (time.Duration, error)
+	}); ok {
+		return plan.WorkerDelay(ctx, kind, s.Epoch)
+	}
+	return time.Second, nil
 }

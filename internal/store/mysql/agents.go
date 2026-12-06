@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
+
 	driver "github.com/go-sql-driver/mysql"
 	"github.com/jmoiron/sqlx"
 	a "github.com/ravenmk2/antspace/internal/modules/agents"
@@ -152,6 +154,7 @@ func (t *agentsTx) InsertDefinition(v *a.Definition) error {
 	return modelID(r, e, &v.ID)
 }
 func (t *agentsTx) SaveDefinition(v *a.Definition) error {
+	t.owner.markWork(workqueue.Candidates)
 	v.UpdatedAt = time.Now().UTC().Truncate(time.Millisecond)
 	_, e := t.named("UPDATE agent SET name=:name,description=:description,greeting=:greeting,enabled=:enabled,system_prompt=:system_prompt,default_model_binding_id=:default_model_binding_id,runtime_policy=:runtime_policy,use_policy=:use_policy,config_version=:config_version,row_version=:row_version,updated_at=:updated_at,deleted_at=:deleted_at WHERE id=:id", v)
 	return e

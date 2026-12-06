@@ -152,7 +152,7 @@ func registerConversation(ctx context.Context, q *sqlx.Tx, b bot, m message, exi
 }
 
 func (s *Service) receive(ctx context.Context, held bot, m message) error {
-	return s.work(ctx, func(tx identity.Tx, q *sqlx.Tx) error {
+	err := s.work(ctx, func(tx identity.Tx, q *sqlx.Tx) error {
 		b, e := lockBot(ctx, q, held.ID)
 		if e != nil {
 			return e
@@ -284,6 +284,10 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 		}
 		return nil
 	})
+	if err == nil {
+		s.wakeBot(held.ID)
+	}
+	return err
 }
 func currentRoute(ctx context.Context, q *sqlx.Tx, b bot, chat string, m message, cfg conversationConfig, bindingID uint64, reset bool) (route, error) {
 	var r route

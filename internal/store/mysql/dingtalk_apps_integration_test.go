@@ -311,7 +311,14 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	}
 	const answer = "### 进展\n\n**已完成**"
 	runtimeAttempt(t, f, claim.Execution, 1, modelcore.Message{Role: "assistant", Content: answer, Reasoning: "private reasoning"})
-	runtimeEnd(t, f, claim.Execution)
+	// Publish the committed receipt exactly as the runtime does after a root ends.
+	receipt, err := f.Agents.EndRoot(ctx, claim.Execution.Ref, agentcore.RunEnd{Status: agentcore.Succeeded})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := agentcore.NewHub("stream-test")
+	hub.OnCommit = s.AgentCommitted
+	hub.Committed(ctx, receipt)
 	select {
 	case m := <-sent:
 		var param struct{ Title, Text string }

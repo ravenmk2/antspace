@@ -88,6 +88,9 @@ func (s *Store) Transact(ctx context.Context, fn func(identity.Tx) error) error 
 }
 
 func (t *identityTx) markWork(k workqueue.Kind) {
+	if workqueue.IsProcessing(t.ctx, k) {
+		return
+	}
 	if t.changed == nil {
 		t.changed = make(map[workqueue.Kind]struct{})
 	}

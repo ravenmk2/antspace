@@ -30,6 +30,9 @@ func (t *agentsTx) InsertSession(v *a.SessionRow) error {
 	return modelID(r, e, &v.ID)
 }
 func (t *agentsTx) SaveSession(v *a.SessionRow) error {
+	if v.ActiveRunID == nil && !v.QueuePaused {
+		t.owner.markWork(workqueue.Candidates)
+	}
 	_, e := t.named("UPDATE agent_session SET `agent_id`=:agent_id,`agent_type`=:agent_type,`session_kind`=:session_kind,`root_session_id`=:root_session_id,`parent_run_id`=:parent_run_id,`run_as_user_id`=:run_as_user_id,`title`=:title,`cloud_computer_id`=:cloud_computer_id,`selected_model_binding_id`=:selected_model_binding_id,`selected_thinking_option_key`=NULLIF(:selected_thinking_option_key,''),`locked_model_config`=:locked_model_config,`model_selection_hash`=:model_selection_hash,`model_locked_at`=:model_locked_at,`queue_paused`=:queue_paused,`next_input_order`=:next_input_order,`last_seq`=:last_seq,`projection_seq`=:projection_seq,`active_run_id`=:active_run_id,`active_compaction_id`=:active_compaction_id,`surface_revision`=:surface_revision,`row_version`=:row_version,`created_by_actor_kind`=:created_by_actor_kind,`created_by_actor_id`=:created_by_actor_id,`created_at`=:created_at,`updated_at`=:updated_at,`last_activity_at`=:last_activity_at,`archived_at`=:archived_at,`archived_by_user_id`=:archived_by_user_id WHERE id=:id", v)
 	return e
 }
@@ -49,10 +52,14 @@ func (t *agentsTx) Input(id uint64, lock bool) (*a.InputRow, error) {
 	return v, e
 }
 func (t *agentsTx) InsertInput(v *a.InputRow) error {
+	t.owner.markWork(workqueue.Candidates)
+	t.owner.markWork(workqueue.Deadlines)
 	r, e := t.named("INSERT INTO agent_input(`session_id`,`command_receipt_id`,`input_kind`,`origin_kind`,`actor_kind`,`actor_id`,`source_kind`,`source_id`,`last_modified_by_kind`,`last_modified_by_id`,`status`,`queue_order`,`claimed_run_id`,`claimed_step_no`,`question_interaction_id`,`retry_of_run_id`,`continuation_seq`,`accepted_seq`,`current_content_seq`,`message_seq`,`content_revision`,`row_version`,`created_at`,`updated_at`,`queue_deadline_at`,`claimed_at`,`ended_at`,`end_reason`) VALUES(:session_id,:command_receipt_id,:input_kind,:origin_kind,:actor_kind,:actor_id,:source_kind,:source_id,:last_modified_by_kind,:last_modified_by_id,:status,:queue_order,:claimed_run_id,:claimed_step_no,:question_interaction_id,:retry_of_run_id,:continuation_seq,:accepted_seq,:current_content_seq,:message_seq,:content_revision,:row_version,:created_at,:updated_at,:queue_deadline_at,:claimed_at,:ended_at,:end_reason)", v)
 	return modelID(r, e, &v.ID)
 }
 func (t *agentsTx) SaveInput(v *a.InputRow) error {
+	t.owner.markWork(workqueue.Candidates)
+	t.owner.markWork(workqueue.Deadlines)
 	_, e := t.named("UPDATE agent_input SET `session_id`=:session_id,`command_receipt_id`=:command_receipt_id,`input_kind`=:input_kind,`origin_kind`=:origin_kind,`actor_kind`=:actor_kind,`actor_id`=:actor_id,`source_kind`=:source_kind,`source_id`=:source_id,`last_modified_by_kind`=:last_modified_by_kind,`last_modified_by_id`=:last_modified_by_id,`status`=:status,`queue_order`=:queue_order,`claimed_run_id`=:claimed_run_id,`claimed_step_no`=:claimed_step_no,`question_interaction_id`=:question_interaction_id,`retry_of_run_id`=:retry_of_run_id,`continuation_seq`=:continuation_seq,`accepted_seq`=:accepted_seq,`current_content_seq`=:current_content_seq,`message_seq`=:message_seq,`content_revision`=:content_revision,`row_version`=:row_version,`created_at`=:created_at,`updated_at`=:updated_at,`queue_deadline_at`=:queue_deadline_at,`claimed_at`=:claimed_at,`ended_at`=:ended_at,`end_reason`=:end_reason WHERE id=:id", v)
 	return e
 }
@@ -72,10 +79,12 @@ func (t *agentsTx) Run(id uint64, lock bool) (*a.RunRow, error) {
 	return v, e
 }
 func (t *agentsTx) InsertRun(v *a.RunRow) error {
+	t.owner.markWork(workqueue.Deadlines)
 	r, e := t.named("INSERT INTO agent_run(`session_id`,`root_run_id`,`parent_run_id`,`trigger_input_id`,`retry_of_run_id`,`run_as_user_id`,`origin_kind`,`actor_kind`,`actor_id`,`source_kind`,`source_id`,`status`,`agent_config_version`,`resource_config_version`,`execution_policy_snapshot`,`model_selection_hash`,`budget_limit`,`budget_reserved`,`budget_used`,`budget_revision`,`current_step_no`,`executor_epoch`,`fence_version`,`started_seq`,`ended_seq`,`continuation_seq`,`end_reason`,`usage_completeness`,`created_at`,`started_at`,`deadline_at`,`stop_requested_at`,`stop_actor_kind`,`stop_actor_id`,`stop_deadline_at`,`finished_at`,`settled_at`,`updated_at`,`projection_seq`) VALUES(:session_id,:root_run_id,:parent_run_id,:trigger_input_id,:retry_of_run_id,:run_as_user_id,:origin_kind,:actor_kind,:actor_id,:source_kind,:source_id,:status,:agent_config_version,:resource_config_version,:execution_policy_snapshot,:model_selection_hash,:budget_limit,:budget_reserved,:budget_used,:budget_revision,:current_step_no,:executor_epoch,:fence_version,:started_seq,:ended_seq,:continuation_seq,:end_reason,:usage_completeness,:created_at,:started_at,:deadline_at,:stop_requested_at,:stop_actor_kind,:stop_actor_id,:stop_deadline_at,:finished_at,:settled_at,:updated_at,:projection_seq)", v)
 	return modelID(r, e, &v.ID)
 }
 func (t *agentsTx) SaveRun(v *a.RunRow) error {
+	t.owner.markWork(workqueue.Deadlines)
 	_, e := t.named("UPDATE agent_run SET `session_id`=:session_id,`root_run_id`=:root_run_id,`parent_run_id`=:parent_run_id,`trigger_input_id`=:trigger_input_id,`retry_of_run_id`=:retry_of_run_id,`run_as_user_id`=:run_as_user_id,`origin_kind`=:origin_kind,`actor_kind`=:actor_kind,`actor_id`=:actor_id,`source_kind`=:source_kind,`source_id`=:source_id,`status`=:status,`agent_config_version`=:agent_config_version,`resource_config_version`=:resource_config_version,`execution_policy_snapshot`=:execution_policy_snapshot,`model_selection_hash`=:model_selection_hash,`budget_limit`=:budget_limit,`budget_reserved`=:budget_reserved,`budget_used`=:budget_used,`budget_revision`=:budget_revision,`current_step_no`=:current_step_no,`executor_epoch`=:executor_epoch,`fence_version`=:fence_version,`started_seq`=:started_seq,`ended_seq`=:ended_seq,`continuation_seq`=:continuation_seq,`end_reason`=:end_reason,`usage_completeness`=:usage_completeness,`created_at`=:created_at,`started_at`=:started_at,`deadline_at`=:deadline_at,`stop_requested_at`=:stop_requested_at,`stop_actor_kind`=:stop_actor_kind,`stop_actor_id`=:stop_actor_id,`stop_deadline_at`=:stop_deadline_at,`finished_at`=:finished_at,`settled_at`=:settled_at,`updated_at`=:updated_at,`projection_seq`=:projection_seq WHERE id=:id", v)
 	return e
 }
@@ -114,10 +123,12 @@ func (t *agentsTx) ModelCall(id uint64, lock bool) (*a.ModelCallRow, error) {
 	return v, e
 }
 func (t *agentsTx) InsertModelCall(v *a.ModelCallRow) error {
+	t.owner.markWork(workqueue.Deadlines)
 	r, e := t.named("INSERT INTO agent_model_call(`session_id`,`run_id`,`root_run_id`,`compaction_id`,`step_no`,`attempt_no`,`purpose`,`status`,`provider_id`,`model_definition_id`,`protocol`,`requested_model_id`,`response_model_id`,`thinking`,`request_config`,`surface_manifest`,`request_hash`,`capability_snapshot`,`budget_reservation`,`budget_settlement`,`provider_request_id`,`executor_epoch`,`fence_version`,`response_event_seq`,`input_tokens`,`output_tokens`,`cache_read_tokens`,`cache_write_tokens`,`usage_raw`,`usage_semantics_version`,`usage_completeness`,`estimated_cost`,`cost_currency`,`pricing_snapshot`,`error_code`,`created_at`,`started_at`,`deadline_at`,`finished_at`) VALUES(:session_id,:run_id,:root_run_id,:compaction_id,:step_no,:attempt_no,:purpose,:status,:provider_id,:model_definition_id,:protocol,:requested_model_id,:response_model_id,:thinking,:request_config,:surface_manifest,:request_hash,:capability_snapshot,:budget_reservation,:budget_settlement,:provider_request_id,:executor_epoch,:fence_version,:response_event_seq,:input_tokens,:output_tokens,:cache_read_tokens,:cache_write_tokens,:usage_raw,:usage_semantics_version,:usage_completeness,:estimated_cost,:cost_currency,:pricing_snapshot,:error_code,:created_at,:started_at,:deadline_at,:finished_at)", v)
 	return modelID(r, e, &v.ID)
 }
 func (t *agentsTx) SaveModelCall(v *a.ModelCallRow) error {
+	t.owner.markWork(workqueue.Deadlines)
 	_, e := t.named("UPDATE agent_model_call SET `session_id`=:session_id,`run_id`=:run_id,`root_run_id`=:root_run_id,`compaction_id`=:compaction_id,`step_no`=:step_no,`attempt_no`=:attempt_no,`purpose`=:purpose,`status`=:status,`provider_id`=:provider_id,`model_definition_id`=:model_definition_id,`protocol`=:protocol,`requested_model_id`=:requested_model_id,`response_model_id`=:response_model_id,`thinking`=:thinking,`request_config`=:request_config,`surface_manifest`=:surface_manifest,`request_hash`=:request_hash,`capability_snapshot`=:capability_snapshot,`budget_reservation`=:budget_reservation,`budget_settlement`=:budget_settlement,`provider_request_id`=:provider_request_id,`executor_epoch`=:executor_epoch,`fence_version`=:fence_version,`response_event_seq`=:response_event_seq,`input_tokens`=:input_tokens,`output_tokens`=:output_tokens,`cache_read_tokens`=:cache_read_tokens,`cache_write_tokens`=:cache_write_tokens,`usage_raw`=:usage_raw,`usage_semantics_version`=:usage_semantics_version,`usage_completeness`=:usage_completeness,`estimated_cost`=:estimated_cost,`cost_currency`=:cost_currency,`pricing_snapshot`=:pricing_snapshot,`error_code`=:error_code,`created_at`=:created_at,`started_at`=:started_at,`deadline_at`=:deadline_at,`finished_at`=:finished_at WHERE id=:id", v)
 	return e
 }
@@ -160,10 +171,12 @@ func (t *agentsTx) Interaction(id uint64, lock bool) (*a.InteractionRow, error) 
 	return v, e
 }
 func (t *agentsTx) InsertInteraction(v *a.InteractionRow) error {
+	t.owner.markWork(workqueue.Deadlines)
 	r, e := t.named("INSERT INTO agent_interaction(`session_id`,`run_id`,`origin_child_run_id`,`tool_call_id`,`kind`,`status`,`request_event_seq`,`request_hash`,`specification`,`wait_deadline_at`,`pending_reply_input_id`,`answer_event_seq`,`decided_by_kind`,`decided_by_id`,`decided_at`,`approval_consumed_at`,`continue_reason`,`row_version`,`created_at`,`updated_at`,`projection_seq`) VALUES(:session_id,:run_id,:origin_child_run_id,:tool_call_id,:kind,:status,:request_event_seq,:request_hash,:specification,:wait_deadline_at,:pending_reply_input_id,:answer_event_seq,:decided_by_kind,:decided_by_id,:decided_at,:approval_consumed_at,:continue_reason,:row_version,:created_at,:updated_at,:projection_seq)", v)
 	return modelID(r, e, &v.ID)
 }
 func (t *agentsTx) SaveInteraction(v *a.InteractionRow) error {
+	t.owner.markWork(workqueue.Deadlines)
 	_, e := t.named("UPDATE agent_interaction SET `session_id`=:session_id,`run_id`=:run_id,`origin_child_run_id`=:origin_child_run_id,`tool_call_id`=:tool_call_id,`kind`=:kind,`status`=:status,`request_event_seq`=:request_event_seq,`request_hash`=:request_hash,`specification`=:specification,`wait_deadline_at`=:wait_deadline_at,`pending_reply_input_id`=:pending_reply_input_id,`answer_event_seq`=:answer_event_seq,`decided_by_kind`=:decided_by_kind,`decided_by_id`=:decided_by_id,`decided_at`=:decided_at,`approval_consumed_at`=:approval_consumed_at,`continue_reason`=:continue_reason,`row_version`=:row_version,`created_at`=:created_at,`updated_at`=:updated_at,`projection_seq`=:projection_seq WHERE id=:id", v)
 	return e
 }
@@ -276,10 +289,12 @@ func (t *agentsTx) FileOperation(id uint64, lock bool) (*a.FileOperationRow, err
 	return v, e
 }
 func (t *agentsTx) InsertFileOperation(v *a.FileOperationRow) error {
+	t.owner.markWork(workqueue.Files)
 	r, e := t.named("INSERT INTO agent_file_operation(`tool_call_id`,`content_session_id`,`root_run_id`,`kind`,`operation_token`,`status`,`binding_id`,`cloud_computer_id`,`binding_fence_version`,`backend_generation`,`sandbox_instance_id`,`storage_generation`,`volume_id`,`executor_epoch`,`fence_version`,`request_hash`,`intent`,`commit_receipt`,`error_code`,`created_at`,`deadline_at`,`finished_at`,`updated_at`) VALUES(:tool_call_id,:content_session_id,:root_run_id,:kind,:operation_token,:status,:binding_id,:cloud_computer_id,:binding_fence_version,:backend_generation,:sandbox_instance_id,:storage_generation,:volume_id,:executor_epoch,:fence_version,:request_hash,:intent,:commit_receipt,:error_code,:created_at,:deadline_at,:finished_at,:updated_at)", v)
 	return modelID(r, e, &v.ID)
 }
 func (t *agentsTx) SaveFileOperation(v *a.FileOperationRow) error {
+	t.owner.markWork(workqueue.Files)
 	_, e := t.named("UPDATE agent_file_operation SET `tool_call_id`=:tool_call_id,`content_session_id`=:content_session_id,`root_run_id`=:root_run_id,`kind`=:kind,`operation_token`=:operation_token,`status`=:status,`binding_id`=:binding_id,`cloud_computer_id`=:cloud_computer_id,`binding_fence_version`=:binding_fence_version,`backend_generation`=:backend_generation,`sandbox_instance_id`=:sandbox_instance_id,`storage_generation`=:storage_generation,`volume_id`=:volume_id,`executor_epoch`=:executor_epoch,`fence_version`=:fence_version,`request_hash`=:request_hash,`intent`=:intent,`commit_receipt`=:commit_receipt,`error_code`=:error_code,`created_at`=:created_at,`deadline_at`=:deadline_at,`finished_at`=:finished_at,`updated_at`=:updated_at WHERE id=:id", v)
 	return e
 }

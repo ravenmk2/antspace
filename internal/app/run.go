@@ -113,6 +113,7 @@ func Run(ctx context.Context, args []string, version string, out, errOut io.Writ
 	jobService := newJobService(installer, accounts, agentApp.Service)
 	eventService := newEventService(installer, accounts, jobService, agentApp.Service)
 	dingApps := &dingapps.Service{Identity: accounts, Store: agentApp.Service.Store, Agents: agentApp.Service, Cloud: agentApp.Sandboxes, Cipher: installer.DingTalkSecret, Transport: dingapps.NewTransport()}
+	agentApp.Hub.OnCommit = dingApps.AgentCommitted
 	handler := server.New(server.Options{DingApps: dingApps, Runtime: r, Installer: installer, Static: web.DistFS(), Version: version, Identity: accounts, Media: files, Icons: icons, Models: modelService, WebAccess: webAccessService, Agents: agentApp.Service, AgentResources: agentApp.Resources, AgentHub: agentApp.Hub, Sandboxes: agentApp.Sandboxes, Jobs: jobService, Events: eventService})
 	listener, err := net.Listen("tcp", r.Server.Listen)
 	if err != nil {

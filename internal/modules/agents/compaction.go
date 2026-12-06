@@ -377,7 +377,7 @@ func (s *Service) ProcessPendingCompactions(ctx context.Context, limit int) erro
 }
 
 func (s *Service) RunCompactions(ctx context.Context, report func(error)) {
-	workqueue.Run(ctx, func() workqueue.Signal { return s.workSignal(workqueue.Compactions) }, func(ctx context.Context) (time.Duration, error) { return s.processCompactions(ctx, 4) }, report)
+	workqueue.Run(ctx, func() workqueue.Signal { return s.WorkSignal(workqueue.Compactions) }, func(ctx context.Context) (time.Duration, error) { return s.processCompactions(ctx, 4) }, report)
 }
 
 func (s *Service) processCompactions(ctx context.Context, limit int) (time.Duration, error) {

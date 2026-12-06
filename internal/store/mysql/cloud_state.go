@@ -3,6 +3,9 @@ package mysql
 import (
 	"database/sql"
 	"errors"
+	"strings"
+
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
 
 	a "github.com/ravenmk2/antspace/internal/modules/agents"
 	sb "github.com/ravenmk2/antspace/internal/modules/sandboxes"
@@ -101,6 +104,7 @@ func (t *agentsTx) Lease(id uint64, lock bool) (*a.CloudLeaseRow, error) {
 }
 
 func (t *agentsTx) InsertLease(v *a.CloudLeaseRow) error {
+	t.owner.markWork(workqueue.Cloud)
 	if e := t.syncSandboxLease(v); e != nil {
 		return e
 	}
@@ -109,6 +113,7 @@ func (t *agentsTx) InsertLease(v *a.CloudLeaseRow) error {
 }
 
 func (t *agentsTx) SaveLease(v *a.CloudLeaseRow) error {
+	t.owner.markWork(workqueue.Cloud)
 	if e := t.syncSandboxLease(v); e != nil {
 		return e
 	}
@@ -221,6 +226,11 @@ func (t *agentsTx) CloudOperation(id uint64, lock bool) (*a.CloudOperationRow, e
 }
 
 func (t *agentsTx) InsertCloudOperation(v *a.CloudOperationRow) error {
+	if strings.HasPrefix(v.Kind, "workspace_") {
+		t.owner.markWork(workqueue.Workspace)
+	} else if v.Kind != "terminal" {
+		t.owner.markWork(workqueue.Cloud)
+	}
 	r, e := t.named("INSERT INTO cloud_computer_operation(`cloud_computer_id`,`root_run_id`,`kind`,`status`,`operation_token`,`command_receipt_id`,`backend_generation`,`sandbox_instance_id`,`storage_generation`,`target_environment`,`target_spec_id`,`target_spec_version`,`intent`,`observation`,`actor_kind`,`actor_id`,`executor_epoch`,`fence_version`,`error_code`,`created_at`,`started_at`,`deadline_at`,`cancel_requested_at`,`finished_at`,`updated_at`) VALUES(:cloud_computer_id,:root_run_id,:kind,:status,:operation_token,:command_receipt_id,:backend_generation,:sandbox_instance_id,:storage_generation,:target_environment,:target_spec_id,:target_spec_version,:intent,:observation,:actor_kind,:actor_id,:executor_epoch,:fence_version,:error_code,:created_at,:started_at,:deadline_at,:cancel_requested_at,:finished_at,:updated_at)", v)
 	if e = modelID(r, e, &v.ID); e != nil {
 		return e
@@ -229,6 +239,11 @@ func (t *agentsTx) InsertCloudOperation(v *a.CloudOperationRow) error {
 }
 
 func (t *agentsTx) SaveCloudOperation(v *a.CloudOperationRow) error {
+	if strings.HasPrefix(v.Kind, "workspace_") {
+		t.owner.markWork(workqueue.Workspace)
+	} else if v.Kind != "terminal" {
+		t.owner.markWork(workqueue.Cloud)
+	}
 	// A confirmed replacement or deletion retires PTYs even if their browsers
 	// disconnected before the old instance went away.
 	if v.Status == "succeeded" && (v.Kind == "rebuild" || v.Kind == "delete") {

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
+
 	driver "github.com/go-sql-driver/mysql"
 	"github.com/ravenmk2/antspace/internal/agentcore"
 	"github.com/ravenmk2/antspace/internal/modeladapters"
@@ -122,6 +124,14 @@ func newAgentIntegrationFixtureFor(t *testing.T, variable string) *agentIntegrat
 
 func TestAgentsLifecycle(t *testing.T) {
 	f := newAgentIntegrationFixture(t)
+	t.Run("idle_worker_deadlines", func(t *testing.T) {
+		for _, kind := range []workqueue.Kind{workqueue.Sandbox, workqueue.Cloud, workqueue.Workspace, workqueue.Files, workqueue.Candidates, workqueue.Deadlines} {
+			delay, err := f.Store.WorkerDelay(f.Context, kind, f.Agents.Epoch)
+			if err != nil || delay != workqueue.AuditInterval {
+				t.Fatalf("queue %d: idle delay %s, error %v", kind, delay, err)
+			}
+		}
+	})
 	t.Run("management", func(t *testing.T) { agentManagementLifecycle(t, f) })
 	for _, test := range agentIntegrationCases {
 		t.Run(test.Name, func(t *testing.T) { test.Run(t, f) })

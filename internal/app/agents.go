@@ -101,7 +101,7 @@ func newAgentApplication(dataDir string, installer *install.Service, accounts *i
 	catalog := &agentToolCatalog{resources: resources, web: webService}
 	service.Catalog = agents.ResourceCatalog{Skill: resources.ReadSkillSnapshot, Tools: catalog.list, Tool: catalog.get, ValidateToolConstraints: catalog.validateConstraints, MCPArguments: mcp.ValidateArguments, MCPServer: resources.ValidateMCPServer, MCPIdentity: resources.ReadMCPIdentity, DiscoverMCP: resources.DiscoverMCP, AuthorizeTool: catalog.authorize}
 	modelsService.ReferenceCheck = service.ModelReferenceCheck
-	runtime := &agentcore.Runtime{Epoch: epoch, Store: service, Recovery: service, Engine: &eino.Engine{}, Hub: hub, Environment: sandboxes}
+	runtime := &agentcore.Runtime{Epoch: epoch, Store: service, Recovery: service, Engine: &eino.Engine{}, Hub: hub, Environment: sandboxes, WorkSignal: service.WorkSignal, WorkerDelay: service.WorkerDelay}
 	router := &webaccess.Router{Source: webService, ClassifyURL: func(ctx context.Context, raw string, allowed []string) (bool, error) {
 		hosts, err := installer.OutboundProtectedHosts()
 		if err != nil {
@@ -118,10 +118,7 @@ func newAgentApplication(dataDir string, installer *install.Service, accounts *i
 	runtime.Hooks = func(_ context.Context, execution agentcore.ExecutionContext) (agentcore.EngineHooks, error) {
 		return &agentcore.PersistentHooks{WaitChildren: runtime.AwaitChildReports, Execution: execution, Prepare: service.PrepareStep, RepairImages: service.RepairImageFiles, CompactOverflow: service.CompactOverflow, Models: agentModelFactory{modelsService}, Store: service, Tools: runner, Hub: hub, Estimate: estimateAgentRequest}, nil
 	}
-	service.Committed = func(ctx context.Context, receipt agentcore.CommitReceipt) {
-		hub.Committed(ctx, receipt)
-		runtime.Notify()
-	}
+	service.Committed = hub.Committed
 	service.ResumeRoot = runtime.StartRoot
 	service.CancelRun = runtime.Cancel
 	service.SessionChanged = hub.SessionChanged
@@ -218,18 +215,6 @@ func maintainAgentResources(ctx context.Context, installer *install.Service, app
 	// Slow MCP endpoints cannot delay skill validation, file cleanup or timed
 	// interactions. Each queue has one bounded worker, never overlapping itself.
 	var workers sync.WaitGroup
-	sandboxWorker := func(work func(context.Context, int) error, limit int) func(context.Context) error {
-		return func(ctx context.Context) error {
-			connection, err := installer.SandboxConnection()
-			if err != nil {
-				return err
-			}
-			if connection.MaintenanceState != "normal" {
-				return nil
-			}
-			return work(ctx, limit)
-		}
-	}
 	for _, queue := range []struct {
 		changed workqueue.Signal
 		idle    time.Duration
@@ -255,33 +240,45 @@ func maintainAgentResources(ctx context.Context, installer *install.Service, app
 	workers.Go(func() {
 		app.Service.RunCompactions(ctx, func(err error) { logger.Error("agent compaction maintenance failed", "error", err) })
 	})
-	for _, process := range []func(context.Context) error{
-		func(c context.Context) error { return app.Resources.CleanupMCPDebug(c) },
-		sandboxWorker(app.Sandboxes.ReconcileResources, 32),
-		sandboxWorker(app.Sandboxes.ProcessPending, 8),
-		sandboxWorker(app.Sandboxes.ProcessWorkspaceOperations, 8),
-		sandboxWorker(app.Sandboxes.ProcessFileOperations, 8),
+	for _, q := range []struct {
+		kind    workqueue.Kind
+		limit   int
+		process func(context.Context, int) error
+	}{
+		{workqueue.Sandbox, 32, app.Sandboxes.ReconcileResources}, {workqueue.Cloud, 8, app.Sandboxes.ProcessPending},
+		{workqueue.Workspace, 8, app.Sandboxes.ProcessWorkspaceOperations}, {workqueue.Files, 8, app.Sandboxes.ProcessFileOperations},
 	} {
 		workers.Go(func() {
-			poll := time.NewTicker(time.Second)
-			defer poll.Stop()
-			for {
-				if ctx.Err() != nil {
-					return
+			workqueue.Run(ctx, func() workqueue.Signal { return app.Service.WorkSignal(q.kind) }, func(ctx context.Context) (time.Duration, error) {
+				if installer.Status(ctx).State != install.Ready {
+					return time.Second, nil
 				}
-				if installer.Status(ctx).State == install.Ready {
-					if err := process(ctx); err != nil && ctx.Err() == nil {
-						logger.Error("agent resource maintenance failed")
-					}
+				connection, err := installer.SandboxConnection()
+				if err != nil {
+					return 0, err
 				}
-				select {
-				case <-ctx.Done():
-					return
-				case <-poll.C:
+				if connection.MaintenanceState != "normal" {
+					return workqueue.IdleInterval, nil
 				}
-			}
+				if err := q.process(workqueue.Processing(ctx, q.kind), q.limit); err != nil {
+					return 0, err
+				}
+				return app.Service.WorkerDelay(ctx, q.kind)
+			}, func(err error) { logger.Error("sandbox maintenance failed", "error", err) })
 		})
 	}
+	workers.Go(func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				_ = app.Resources.CleanupMCPDebug(ctx)
+			}
+		}
+	})
 	workers.Wait()
 }
 

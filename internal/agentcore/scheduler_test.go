@@ -65,7 +65,7 @@ func TestSchedulerScansPastUnclaimableCandidates(t *testing.T) {
 	if err := r.validate(); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.tick(t.Context()); err != nil {
+	if err := r.discover(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if len(store.claims) != 3 || len(store.cursors) != 3 || store.cursors[2] != 2 {

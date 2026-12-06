@@ -12,6 +12,12 @@ type Kind uint8
 const (
 	Titles Kind = iota
 	Compactions
+	Sandbox
+	Cloud
+	Workspace
+	Files
+	Candidates
+	Deadlines
 	queueCount
 )
 
@@ -37,6 +43,17 @@ func Watch(store any, k Kind) Signal {
 		return s.WorkSignal(k)
 	}
 	return nil
+}
+
+type processingKey struct{}
+
+// Processing prevents a worker from waking itself on its own maintenance writes.
+func Processing(ctx context.Context, k Kind) context.Context {
+	return context.WithValue(ctx, processingKey{}, k)
+}
+func IsProcessing(ctx context.Context, k Kind) bool {
+	current, ok := ctx.Value(processingKey{}).(Kind)
+	return ok && current == k
 }
 
 // Run scans at startup, after committed changes, and at the earliest persisted deadline.

@@ -158,6 +158,7 @@ type streamSession struct {
 // Hub is only an in-process observation buffer. Authorization and durable
 // snapshots are supplied by the host; subscribing never starts an execution.
 type Hub struct {
+	OnCommit             func(CommitReceipt)
 	mu                   sync.Mutex
 	epoch                string
 	sessions             map[ID]*streamSession
@@ -265,6 +266,9 @@ func (h *Hub) publish(s *streamSession, n Notice) {
 	}
 }
 func (h *Hub) Committed(_ context.Context, r CommitReceipt) {
+	if h.OnCommit != nil {
+		h.OnCommit(r)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	seen := map[ID]bool{}

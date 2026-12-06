@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
 
 	"github.com/jmoiron/sqlx"
 	"github.com/ravenmk2/antspace/internal/modules/agents"
@@ -17,12 +20,16 @@ import (
 )
 
 type Service struct {
-	Identity  *identity.Service
-	Store     identity.Provider
-	Agents    *agents.Service
-	Cloud     *agents.CloudService
-	Cipher    func(string, string, bool) (string, error)
-	Transport *Transport
+	workerMu      sync.Mutex
+	workers       map[uint64]*botWorker
+	configOnce    sync.Once
+	configChanged workqueue.Signal
+	Identity      *identity.Service
+	Store         identity.Provider
+	Agents        *agents.Service
+	Cloud         *agents.CloudService
+	Cipher        func(string, string, bool) (string, error)
+	Transport     *Transport
 }
 
 type Scope struct {
@@ -188,6 +195,10 @@ func (s *Service) Admin(ctx context.Context, raw string, scope Scope, id, group 
 		}
 		return q.SelectContext(ctx, &view.Agents, "SELECT id,name,executor_kind FROM agent WHERE scope_kind=? AND scope_key=? AND agent_type='service' AND deleted_at IS NULL AND enabled=1 ORDER BY name,id", scope.Kind, scope.ID)
 	})
+	if err == nil && (w != nil || d != nil) {
+		s.configSignal().Notify()
+		s.routesChanged(id)
+	}
 	return
 }
 func opaque(s string, limit int) bool {
