@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	driver "github.com/go-sql-driver/mysql"
@@ -28,7 +29,8 @@ import (
 )
 
 type Store struct {
-	workqueue.Signals
+	*workqueue.Signals
+	releaseSignals             func()
 	db                         *sqlx.DB
 	name                       string
 	jobsChanged, eventsChanged workqueue.Signal
@@ -84,9 +86,47 @@ func Open(d config.Database, migration bool) (install.Backend, error) {
 	db.SetMaxIdleConns(poolSize)
 	db.SetConnMaxIdleTime(time.Minute)
 	db.SetConnMaxLifetime(3 * time.Minute)
-	return &Store{db: db, name: d.Name, jobsChanged: make(chan struct{}, 1), eventsChanged: make(chan struct{}, 1)}, nil
+	signals, release := acquireSignals(cfg.Addr + "/" + cfg.DBName)
+	return &Store{
+		db: db, name: d.Name, Signals: signals, releaseSignals: sync.OnceFunc(release),
+		jobsChanged: signals.WorkSignal(workqueue.Jobs), eventsChanged: signals.WorkSignal(workqueue.Events),
+	}, nil
 }
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	err := s.db.Close()
+	s.releaseSignals()
+	return err
+}
+
+type schemaSignals struct {
+	signals workqueue.Signals
+	users   int
+}
+
+var openSchemas = struct {
+	sync.Mutex
+	entries map[string]*schemaSignals
+}{entries: make(map[string]*schemaSignals)}
+
+// Overlapping store handles for the same schema share commit notifications.
+func acquireSignals(key string) (*workqueue.Signals, func()) {
+	openSchemas.Lock()
+	entry := openSchemas.entries[key]
+	if entry == nil {
+		entry = &schemaSignals{}
+		openSchemas.entries[key] = entry
+	}
+	entry.users++
+	openSchemas.Unlock()
+	return &entry.signals, func() {
+		openSchemas.Lock()
+		defer openSchemas.Unlock()
+		entry.users--
+		if entry.users == 0 {
+			delete(openSchemas.entries, key)
+		}
+	}
+}
 
 var versionPattern = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)`)
 

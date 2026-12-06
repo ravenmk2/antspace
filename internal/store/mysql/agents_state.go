@@ -360,6 +360,9 @@ func (t *agentsTx) PublicOperation(id uint64, lock bool) (*a.PublicOperationRow,
 	return v, e
 }
 func (t *agentsTx) InsertPublicOperation(v *a.PublicOperationRow) error {
+	if v.Kind == "skill_validate" && v.Status == "queued" {
+		t.owner.markWork(workqueue.Skills)
+	}
 	r, e := t.named("INSERT INTO agent_operation(`command_receipt_id`,`kind`,`subject_kind`,`subject_id`,`content_domain`,`content_session_id`,`owner_user_id`,`agent_id`,`status`,`config_snapshot`,`result`,`staged_file_id`,`published_skill_version_id`,`error_code`,`actor_user_id`,`executor_epoch`,`fence_version`,`created_at`,`started_at`,`deadline_at`,`finished_at`,`expires_at`,`updated_at`) VALUES(:command_receipt_id,:kind,:subject_kind,:subject_id,:content_domain,:content_session_id,:owner_user_id,:agent_id,:status,:config_snapshot,:result,:staged_file_id,:published_skill_version_id,:error_code,:actor_user_id,:executor_epoch,:fence_version,:created_at,:started_at,:deadline_at,:finished_at,:expires_at,:updated_at)", v)
 	return modelID(r, e, &v.ID)
 }

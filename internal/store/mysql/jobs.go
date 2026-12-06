@@ -380,8 +380,10 @@ func (t *jobTx) WorkJobs() (workqueue.Poll, error) {
 	return t.pollWork(t.store.jobsChanged, `SELECT job_id AS id, MIN(wait_us) AS wait_us FROM (
     SELECT job_id, 0 AS wait_us FROM job_run WHERE status='queued'
     UNION ALL
-    SELECT job_id, GREATEST(0,TIMESTAMPDIFF(MICROSECOND,UTC_TIMESTAMP(3),next_fire_at))
-    FROM job_schedule WHERE enabled=TRUE AND next_fire_at<=TIMESTAMPADD(MICROSECOND,?,UTC_TIMESTAMP(3))
+    SELECT job_id,0 FROM job_schedule WHERE enabled=TRUE AND next_fire_at<=UTC_TIMESTAMP(3)
+    UNION ALL
+    (SELECT job_id,TIMESTAMPDIFF(MICROSECOND,UTC_TIMESTAMP(3),next_fire_at)
+     FROM job_schedule WHERE enabled=TRUE AND next_fire_at>UTC_TIMESTAMP(3) ORDER BY next_fire_at LIMIT 1)
     ) candidates GROUP BY job_id ORDER BY job_id`)
 }
 func (t *jobTx) RecoveryJobs() ([]uint64, error) {

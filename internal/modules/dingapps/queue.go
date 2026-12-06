@@ -39,21 +39,17 @@ func (s *Service) detachWorker(id uint64, w *botWorker) {
 		delete(s.workers, id)
 	}
 }
-func (s *Service) wakeBot(id uint64) {
+func (s *Service) wakeInbox(appID uint64, routesChanged bool) {
 	s.workerMu.Lock()
 	defer s.workerMu.Unlock()
-	if w := s.workers[id]; w != nil {
-		w.changed.Notify()
-	}
-}
-
-// A route edit can invalidate queued replies even when the agent emits no events.
-func (s *Service) routesChanged(appID uint64) {
-	s.workerMu.Lock()
-	defer s.workerMu.Unlock()
-	if w := s.workers[appID]; w != nil {
-		for session := range w.waiting {
-			w.dirty[session] = true
+	for id, w := range s.workers {
+		if appID != 0 && id != appID {
+			continue
+		}
+		if routesChanged {
+			for session := range w.waiting {
+				w.dirty[session] = true
+			}
 		}
 		w.changed.Notify()
 	}

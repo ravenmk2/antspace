@@ -161,7 +161,8 @@ type Repository interface {
 	Logs(Filter) ([]SendLog, int, error)
 	Log(uint64) (*SendLog, error)
 	Busy(uint64, uint64) (bool, error)
-	Prune(time.Time) error
+	Prune(time.Time) (bool, error)
+	Recover(time.Time) error
 }
 type Service struct {
 	Identity *identity.Service

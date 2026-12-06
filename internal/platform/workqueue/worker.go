@@ -2,6 +2,7 @@ package workqueue
 
 import (
 	"context"
+	"math/rand/v2"
 	"sync"
 	"time"
 )
@@ -18,6 +19,9 @@ const (
 	Files
 	Candidates
 	Deadlines
+	Jobs
+	Events
+	Skills
 	queueCount
 )
 
@@ -38,6 +42,13 @@ func (s *Signals) WorkSignal(k Kind) Signal {
 	return s.channels[k]
 }
 
+// WakeWorkers rebuilds queue timers after the installation reconnects to its database.
+func (s *Signals) WakeWorkers() {
+	for k := Kind(0); k < queueCount; k++ {
+		s.WorkSignal(k).Notify()
+	}
+}
+
 func Watch(store any, k Kind) Signal {
 	if s, ok := store.(interface{ WorkSignal(Kind) Signal }); ok {
 		return s.WorkSignal(k)
@@ -56,6 +67,14 @@ func IsProcessing(ctx context.Context, k Kind) bool {
 	return ok && current == k
 }
 
+// AuditDelay spreads independent idle scans while preserving earlier business deadlines.
+func AuditDelay(delay time.Duration) time.Duration {
+	if delay < AuditInterval {
+		return delay
+	}
+	return AuditInterval - time.Duration(rand.Int64N(int64(30*time.Second)))
+}
+
 // Run scans at startup, after committed changes, and at the earliest persisted deadline.
 // A buffered signal survives a commit racing discovery or the transition to sleep.
 func Run(ctx context.Context, signal func() Signal, scan func(context.Context) (time.Duration, error), report func(error)) {
@@ -69,7 +88,7 @@ func Run(ctx context.Context, signal func() Signal, scan func(context.Context) (
 			report(err)
 			delay = time.Second
 		}
-		timer := time.NewTimer(min(delay, AuditInterval))
+		timer := time.NewTimer(AuditDelay(delay))
 		select {
 		case <-ctx.Done():
 			timer.Stop()

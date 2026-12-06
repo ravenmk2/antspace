@@ -49,7 +49,9 @@ func newAgentApplication(dataDir string, installer *install.Service, accounts *i
 	epoch := cryptox.ID()
 	hub := agentcore.NewHub(epoch)
 	service := &agents.Service{FileCleanup: make(workqueue.Signal, 1), Identity: accounts, Store: store, ETag: installer.AgentETag, Models: modelsService, Files: files, Epoch: epoch}
-	resources := &agentresources.Service{SkillValidation: make(workqueue.Signal, 1), SkillCleanup: make(workqueue.Signal, 1), Identity: accounts, Store: store, Cipher: installer.AgentResourceSecret, ETag: installer.AgentETag, Files: files, Epoch: epoch,
+	resources := &agentresources.Service{
+		DebugChanged: make(workqueue.Signal, 1), SkillCleanup: make(workqueue.Signal, 1),
+		Identity: accounts, Store: store, Cipher: installer.AgentResourceSecret, ETag: installer.AgentETag, Files: files, Epoch: epoch,
 		MCPFactory: func(_ context.Context, config mcp.Config) (agentresources.MCPClient, error) {
 			hosts, err := installer.OutboundProtectedHosts()
 			if err != nil {
@@ -220,9 +222,8 @@ func maintainAgentResources(ctx context.Context, installer *install.Service, app
 		idle    time.Duration
 		scan    func(context.Context) (bool, error)
 	}{
-		{app.Resources.SkillValidation, workqueue.IdleInterval, func(c context.Context) (bool, error) { return app.Resources.ProcessSkills(c, 4) }},
-		{app.Resources.SkillCleanup, time.Minute, func(c context.Context) (bool, error) { return app.Resources.CleanupSkills(c, 20) }},
-		{app.Service.FileCleanup, time.Minute, func(c context.Context) (bool, error) { return app.Service.ProcessFileMaintenance(c, 20) }},
+		{app.Resources.SkillCleanup, 15 * time.Minute, func(c context.Context) (bool, error) { return app.Resources.CleanupSkills(c, 20) }},
+		{app.Service.FileCleanup, 15 * time.Minute, func(c context.Context) (bool, error) { return app.Service.ProcessFileMaintenance(c, 20) }},
 	} {
 		workers.Go(func() {
 			runMaintenanceQueue(ctx, queue.changed, queue.idle, func(c context.Context) bool {
@@ -237,6 +238,9 @@ func maintainAgentResources(ctx context.Context, installer *install.Service, app
 			})
 		})
 	}
+	workers.Go(func() {
+		app.Resources.RunSkillValidation(ctx, func(err error) { logger.Error("skill validation failed", "error", err) })
+	})
 	workers.Go(func() {
 		app.Service.RunCompactions(ctx, func(err error) { logger.Error("agent compaction maintenance failed", "error", err) })
 	})
@@ -267,18 +271,7 @@ func maintainAgentResources(ctx context.Context, installer *install.Service, app
 			}, func(err error) { logger.Error("sandbox maintenance failed", "error", err) })
 		})
 	}
-	workers.Go(func() {
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				_ = app.Resources.CleanupMCPDebug(ctx)
-			}
-		}
-	})
+	workers.Go(func() { app.Resources.RunMCPDebugCleanup(ctx) })
 	workers.Wait()
 }
 

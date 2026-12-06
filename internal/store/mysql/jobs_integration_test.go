@@ -333,6 +333,13 @@ func verifyJobs(t *testing.T, db *Store, service *jobs.Service, admin, member, o
 	if _, err := db.db.Exec("UPDATE job_run SET status='running',started_at=UTC_TIMESTAMP(3) WHERE id=?", recoveryID); err != nil {
 		t.Fatal(err)
 	}
+	// Stage an overdue occurrence while the dispatcher is stopped, as after downtime.
+	cron := fmt.Sprintf("%d * * * *", (time.Now().UTC().Minute()+30)%60)
+	schedule := testData(admin.call(t, "POST", path+"/schedules", map[string]any{"code": "every-minute", "name": "每分钟", "cron": cron, "enabled": true, "inputs": map[string]any{}}, 200, nil))
+	admin.call(t, "POST", path+"/schedule-preview", map[string]string{"cron": cron}, 200, nil)
+	if _, err := db.db.Exec("UPDATE job_schedule SET next_fire_at=UTC_TIMESTAMP(3)-INTERVAL 1 SECOND WHERE id=?", schedule["id"]); err != nil {
+		t.Fatal(err)
+	}
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	done2 := make(chan struct{})
 	go func() { defer close(done2); service.Work(ctx2, logger) }()
@@ -341,10 +348,26 @@ func verifyJobs(t *testing.T, db *Store, service *jobs.Service, admin, member, o
 	if recovered["error_code"] != "SERVICE_INTERRUPTED" {
 		t.Fatal("recovery", recovered)
 	}
-	// Schedule preview and durable misfire handling.
-	schedule := testData(admin.call(t, "POST", path+"/schedules", map[string]any{"code": "every-minute", "name": "每分钟", "cron": "* * * * *", "enabled": true, "inputs": map[string]any{}}, 200, nil))
-	admin.call(t, "POST", path+"/schedule-preview", map[string]string{"cron": "* * * * *"}, 200, nil)
-	if _, err := db.db.Exec("UPDATE job_schedule SET next_fire_at=UTC_TIMESTAMP(3)-INTERVAL 1 SECOND WHERE id=?", schedule["id"]); err != nil {
+	// Recovery records missed occurrences without replaying them. A live
+	// schedule edit uses the repository transaction that notifies the worker.
+	var missed int
+	if err := db.db.Get(&missed, "SELECT COUNT(*) FROM audit_event WHERE action='job.schedule_missed' AND JSON_UNQUOTE(JSON_EXTRACT(detail,'$.schedule_id'))=?", schedule["id"]); err != nil || missed != 1 {
+		t.Fatal("missing schedule recovery audit", missed, err)
+	}
+	scheduleID, err := strconv.ParseUint(schedule["id"].(string), 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Transact(ctx2, func(tx identity.Tx) error {
+		repo := tx.(*identityTx).Jobs()
+		plan, err := repo.Schedule(scheduleID)
+		if err != nil {
+			return err
+		}
+		due := time.Now().UTC().Add(500 * time.Millisecond).Truncate(time.Millisecond)
+		plan.Next = &due
+		return repo.SaveSchedule(plan)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)

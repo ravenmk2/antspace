@@ -47,7 +47,7 @@ func (s *Service) MyBindings(ctx context.Context, raw string) ([]StaffBinding, *
 }
 
 func (s *Service) Unbind(ctx context.Context, raw string, id uint64) (*identity.Auth, error) {
-	return s.Identity.BusinessAccess(ctx, raw, nil, func(tx identity.Tx, a *identity.Auth) error {
+	auth, err := s.Identity.BusinessAccess(ctx, raw, nil, func(tx identity.Tx, a *identity.Auth) error {
 		q, err := db(tx)
 		if err != nil {
 			return err
@@ -65,6 +65,11 @@ func (s *Service) Unbind(ctx context.Context, raw string, id uint64) (*identity.
 		}
 		return staffAudit(tx, a.User, "dingtalk.staff.unbind", id)
 	})
+	// A staff binding is shared by all bots in a corporation.
+	if err == nil {
+		s.wakeInbox(0, true)
+	}
+	return auth, err
 }
 
 func staffAudit(tx identity.Tx, u *identity.User, action string, id uint64) error {

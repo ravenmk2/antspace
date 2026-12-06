@@ -14,6 +14,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
+
 	"github.com/ravenmk2/antspace/internal/modules/agents"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
 	"github.com/ravenmk2/antspace/internal/platform/cryptox"
@@ -257,8 +259,6 @@ func (s *Service) UploadSkill(ctx context.Context, raw, key, filename, skillID s
 	})
 	if e != nil || result.Replayed {
 		s.orphanUpload(ctx, file.ID)
-	} else {
-		s.SkillValidation.Notify()
 	}
 	return result, e
 }
@@ -398,6 +398,31 @@ func (s *Service) RecoverSkills(ctx context.Context) error {
 		return r.RecoverSkillReaders(s.Epoch, now)
 	})
 }
+func (s *Service) RunSkillValidation(ctx context.Context, report func(error)) {
+	workqueue.Run(ctx, func() workqueue.Signal {
+		store, err := s.Store()
+		if err != nil {
+			return nil
+		}
+		return workqueue.Watch(store, workqueue.Skills)
+	}, func(ctx context.Context) (time.Duration, error) {
+		found, err := s.ProcessSkills(ctx, 4)
+		if err != nil || found {
+			return time.Second, err
+		}
+		store, err := s.Store()
+		if err != nil {
+			return 0, err
+		}
+		if p, ok := store.(interface {
+			WorkerDelay(context.Context, workqueue.Kind, string) (time.Duration, error)
+		}); ok {
+			return p.WorkerDelay(ctx, workqueue.Skills, s.Epoch)
+		}
+		return workqueue.IdleInterval, nil
+	}, report)
+}
+
 func (s *Service) ProcessSkills(ctx context.Context, limit int) (bool, error) {
 	if s.Epoch == "" || s.Files == nil || limit < 1 || limit > 100 {
 		return false, unavailable()

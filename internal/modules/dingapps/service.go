@@ -197,7 +197,7 @@ func (s *Service) Admin(ctx context.Context, raw string, scope Scope, id, group 
 	})
 	if err == nil && (w != nil || d != nil) {
 		s.configSignal().Notify()
-		s.routesChanged(id)
+		s.wakeInbox(id, true)
 	}
 	return
 }

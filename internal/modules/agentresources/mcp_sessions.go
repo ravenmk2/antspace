@@ -82,6 +82,7 @@ func (s *Service) releaseDebug(e *mcpDebugSession, keep bool) {
 		delete(s.debugSessions, e.id)
 	}
 	s.debugMu.Unlock()
+	s.DebugChanged.Notify()
 	if !keep {
 		e.close()
 	}
@@ -100,6 +101,34 @@ func (s *Service) CleanupMCPDebug(context.Context) error {
 		e.close()
 	}
 	return nil
+}
+func (s *Service) RunMCPDebugCleanup(ctx context.Context) {
+	for ctx.Err() == nil {
+		_ = s.CleanupMCPDebug(ctx)
+		s.debugMu.Lock()
+		var next time.Time
+		for _, session := range s.debugSessions {
+			due := session.lastUsed.Add(debugIdle)
+			if !session.busy && (next.IsZero() || due.Before(next)) {
+				next = due
+			}
+		}
+		s.debugMu.Unlock()
+		var expiry <-chan time.Time
+		var timer *time.Timer
+		if !next.IsZero() {
+			timer = time.NewTimer(time.Until(next))
+			expiry = timer.C
+		}
+		select {
+		case <-ctx.Done():
+		case <-s.DebugChanged:
+		case <-expiry:
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+	}
 }
 func (s *Service) CloseMCPDebug() {
 	s.debugMu.Lock()

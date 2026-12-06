@@ -116,7 +116,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 			if err != nil {
 				delay = r.PollInterval
 			}
-			deadlines.Reset(delay)
+			deadlines.Reset(workqueue.AuditDelay(delay))
 		} else {
 			err = r.discover(ctx)
 			if err == nil && r.WorkerDelay != nil {
@@ -125,7 +125,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 			if err != nil {
 				delay = r.PollInterval
 			}
-			candidates.Reset(delay)
+			candidates.Reset(workqueue.AuditDelay(delay))
 		}
 		if err != nil && ctx.Err() == nil {
 			r.report(err)

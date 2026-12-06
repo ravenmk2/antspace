@@ -16,6 +16,7 @@ import (
 	r "github.com/ravenmk2/antspace/internal/modules/agentresources"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
 	"github.com/ravenmk2/antspace/internal/platform/cryptox"
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
 )
 
 func init() {
@@ -54,7 +55,7 @@ func skillResourceLifecycle(t *testing.T, f *agentIntegrationFixture) {
 		mac := hmac.New(sha256.New, cryptox.Derive(f.Key, "agentresources-etags"))
 		mac.Write([]byte(v))
 		return hex.EncodeToString(mac.Sum(nil))
-	}, Files: f.Agents.Files, Epoch: "skill-integration", SkillValidation: make(chan struct{}, 1)}
+	}, Files: f.Agents.Files, Epoch: "skill-integration"}
 	created, e := svc.CreateSkill(ctx, raw, cryptox.ID(), r.SkillCreate{Name: "source-review", Title: "源码核对"})
 	if e != nil {
 		t.Fatal(e)
@@ -70,7 +71,7 @@ func skillResourceLifecycle(t *testing.T, f *agentIntegrationFixture) {
 		t.Fatal("upload admission")
 	}
 	select {
-	case <-svc.SkillValidation:
+	case <-f.Store.WorkSignal(workqueue.Skills):
 	default:
 		t.Fatal("committed upload did not wake validation")
 	}
@@ -80,7 +81,7 @@ func skillResourceLifecycle(t *testing.T, f *agentIntegrationFixture) {
 		t.Fatal("upload replay", e)
 	}
 	select {
-	case <-svc.SkillValidation:
+	case <-f.Store.WorkSignal(workqueue.Skills):
 		t.Fatal("replay woke validation without enqueuing work")
 	default:
 	}

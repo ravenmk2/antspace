@@ -31,6 +31,8 @@ func (s *Store) WorkerDelay(ctx context.Context, k workqueue.Kind, epoch string)
     SELECT MIN(IF(executor_epoch<>? OR status IN ('queued','outcome_unknown'),UTC_TIMESTAMP(3),deadline_at)) due FROM cloud_computer_operation WHERE finished_at IS NULL AND kind LIKE 'workspace!_%' ESCAPE '!'
     UNION ALL SELECT UTC_TIMESTAMP(3) WHERE EXISTS(SELECT 1 FROM cloud_computer_operation WHERE kind='workspace_download'
       AND JSON_UNQUOTE(JSON_EXTRACT(observation,'$.local_storage_key'))<>'' AND (executor_epoch<>? OR JSON_EXTRACT(observation,'$.local_cleanup_pending')=true))) pending`
+	case workqueue.Skills:
+		query = `SELECT MIN(deadline_at) FROM agent_operation WHERE kind='skill_validate' AND status='running'`
 	case workqueue.Files:
 		args = []any{epoch}
 		query = `SELECT MIN(IF(executor_epoch<>? OR status IN ('outcome_unknown','cancelled'),UTC_TIMESTAMP(3),deadline_at)) FROM agent_file_operation WHERE finished_at IS NULL`

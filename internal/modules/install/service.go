@@ -152,13 +152,17 @@ func (s *Service) load(ctx context.Context) error {
 			_ = b.Close()
 			return err
 		}
-		if s.backend != nil {
+		reconnected := s.backend != nil
+		if reconnected {
 			_ = s.backend.Close()
 		}
 		s.installationID = m.InstallationID
 		s.cleanupPassword()
 		s.backend = b
 		s.state = Ready
+		if wake, ok := b.(interface{ WakeWorkers() }); reconnected && ok {
+			wake.WakeWorkers()
+		}
 		return nil
 	}
 	clean, err := s.freshData()

@@ -5,7 +5,7 @@ import "time"
 
 const ActiveInterval = 250 * time.Millisecond
 
-// IdleInterval bounds discovery latency for writes from a different store instance.
+// IdleInterval is the short retry interval for unavailable integrations.
 const IdleInterval = 3 * time.Second
 
 // Poll contains runnable IDs and the triggers for the next discovery pass.

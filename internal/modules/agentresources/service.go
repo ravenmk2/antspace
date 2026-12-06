@@ -53,7 +53,7 @@ type Service struct {
 	ETag                 func(string) string
 	Files                *agents.ByteStore
 	Epoch                string
-	SkillValidation      workqueue.Signal
+	DebugChanged         workqueue.Signal
 	SkillCleanup         workqueue.Signal
 	skillReleaseMu       sync.Mutex
 	pendingSkillReleases map[uint64]struct{}

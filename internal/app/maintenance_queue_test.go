@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -14,21 +15,21 @@ func TestMaintenanceQueueWakesAndDrainsBeforeIdling(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		signal := make(workqueue.Signal, 1)
-		var calls int
+		var calls atomic.Int32
 		go runMaintenanceQueue(ctx, signal, time.Minute, func(context.Context) bool {
-			calls++
-			if calls == 2 {
+			n := calls.Add(1)
+			if n == 2 {
 				// A second commit races the in-progress discovery.
 				signal.Notify()
 				signal.Notify()
 			}
-			return calls == 3
+			return n == 3
 		})
-		check := func(want int) {
+		check := func(want int32) {
 			t.Helper()
 			synctest.Wait()
-			if calls != want {
-				t.Fatalf("got %d scans, want %d", calls, want)
+			if got := calls.Load(); got != want {
+				t.Fatalf("got %d scans, want %d", got, want)
 			}
 		}
 		check(1)

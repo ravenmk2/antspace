@@ -34,7 +34,11 @@ func maintainAvatars(ctx context.Context, installer *install.Service, accounts *
 				}
 			}
 			if store, ok := installer.Backend().(identity.Store); ok {
-				for name, clean := range map[string]func(context.Context, identity.Store, time.Time) error{"email": email.Clean, "sms": sms.Clean, "dingtalk": dingtalk.Clean} {
+				cleanEmail, cleanSMS := email.Recover, sms.Recover
+				if cleanMedia {
+					cleanEmail, cleanSMS = email.Clean, sms.Clean
+				}
+				for name, clean := range map[string]func(context.Context, identity.Store, time.Time) error{"email": cleanEmail, "sms": cleanSMS, "dingtalk": dingtalk.Clean} {
 					if err := clean(work, store, time.Now().UTC()); err != nil && ctx.Err() == nil {
 						logger.Error("delivery maintenance failed", "module", name)
 					}

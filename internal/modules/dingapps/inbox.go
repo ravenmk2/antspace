@@ -152,7 +152,9 @@ func registerConversation(ctx context.Context, q *sqlx.Tx, b bot, m message, exi
 }
 
 func (s *Service) receive(ctx context.Context, held bot, m message) error {
+	var queued, routesChanged bool
 	err := s.work(ctx, func(tx identity.Tx, q *sqlx.Tx) error {
+		queued, routesChanged = false, false
 		b, e := lockBot(ctx, q, held.ID)
 		if e != nil {
 			return e
@@ -257,6 +259,7 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 			if err != nil {
 				return err
 			}
+			routesChanged = action.ResetSession
 			mapping, generation = &r.ID, &r.Generation
 			agent = &cfg.Agent
 			text = &action.Input
@@ -269,6 +272,7 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 		if e != nil || status == "ignored" {
 			return e
 		}
+		queued = true
 		if action.Notice != "" {
 			return queueReply(ctx, tx, q, uint64(id), "notice", action.Notice, nil)
 		}
@@ -284,8 +288,8 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 		}
 		return nil
 	})
-	if err == nil {
-		s.wakeBot(held.ID)
+	if err == nil && queued {
+		s.wakeInbox(held.ID, routesChanged)
 	}
 	return err
 }

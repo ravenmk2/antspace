@@ -14,6 +14,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
+
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/ravenmk2/antspace/internal/agentcore"
@@ -294,7 +296,8 @@ func (w *agentWS) serve() {
 	}()
 	expiry := time.NewTimer(time.Until(w.authentication.Auth().Session.ExpiresAt))
 	defer expiry.Stop()
-	ticker := time.NewTicker(5 * time.Second)
+	// Commits wake subscribers directly. A sparse audit repairs a missed durable notification.
+	ticker := time.NewTicker(workqueue.AuditInterval)
 	defer ticker.Stop()
 	for {
 		var changes <-chan struct{}

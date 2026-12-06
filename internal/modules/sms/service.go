@@ -437,11 +437,32 @@ func (s *Service) Log(ctx context.Context, raw string, id uint64) (Result, *iden
 }
 
 func Clean(ctx context.Context, store identity.Store, now time.Time) error {
-	return store.Transact(ctx, func(tx identity.Tx) error {
-		r, e := repository(tx)
-		if e != nil {
-			return e
+	if err := Recover(ctx, store, now); err != nil {
+		return err
+	}
+	// Release row locks between retention batches and drain backlogs after downtime.
+	for {
+		var full bool
+		err := store.Transact(ctx, func(tx identity.Tx) error {
+			r, err := repository(tx)
+			if err != nil {
+				return err
+			}
+			full, err = r.Prune(now)
+			return err
+		})
+		if err != nil || !full {
+			return err
 		}
-		return r.Prune(now)
+	}
+}
+
+func Recover(ctx context.Context, store identity.Store, now time.Time) error {
+	return store.Transact(ctx, func(tx identity.Tx) error {
+		r, err := repository(tx)
+		if err != nil {
+			return err
+		}
+		return r.Recover(now)
 	})
 }

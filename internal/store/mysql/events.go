@@ -245,7 +245,7 @@ func (t *eventTx) WorkSubscriptions() (workqueue.Poll, error) {
     FROM event_subscription s JOIN project p ON s.scope_kind='project' AND p.id=s.scope_id
     JOIN event_consumption c ON c.subscription_id=s.id AND c.queue_seq=s.next_consume_seq
     WHERE s.enabled=TRUE AND s.deleted_at IS NULL AND p.archived_at IS NULL AND
-    (c.status='queued' OR (c.status='retry_wait' AND c.next_retry_at<=TIMESTAMPADD(MICROSECOND,?,UTC_TIMESTAMP(3))))
+    (c.status='queued' OR (c.status='retry_wait' AND c.next_retry_at IS NOT NULL))
     ORDER BY wait_us,c.created_at,c.id LIMIT 100`)
 }
 func (t *eventTx) ActiveConsumptions() ([]e.Consumption, error) {

@@ -340,12 +340,20 @@ func (t *smsTx) Busy(profile, template uint64) (bool, error) {
 	err := t.tx.GetContext(t.ctx, &n, "SELECT COUNT(*) FROM sms_send_log WHERE status='in_progress' AND ((?<>0 AND profile_id=?) OR (?<>0 AND template_id=?))", profile, profile, template, template)
 	return n > 0, err
 }
-func (t *smsTx) Prune(now time.Time) error {
+func (t *smsTx) Recover(now time.Time) error {
 	if _, err := t.tx.ExecContext(t.ctx, "UPDATE sms_send_log SET status='unknown',finished_at=? WHERE status='in_progress' AND started_at<?", now, now.Add(-time.Minute)); err != nil {
 		return err
 	}
-	_, err := t.tx.ExecContext(t.ctx, "DELETE FROM sms_send_log WHERE started_at<? AND status<>'in_progress' ORDER BY started_at,id LIMIT 1000", now.Add(-30*24*time.Hour))
-	return err
+	return nil
+}
+func (t *smsTx) Prune(now time.Time) (bool, error) {
+
+	res, err := t.tx.ExecContext(t.ctx, "DELETE FROM sms_send_log WHERE started_at<? AND status<>'in_progress' ORDER BY started_at,id LIMIT 1000", now.Add(-30*24*time.Hour))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1000, err
 }
 
 func (t *smsTx) TemplateCount(id uint64) (int, error) {
