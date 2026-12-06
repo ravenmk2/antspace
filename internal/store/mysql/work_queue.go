@@ -6,15 +6,6 @@ import (
 	"github.com/ravenmk2/antspace/internal/platform/workqueue"
 )
 
-// A committed enqueue that races discovery remains buffered until the worker waits.
-// Each queue has a single worker and rescans the database after any notification.
-func notifyWorker(ch chan<- struct{}) {
-	select {
-	case ch <- struct{}{}:
-	default:
-	}
-}
-
 func (t *identityTx) pollWork(ch <-chan struct{}, query string) (workqueue.Poll, error) {
 	var rows []struct {
 		ID     uint64

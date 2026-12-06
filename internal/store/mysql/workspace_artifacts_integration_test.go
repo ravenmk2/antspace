@@ -284,7 +284,7 @@ func workspaceArtifactTransfers(t *testing.T, f *agentIntegrationFixture) {
 	if _, e = host.DeleteArtifact(ctx, f.AdminToken, artifact.ID, current.Tag, cryptox.ID()); e != nil {
 		t.Fatal(e)
 	}
-	if e = host.ProcessFileMaintenance(ctx, 100); e != nil {
+	if _, e = host.ProcessFileMaintenance(ctx, 100); e != nil {
 		t.Fatal(e)
 	}
 	var fileState string
@@ -431,7 +431,7 @@ func workspaceToolImage(t *testing.T, f *agentIntegrationFixture, svc *a.CloudSe
 	if e = svc.ProcessFileOperations(ctx, 100); e != nil {
 		t.Fatal(e)
 	}
-	if e = host.ProcessFileMaintenance(ctx, 100); e != nil {
+	if _, e = host.ProcessFileMaintenance(ctx, 100); e != nil {
 		t.Fatal(e)
 	}
 	var state string

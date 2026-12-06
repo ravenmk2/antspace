@@ -34,7 +34,7 @@ func cloudSkillBindingsIntegration(t *testing.T, f *agentIntegrationFixture, clo
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err = resources.ProcessSkills(ctx, 4); err != nil {
+		if _, err = resources.ProcessSkills(ctx, 4); err != nil {
 			t.Fatal(err)
 		}
 		current, err := resources.GetSkill(ctx, raw, skill.ID)

@@ -53,7 +53,7 @@ func safePreview(filename, media string) bool {
 func (s *Service) orphanAttachment(ctx context.Context, id uint64) {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	_ = s.background(cleanup, func(_ identity.Tx, _ Repository, st StateRepository) error {
+	err := s.background(cleanup, func(_ identity.Tx, _ Repository, st StateRepository) error {
 		file, e := st.File(id, true)
 		if e != nil {
 			return e
@@ -68,6 +68,9 @@ func (s *Service) orphanAttachment(ctx context.Context, id uint64) {
 		file.UpdatedAt = now
 		return st.SaveFile(file)
 	})
+	if err == nil {
+		s.FileCleanup.Notify()
+	}
 }
 
 func (s *Service) UploadAttachment(ctx context.Context, raw string, session uint64, key, filename string, source io.Reader) (*Result, error) {
@@ -305,7 +308,7 @@ func (s *Service) GetAttachment(ctx context.Context, raw string, session, id uin
 	})
 }
 func (s *Service) DeleteAttachment(ctx context.Context, raw string, session, id uint64, tag, key string) (*Result, error) {
-	return s.access(ctx, raw, false, func(tx identity.Tx, r Repository, a *identity.Auth, out *Result) error {
+	result, err := s.access(ctx, raw, false, func(tx identity.Tx, r Repository, a *identity.Auth, out *Result) error {
 		st, e := StateFor(tx)
 		if e != nil {
 			return e
@@ -373,4 +376,8 @@ func (s *Service) DeleteAttachment(ctx context.Context, raw string, session, id 
 			return nil
 		})
 	})
+	if err == nil && !result.Replayed {
+		s.FileCleanup.Notify()
+	}
+	return result, err
 }

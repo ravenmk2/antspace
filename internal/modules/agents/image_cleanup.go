@@ -12,7 +12,8 @@ import (
 
 // Idle cache retention is independent of original attachment retention. Only
 // owned derived blobs and provider IDs in the exact credential scope are removed.
-func (s *Service) ProcessImageCacheMaintenance(ctx context.Context, limit int) error {
+func (s *Service) ProcessImageCacheMaintenance(ctx context.Context, limit int) (bool, error) {
+	found := false
 	before := time.Now().UTC().Add(-7 * 24 * time.Hour)
 	for _, kind := range []string{"variant", "remote"} {
 		var candidates []ImageCacheRow
@@ -22,8 +23,9 @@ func (s *Service) ProcessImageCacheMaintenance(ctx context.Context, limit int) e
 			return e
 		})
 		if err != nil {
-			return err
+			return false, err
 		}
+		found = found || len(candidates) > 0
 		for _, candidate := range candidates {
 			token := NewStorageKey()
 			claimed := false
@@ -45,7 +47,7 @@ func (s *Service) ProcessImageCacheMaintenance(ctx context.Context, limit int) e
 				return st.SaveImageCache(kind, row)
 			})
 			if err != nil {
-				return err
+				return false, err
 			}
 			if !claimed {
 				continue
@@ -56,7 +58,7 @@ func (s *Service) ProcessImageCacheMaintenance(ctx context.Context, limit int) e
 				var variant imageVariant
 				if json.Unmarshal(candidate.Payload, &variant) != nil {
 					cancel()
-					return integrity()
+					return false, integrity()
 				}
 				if variant.Owned {
 					err = s.Files.Delete(variant.StorageKey)
@@ -68,7 +70,7 @@ func (s *Service) ProcessImageCacheMaintenance(ctx context.Context, limit int) e
 				var remote remoteImage
 				if json.Unmarshal(candidate.Payload, &remote) != nil {
 					cancel()
-					return integrity()
+					return false, integrity()
 				}
 				owned := append(remote.Retired, remote.File)
 				removed = true
@@ -91,7 +93,7 @@ func (s *Service) ProcessImageCacheMaintenance(ctx context.Context, limit int) e
 			}
 			cancel()
 			if err != nil {
-				return err
+				return false, err
 			}
 			err = s.background(ctx, func(_ identity.Tx, _ Repository, st StateRepository) error {
 				if removed {
@@ -112,9 +114,9 @@ func (s *Service) ProcessImageCacheMaintenance(ctx context.Context, limit int) e
 				return st.SaveImageCache(kind, row)
 			})
 			if err != nil {
-				return err
+				return false, err
 			}
 		}
 	}
-	return nil
+	return found, nil
 }

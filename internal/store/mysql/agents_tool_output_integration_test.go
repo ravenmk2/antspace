@@ -135,7 +135,7 @@ func runtimeToolOutput(t *testing.T, f *agentIntegrationFixture, agent uint64) {
 	}
 	runtimeAttempt(t, f, x, 1, modelcore.Message{Role: "assistant", Content: "reloaded"})
 	runtimeEnd(t, f, x)
-	if err = f.Agents.ProcessFileMaintenance(f.Context, 1000); err != nil {
+	if _, err = f.Agents.ProcessFileMaintenance(f.Context, 1000); err != nil {
 		t.Fatal(err)
 	}
 	var state string
@@ -171,7 +171,7 @@ func runtimeToolOutput(t *testing.T, f *agentIntegrationFixture, agent uint64) {
 	if _, err = f.Agents.Files.Write(f.Context, orphan.StorageKey, strings.NewReader(full), core.ToolOutputMaxBytes); err != nil {
 		t.Fatal(err)
 	}
-	if err = f.Agents.ProcessFileMaintenance(f.Context, 1000); err != nil {
+	if _, err = f.Agents.ProcessFileMaintenance(f.Context, 1000); err != nil {
 		t.Fatal(err)
 	}
 	if err = f.Store.db.GetContext(f.Context, &state, "SELECT state FROM agent_file WHERE id=?", orphan.ID); err != nil || state != "staged" {
@@ -180,7 +180,7 @@ func runtimeToolOutput(t *testing.T, f *agentIntegrationFixture, agent uint64) {
 	if _, err = f.Store.db.ExecContext(f.Context, "UPDATE agent_resource_reference SET executor_epoch='terminated-output-writer' WHERE id=?", lease.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err = f.Agents.ProcessFileMaintenance(f.Context, 1000); err != nil {
+	if _, err = f.Agents.ProcessFileMaintenance(f.Context, 1000); err != nil {
 		t.Fatal(err)
 	}
 	if err = f.Store.db.GetContext(f.Context, &state, "SELECT state FROM agent_file WHERE id=?", orphan.ID); err != nil || state != "deleted" {

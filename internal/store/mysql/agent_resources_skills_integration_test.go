@@ -54,7 +54,7 @@ func skillResourceLifecycle(t *testing.T, f *agentIntegrationFixture) {
 		mac := hmac.New(sha256.New, cryptox.Derive(f.Key, "agentresources-etags"))
 		mac.Write([]byte(v))
 		return hex.EncodeToString(mac.Sum(nil))
-	}, Files: f.Agents.Files, Epoch: "skill-integration"}
+	}, Files: f.Agents.Files, Epoch: "skill-integration", SkillValidation: make(chan struct{}, 1)}
 	created, e := svc.CreateSkill(ctx, raw, cryptox.ID(), r.SkillCreate{Name: "source-review", Title: "源码核对"})
 	if e != nil {
 		t.Fatal(e)
@@ -69,10 +69,20 @@ func skillResourceLifecycle(t *testing.T, f *agentIntegrationFixture) {
 	if upload.Status != 202 || upload.OperationID == nil {
 		t.Fatal("upload admission")
 	}
+	select {
+	case <-svc.SkillValidation:
+	default:
+		t.Fatal("committed upload did not wake validation")
+	}
 	uploadID := *upload.OperationID
 	replay, e := svc.UploadSkill(ctx, raw, key, "review.zip", strconv.FormatUint(skill.ID, 10), bytes.NewReader(archive))
 	if e != nil || !replay.Replayed {
 		t.Fatal("upload replay", e)
+	}
+	select {
+	case <-svc.SkillValidation:
+		t.Fatal("replay woke validation without enqueuing work")
+	default:
 	}
 	queued, e := svc.GetSkillUpload(ctx, raw, uploadID)
 	if e != nil || queued.Data.(r.SkillUpload).Status != "queued" {
@@ -97,7 +107,7 @@ func skillResourceLifecycle(t *testing.T, f *agentIntegrationFixture) {
 	}
 	_, e = svc.GetSkillUpload(ctx, otherLogin.Token, uploadID)
 	modelsExpectCode(t, e, "NOT_FOUND")
-	if e = svc.ProcessSkills(ctx, 4); e != nil {
+	if _, e = svc.ProcessSkills(ctx, 4); e != nil {
 		t.Fatal(e)
 	}
 	validated, e := svc.GetSkillUpload(ctx, raw, uploadID)
@@ -155,7 +165,7 @@ func skillResourceLifecycle(t *testing.T, f *agentIntegrationFixture) {
 	}
 	_, e = svc.OpenSkillArchive(ctx, raw, skill.ID, version.ID)
 	modelsExpectCode(t, e, "SKILL_VERSION_DELETED")
-	if e = svc.CleanupSkills(ctx, 10); e != nil {
+	if _, e = svc.CleanupSkills(ctx, 10); e != nil {
 		t.Fatal(e)
 	}
 	record, e := svc.GetSkillVersion(ctx, raw, skill.ID, version.ID)
@@ -170,7 +180,7 @@ func skillResourceLifecycle(t *testing.T, f *agentIntegrationFixture) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = svc.ProcessSkills(ctx, 4); e != nil {
+	if _, e = svc.ProcessSkills(ctx, 4); e != nil {
 		t.Fatal(e)
 	}
 	badView, e := svc.GetSkillUpload(ctx, raw, *bad.OperationID)
@@ -180,13 +190,13 @@ func skillResourceLifecycle(t *testing.T, f *agentIntegrationFixture) {
 	if _, e = svc.DeleteSkillUpload(ctx, raw, *bad.OperationID, cryptox.ID()); e != nil {
 		t.Fatal(e)
 	}
-	if e = svc.CleanupSkills(ctx, 10); e != nil {
+	if _, e = svc.CleanupSkills(ctx, 10); e != nil {
 		t.Fatal(e)
 	}
 	if _, e = f.Store.db.ExecContext(ctx, "UPDATE agent_file SET expires_at=? WHERE purpose='skill_archive' AND upload_operation_id IS NULL AND state IN ('uploading','orphaned')", time.Now().Add(-time.Hour)); e != nil {
 		t.Fatal(e)
 	}
-	if e = svc.CleanupSkills(ctx, 10); e != nil {
+	if _, e = svc.CleanupSkills(ctx, 10); e != nil {
 		t.Fatal(e)
 	}
 	var unfinished int
@@ -207,7 +217,7 @@ func skillUploadCreationLifecycle(t *testing.T, f *agentIntegrationFixture) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err = svc.ProcessSkills(ctx, 4); err != nil {
+		if _, err = svc.ProcessSkills(ctx, 4); err != nil {
 			t.Fatal(err)
 		}
 		return *result.OperationID

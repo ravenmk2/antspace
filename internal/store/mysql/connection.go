@@ -23,13 +23,14 @@ import (
 	"github.com/ravenmk2/antspace/internal/modules/settings"
 	"github.com/ravenmk2/antspace/internal/platform/config"
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
 	"github.com/ravenmk2/antspace/internal/store/migrations"
 )
 
 type Store struct {
 	db                         *sqlx.DB
 	name                       string
-	jobsChanged, eventsChanged chan struct{}
+	jobsChanged, eventsChanged workqueue.Signal
 }
 type silentLogger struct{}
 

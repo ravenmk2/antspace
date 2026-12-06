@@ -138,7 +138,7 @@ func (t *agentSkillsTx) UploadBeingPublished(op uint64) (bool, error) {
 }
 func (t *agentSkillsTx) PendingSkillOperations(limit int) ([]agents.PublicOperationRow, error) {
 	rows := []agents.PublicOperationRow{}
-	e := t.tx.SelectContext(t.ctx, &rows, "SELECT "+agentPublicOperationColumns+" FROM agent_operation WHERE kind='skill_validate' AND status='queued' ORDER BY id LIMIT ?", limit)
+	e := t.tx.SelectContext(t.ctx, &rows, "SELECT id,status,actor_user_id FROM agent_operation WHERE kind='skill_validate' AND status IN ('queued','running') ORDER BY (status='queued') DESC,id LIMIT ?", limit)
 	return rows, e
 }
 func (t *agentSkillsTx) RecoverSkillOperations(epoch string, now time.Time) error {

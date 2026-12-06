@@ -26,6 +26,7 @@ import (
 	"github.com/ravenmk2/antspace/internal/platform/cryptox"
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
 	"github.com/ravenmk2/antspace/internal/platform/netguard"
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
 	"github.com/ravenmk2/antspace/internal/sandboxadapters/opensandbox"
 	"github.com/ravenmk2/antspace/internal/webaccess"
 )
@@ -47,8 +48,8 @@ func newAgentApplication(dataDir string, installer *install.Service, accounts *i
 	store := modelsService.Store
 	epoch := cryptox.ID()
 	hub := agentcore.NewHub(epoch)
-	service := &agents.Service{Identity: accounts, Store: store, ETag: installer.AgentETag, Models: modelsService, Files: files, Epoch: epoch}
-	resources := &agentresources.Service{Identity: accounts, Store: store, Cipher: installer.AgentResourceSecret, ETag: installer.AgentETag, Files: files, Epoch: epoch,
+	service := &agents.Service{FileCleanup: make(workqueue.Signal, 1), Identity: accounts, Store: store, ETag: installer.AgentETag, Models: modelsService, Files: files, Epoch: epoch}
+	resources := &agentresources.Service{SkillValidation: make(workqueue.Signal, 1), SkillCleanup: make(workqueue.Signal, 1), Identity: accounts, Store: store, Cipher: installer.AgentResourceSecret, ETag: installer.AgentETag, Files: files, Epoch: epoch,
 		MCPFactory: func(_ context.Context, config mcp.Config) (agentresources.MCPClient, error) {
 			hosts, err := installer.OutboundProtectedHosts()
 			if err != nil {
@@ -229,11 +230,30 @@ func maintainAgentResources(ctx context.Context, installer *install.Service, app
 			return work(ctx, limit)
 		}
 	}
+	for _, queue := range []struct {
+		changed workqueue.Signal
+		idle    time.Duration
+		scan    func(context.Context) (bool, error)
+	}{
+		{app.Resources.SkillValidation, workqueue.IdleInterval, func(c context.Context) (bool, error) { return app.Resources.ProcessSkills(c, 4) }},
+		{app.Resources.SkillCleanup, time.Minute, func(c context.Context) (bool, error) { return app.Resources.CleanupSkills(c, 20) }},
+		{app.Service.FileCleanup, time.Minute, func(c context.Context) (bool, error) { return app.Service.ProcessFileMaintenance(c, 20) }},
+	} {
+		workers.Go(func() {
+			runMaintenanceQueue(ctx, queue.changed, queue.idle, func(c context.Context) bool {
+				if installer.Status(c).State != install.Ready {
+					return true
+				}
+				found, err := queue.scan(c)
+				if err != nil && c.Err() == nil {
+					logger.Error("agent resource maintenance failed", "error", err)
+				}
+				return found || err != nil
+			})
+		})
+	}
 	for _, process := range []func(context.Context) error{
-		func(c context.Context) error { return app.Resources.ProcessSkills(c, 4) },
 		func(c context.Context) error { return app.Resources.CleanupMCPDebug(c) },
-		func(c context.Context) error { return app.Resources.CleanupSkills(c, 20) },
-		func(c context.Context) error { return app.Service.ProcessFileMaintenance(c, 20) },
 		func(c context.Context) error { return app.Service.ProcessPendingCompactions(c, 4) },
 		sandboxWorker(app.Sandboxes.ReconcileResources, 32),
 		sandboxWorker(app.Sandboxes.ProcessPending, 8),
@@ -261,4 +281,21 @@ func maintainAgentResources(ctx context.Context, installer *install.Service, app
 		})
 	}
 	workers.Wait()
+}
+
+// A committed change can arrive during discovery. The buffered signal makes the
+// next pass immediate; busy batches and failed scans otherwise retry in one second.
+func runMaintenanceQueue(ctx context.Context, changed <-chan struct{}, idle time.Duration, scan func(context.Context) bool) {
+	for ctx.Err() == nil {
+		delay := idle
+		if scan(ctx) {
+			delay = time.Second
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-changed:
+		case <-time.After(delay):
+		}
+	}
 }

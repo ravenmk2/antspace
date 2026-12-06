@@ -50,5 +50,6 @@ CREATE TABLE `agent_run` (
     KEY idx_agent_run_result (session_id, root_run_id, ended_seq),
     KEY idx_agent_run_deadline (status, deadline_at, id),
     KEY idx_agent_run_executor (executor_epoch, status, id),
+    KEY idx_agent_run_unfinished_root (finished_at,root_run_id,id),
     KEY idx_agent_run_settlement (root_run_id, settled_at, finished_at, updated_at, id)
 ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

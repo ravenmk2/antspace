@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ravenmk2/antspace/internal/platform/resourcecode"
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
 
 	mcpruntime "github.com/ravenmk2/antspace/internal/agentadapters/mcp"
 	"github.com/ravenmk2/antspace/internal/modules/agents"
@@ -52,6 +53,8 @@ type Service struct {
 	ETag                 func(string) string
 	Files                *agents.ByteStore
 	Epoch                string
+	SkillValidation      workqueue.Signal
+	SkillCleanup         workqueue.Signal
 	skillReleaseMu       sync.Mutex
 	pendingSkillReleases map[uint64]struct{}
 	MCPFactory           func(context.Context, mcpruntime.Config) (MCPClient, error)

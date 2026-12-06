@@ -38,10 +38,10 @@ func (s *Store) Transact(ctx context.Context, fn func(identity.Tx) error) error 
 			err = tx.Commit()
 			if err == nil {
 				if attemptTx.jobsChanged {
-					notifyWorker(s.jobsChanged)
+					s.jobsChanged.Notify()
 				}
 				if attemptTx.eventsChanged {
-					notifyWorker(s.eventsChanged)
+					s.eventsChanged.Notify()
 				}
 			}
 		} else {

@@ -337,7 +337,7 @@ func (s *Service) ListSkillEntries(ctx context.Context, raw string, skillID, ver
 	})
 }
 func (s *Service) DeleteSkillVersion(ctx context.Context, raw string, skillID, versionID uint64, tag, key string) (*Result, error) {
-	return s.command(ctx, raw, key, "skill_version.delete", fmt.Sprintf("skill_version:%d", versionID), struct {
+	result, err := s.command(ctx, raw, key, "skill_version.delete", fmt.Sprintf("skill_version:%d", versionID), struct {
 		SkillID uint64 `json:"skill_id,string"`
 	}{skillID}, func(tx identity.Tx, a *identity.Auth, out *Result, _ uint64) error {
 		r, e := skillsRepository(tx)
@@ -392,4 +392,8 @@ func (s *Service) DeleteSkillVersion(ctx context.Context, raw string, skillID, v
 		out.TargetID = versionID
 		return nil
 	})
+	if err == nil && !result.Replayed {
+		s.SkillCleanup.Notify()
+	}
+	return result, err
 }

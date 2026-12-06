@@ -14,3 +14,13 @@ type Poll struct {
 	Changed <-chan struct{}
 	After   time.Duration
 }
+
+// Signal coalesces committed changes for a single worker. A nil signal disables notifications.
+type Signal chan struct{}
+
+func (s Signal) Notify() {
+	select {
+	case s <- struct{}{}:
+	default:
+	}
+}

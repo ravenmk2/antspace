@@ -14,6 +14,7 @@ import (
 	"github.com/ravenmk2/antspace/internal/modules/models"
 	"github.com/ravenmk2/antspace/internal/papi"
 	"github.com/ravenmk2/antspace/internal/platform/resourcecode"
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
 )
 
 type Field[T any] = models.Field[T]
@@ -251,6 +252,7 @@ type ResourceCatalog struct {
 	AuthorizeTool           func(context.Context, identity.Tx, agentcore.ExecutionContext, ToolDescriptor, json.RawMessage, json.RawMessage) (json.RawMessage, error)
 }
 type Service struct {
+	FileCleanup         workqueue.Signal
 	Identity            *identity.Service
 	Store               func() (identity.Store, error)
 	ETag                func(string) string

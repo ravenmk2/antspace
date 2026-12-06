@@ -10,12 +10,12 @@ import (
 
 // ProcessFileMaintenance reconciles local readers and reclaims unbound upload
 // and deleted artifact bytes. Skill archives have their own catalog lifecycle.
-func (s *Service) ProcessFileMaintenance(ctx context.Context, limit int) error {
+func (s *Service) ProcessFileMaintenance(ctx context.Context, limit int) (bool, error) {
 	if s.Files == nil || s.Epoch == "" {
-		return nil
+		return false, nil
 	}
 	if limit < 1 || limit > 1000 {
-		return httpx.Invalid("limit", "invalid_range")
+		return false, httpx.Invalid("limit", "invalid_range")
 	}
 	s.fileReleaseMu.Lock()
 	pending := []uint64{}
@@ -25,7 +25,7 @@ func (s *Service) ProcessFileMaintenance(ctx context.Context, limit int) error {
 	s.fileReleaseMu.Unlock()
 	for _, id := range pending {
 		if e := s.releaseFileLease(ctx, id); e != nil {
-			return e
+			return false, e
 		}
 	}
 	var old []ResourceReferenceRow
@@ -41,13 +41,13 @@ func (s *Service) ProcessFileMaintenance(ctx context.Context, limit int) error {
 		return e
 	})
 	if e != nil {
-		return e
+		return false, e
 	}
 	// Old-epoch download holders are process-local readers/writers. The previous
 	// single application process is gone; this says nothing about remote tools.
 	for _, ref := range old {
 		if e = s.releaseFileLease(ctx, ref.ID); e != nil {
-			return e
+			return false, e
 		}
 	}
 	for _, candidate := range rows {
@@ -108,13 +108,13 @@ func (s *Service) ProcessFileMaintenance(ctx context.Context, limit int) error {
 			return nil
 		})
 		if e != nil {
-			return e
+			return false, e
 		}
 		if deleting == nil {
 			continue
 		}
 		if e = s.Files.Delete(deleting.StorageKey); e != nil {
-			return e
+			return false, e
 		}
 		e = s.background(ctx, func(_ identity.Tx, _ Repository, st StateRepository) error {
 			file, e := st.File(deleting.ID, true)
@@ -131,8 +131,9 @@ func (s *Service) ProcessFileMaintenance(ctx context.Context, limit int) error {
 			return st.SaveFile(file)
 		})
 		if e != nil {
-			return e
+			return false, e
 		}
 	}
-	return s.ProcessImageCacheMaintenance(ctx, limit)
+	images, err := s.ProcessImageCacheMaintenance(ctx, limit)
+	return images || len(pending)+len(old)+len(rows) > 0, err
 }

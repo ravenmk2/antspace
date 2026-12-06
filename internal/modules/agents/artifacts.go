@@ -102,7 +102,7 @@ func (s *Service) GetArtifact(ctx context.Context, raw string, id uint64) (*Resu
 	})
 }
 func (s *Service) DeleteArtifact(ctx context.Context, raw string, id uint64, tag, key string) (*Result, error) {
-	return s.access(ctx, raw, false, func(tx identity.Tx, r Repository, a *identity.Auth, out *Result) error {
+	result, err := s.access(ctx, raw, false, func(tx identity.Tx, r Repository, a *identity.Auth, out *Result) error {
 		st, e := StateFor(tx)
 		if e != nil {
 			return e
@@ -187,6 +187,10 @@ func (s *Service) DeleteArtifact(ctx context.Context, raw string, id uint64, tag
 			return nil
 		})
 	})
+	if err == nil && !result.Replayed {
+		s.FileCleanup.Notify()
+	}
+	return result, err
 }
 
 // SessionArtifactTool operates within the calling run's content session. Showing

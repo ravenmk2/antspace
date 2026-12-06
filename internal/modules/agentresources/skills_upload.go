@@ -76,6 +76,9 @@ func (s *Service) releaseSkillLease(ctx context.Context, id uint64) error {
 		if s.pendingSkillReleases == nil {
 			s.pendingSkillReleases = map[uint64]struct{}{}
 		}
+		if _, pending := s.pendingSkillReleases[id]; !pending {
+			s.SkillCleanup.Notify()
+		}
 		s.pendingSkillReleases[id] = struct{}{}
 	} else {
 		delete(s.pendingSkillReleases, id)
@@ -87,7 +90,7 @@ func (s *Service) releaseSkillLease(ctx context.Context, id uint64) error {
 func (s *Service) orphanUpload(ctx context.Context, id uint64) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	_ = s.background(ctx, func(tx identity.Tx) error {
+	err := s.background(ctx, func(tx identity.Tx) error {
 		state, e := agents.StateFor(tx)
 		if e != nil {
 			return e
@@ -106,6 +109,9 @@ func (s *Service) orphanUpload(ctx context.Context, id uint64) {
 		file.UpdatedAt = now
 		return state.SaveFile(file)
 	})
+	if err == nil {
+		s.SkillCleanup.Notify()
+	}
 }
 
 type countingReader struct {
@@ -251,6 +257,8 @@ func (s *Service) UploadSkill(ctx context.Context, raw, key, filename, skillID s
 	})
 	if e != nil || result.Replayed {
 		s.orphanUpload(ctx, file.ID)
+	} else {
+		s.SkillValidation.Notify()
 	}
 	return result, e
 }
@@ -330,7 +338,7 @@ func (s *Service) GetSkillUpload(ctx context.Context, raw string, id uint64) (*R
 	})
 }
 func (s *Service) DeleteSkillUpload(ctx context.Context, raw string, id uint64, key string) (*Result, error) {
-	return s.command(ctx, raw, key, "skill_upload.delete", fmt.Sprintf("skill_upload:%d", id), struct{}{}, func(tx identity.Tx, a *identity.Auth, out *Result, _ uint64) error {
+	result, err := s.command(ctx, raw, key, "skill_upload.delete", fmt.Sprintf("skill_upload:%d", id), struct{}{}, func(tx identity.Tx, a *identity.Auth, out *Result, _ uint64) error {
 		state, e := agents.StateFor(tx)
 		if e != nil {
 			return e
@@ -369,6 +377,10 @@ func (s *Service) DeleteSkillUpload(ctx context.Context, raw string, id uint64, 
 		out.Data = nil
 		return nil
 	})
+	if err == nil && !result.Replayed {
+		s.SkillCleanup.Notify()
+	}
+	return result, err
 }
 func (s *Service) RecoverSkills(ctx context.Context) error {
 	if s.Epoch == "" {
@@ -386,9 +398,9 @@ func (s *Service) RecoverSkills(ctx context.Context) error {
 		return r.RecoverSkillReaders(s.Epoch, now)
 	})
 }
-func (s *Service) ProcessSkills(ctx context.Context, limit int) error {
+func (s *Service) ProcessSkills(ctx context.Context, limit int) (bool, error) {
 	if s.Epoch == "" || s.Files == nil || limit < 1 || limit > 100 {
-		return unavailable()
+		return false, unavailable()
 	}
 	var rows []agents.PublicOperationRow
 	if e := s.background(ctx, func(tx identity.Tx) error {
@@ -402,14 +414,17 @@ func (s *Service) ProcessSkills(ctx context.Context, limit int) error {
 		rows, e = r.PendingSkillOperations(limit)
 		return e
 	}); e != nil {
-		return e
+		return false, e
 	}
 	for i := range rows {
+		if rows[i].Status != "queued" {
+			continue
+		}
 		if e := s.processSkill(ctx, rows[i]); e != nil {
-			return e
+			return false, e
 		}
 	}
-	return nil
+	return len(rows) > 0, nil
 }
 func (s *Service) processSkill(ctx context.Context, candidate agents.PublicOperationRow) error {
 	var claim *agents.PublicOperationRow

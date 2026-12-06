@@ -573,7 +573,7 @@ func runtimeFiles(t *testing.T, f *agentIntegrationFixture, agent uint64) {
 	if _, e = f.Agents.DeleteAttachment(f.Context, f.AdminToken, session.Configuration.ID, attachment.ID, upload.Tag, cryptox.ID()); e != nil {
 		t.Fatal("lease not released", e)
 	}
-	if e = f.Agents.ProcessFileMaintenance(f.Context, 100); e != nil {
+	if _, e = f.Agents.ProcessFileMaintenance(f.Context, 100); e != nil {
 		t.Fatal(e)
 	}
 	var state string

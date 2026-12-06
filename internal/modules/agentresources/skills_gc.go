@@ -11,9 +11,9 @@ import (
 
 // CleanupSkills removes only registered, no-longer-used bytes. Ready versions,
 // active readers are never inferred to be expired.
-func (s *Service) CleanupSkills(ctx context.Context, limit int) error {
+func (s *Service) CleanupSkills(ctx context.Context, limit int) (bool, error) {
 	if s.Files == nil || s.Epoch == "" || limit < 1 || limit > 100 {
-		return unavailable()
+		return false, unavailable()
 	}
 	s.skillReleaseMu.Lock()
 	pending := []uint64{}
@@ -26,7 +26,7 @@ func (s *Service) CleanupSkills(ctx context.Context, limit int) error {
 	s.skillReleaseMu.Unlock()
 	for _, id := range pending {
 		if e := s.releaseSkillLease(ctx, id); e != nil {
-			return e
+			return false, e
 		}
 	}
 	var versions []SkillVersion
@@ -48,24 +48,24 @@ func (s *Service) CleanupSkills(ctx context.Context, limit int) error {
 		orphaned, e = r.ExpiredUnassociatedSkillFiles(time.Now().UTC(), limit)
 		return e
 	}); e != nil {
-		return e
+		return false, e
 	}
 	for _, v := range versions {
 		if e := s.cleanupSkillVersion(ctx, v.ID); e != nil {
-			return e
+			return false, e
 		}
 	}
 	for _, op := range uploads {
 		if e := s.cleanupSkillUpload(ctx, op.ID); e != nil {
-			return e
+			return false, e
 		}
 	}
 	for _, file := range orphaned {
 		if e := s.cleanupUnassociatedSkillFile(ctx, file.ID); e != nil {
-			return e
+			return false, e
 		}
 	}
-	return nil
+	return len(pending)+len(versions)+len(uploads)+len(orphaned) > 0, nil
 }
 
 func (s *Service) cleanupUnassociatedSkillFile(ctx context.Context, id uint64) error {

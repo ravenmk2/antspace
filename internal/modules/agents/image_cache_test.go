@@ -160,7 +160,7 @@ func TestImageCacheConcurrentRestartAndScope(t *testing.T) {
 	}
 	memory.mu.Unlock()
 	restarted.RuntimeModels = imageFactory{client}
-	if err = restarted.ProcessImageCacheMaintenance(t.Context(), 10); err != nil {
+	if _, err = restarted.ProcessImageCacheMaintenance(t.Context(), 10); err != nil {
 		t.Fatal(err)
 	}
 	if client.deletes.Load() != 1 {

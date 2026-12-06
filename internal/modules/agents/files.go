@@ -144,6 +144,9 @@ func (s *Service) releaseFileLease(ctx context.Context, id uint64) error {
 		if s.pendingFileReleases == nil {
 			s.pendingFileReleases = map[uint64]bool{}
 		}
+		if !s.pendingFileReleases[id] {
+			s.FileCleanup.Notify()
+		}
 		s.pendingFileReleases[id] = true
 	} else {
 		delete(s.pendingFileReleases, id)
