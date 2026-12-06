@@ -177,3 +177,50 @@ func TestGitLabIssueListDefaults(t *testing.T) {
 		t.Fatalf("notes %+v: %v", notes, err)
 	}
 }
+
+func TestGitLabIssueNotesWithoutProjectID(t *testing.T) {
+	const note = `{"id":17,"noteable_iid":42,"noteable_id":450,"noteable_type":"Issue"}` //nolint:misspell // GitLab's wire spelling.
+	target := GitLabIssueTarget{IID: 42}
+	for _, tc := range []struct {
+		name, project, parent string
+		valid                 bool
+	}{
+		{"matched", "97", "450", true},
+		{"wrong parent", "97", "451", false},
+		{"wrong project", "98", "450", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lookups := 0
+			g := gitLabTestClient(t, GitLabIssues, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == issueTestPath+"/42":
+					lookups++
+					_, _ = io.WriteString(w, strings.Replace(issueFixture, `"project_id":97`, `"project_id":`+tc.project+`,"id":`+tc.parent, 1))
+				case r.URL.Path == issueTestPath+"/42/notes" && r.Method == http.MethodGet:
+					_, _ = io.WriteString(w, "["+note+","+note+"]")
+				case r.URL.Path == issueTestPath+"/42/notes" && r.Method == http.MethodPost:
+					w.WriteHeader(http.StatusCreated)
+					_, _ = io.WriteString(w, note)
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				}
+			})
+			page, readErr := g.ListIssueNotes(t.Context(), GitLabIssueNoteQuery{GitLabIssueTarget: target})
+			saved, writeErr := g.CreateIssueNote(t.Context(), GitLabIssueNoteCreate{GitLabIssueTarget: target, Body: "Progress"})
+			if lookups != 2 {
+				t.Fatalf("expected one parent lookup per operation, got %d", lookups)
+			}
+			if tc.valid {
+				if readErr != nil || len(page.Items) != 2 || writeErr != nil || saved.ID != 17 {
+					t.Fatalf("list: %v %v, create: %v %v", page, readErr, saved, writeErr)
+				}
+				return
+			}
+			var readFailure, writeFailure *GitLabFailure
+			if !errors.As(readErr, &readFailure) || readFailure.Code != "GITLAB_ISSUE_INVALID_RESPONSE" ||
+				!errors.As(writeErr, &writeFailure) || !writeFailure.Unknown {
+				t.Fatalf("unexpected errors: list %v, create %v", readErr, writeErr)
+			}
+		})
+	}
+}

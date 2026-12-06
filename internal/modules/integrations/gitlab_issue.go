@@ -81,6 +81,7 @@ type GitLabIssue struct {
 
 type gitLabIssueResponse struct {
 	GitLabIssue
+	ID        uint64      `json:"id"`
 	ProjectID json.Number `json:"project_id"`
 }
 
@@ -102,12 +103,42 @@ type GitLabIssueNote struct {
 type gitLabIssueNoteResponse struct {
 	GitLabIssueNote
 	ProjectID    json.Number `json:"project_id"`
+	NoteableID   uint64      `json:"noteable_id"`   //nolint:misspell // GitLab's wire spelling.
 	NoteableIID  uint64      `json:"noteable_iid"`  //nolint:misspell // GitLab's wire spelling.
 	NoteableType string      `json:"noteable_type"` //nolint:misspell // GitLab's wire spelling.
 }
 
-func (v gitLabIssueNoteResponse) valid(project string, iid uint64) bool {
-	return v.ID > 0 && v.ProjectID.String() == project && v.NoteableIID == iid && v.NoteableType == "Issue"
+func (g *GitLabClient) issueNoteValidator(ctx context.Context, target GitLabIssueTarget) func(gitLabIssueNoteResponse) (GitLabIssueNote, error) {
+	var issueID uint64
+	return func(row gitLabIssueNoteResponse) (GitLabIssueNote, error) {
+		if row.ID == 0 || row.NoteableIID != target.IID || row.NoteableType != "Issue" {
+			return GitLabIssueNote{}, g.invalidResponse()
+		}
+		if row.ProjectID != "" {
+			if row.ProjectID.String() != g.projectID {
+				return GitLabIssueNote{}, g.invalidResponse()
+			}
+			return row.GitLabIssueNote, nil
+		}
+		// Some GitLab versions identify the parent by its global ID alone.
+		if row.NoteableID == 0 {
+			return GitLabIssueNote{}, g.invalidResponse()
+		}
+		if issueID == 0 {
+			var issue gitLabIssueResponse
+			if _, err := g.request(ctx, http.MethodGet, target.path(), nil, http.StatusOK, nil, &issue); err != nil {
+				return GitLabIssueNote{}, err
+			}
+			if !issue.valid(g.projectID, target.IID) {
+				return GitLabIssueNote{}, g.invalidResponse()
+			}
+			issueID = issue.ID
+		}
+		if issueID != row.NoteableID {
+			return GitLabIssueNote{}, g.invalidResponse()
+		}
+		return row.GitLabIssueNote, nil
+	}
 }
 
 type GitLabPage[T any] struct {
@@ -117,7 +148,7 @@ type GitLabPage[T any] struct {
 	NextPage *int `json:"next_page"`
 }
 
-func gitLabListPage[Row, Item any](ctx context.Context, g *GitLabClient, suffix string, query url.Values, p gitLabPagination, projectRow func(Row) (Item, bool)) (GitLabPage[Item], error) {
+func gitLabListPage[Row, Item any](ctx context.Context, g *GitLabClient, suffix string, query url.Values, p gitLabPagination, projectRow func(Row) (Item, error)) (GitLabPage[Item], error) {
 	if p.Page == 0 {
 		p.Page = 1
 	}
@@ -140,9 +171,9 @@ func gitLabListPage[Row, Item any](ctx context.Context, g *GitLabClient, suffix 
 	}
 	page := GitLabPage[Item]{Items: make([]Item, 0, len(rows)), Page: p.Page, Size: p.Size, NextPage: next}
 	for _, row := range rows {
-		item, ok := projectRow(row)
-		if !ok {
-			return GitLabPage[Item]{}, g.invalidResponse()
+		item, err := projectRow(row)
+		if err != nil {
+			return GitLabPage[Item]{}, err
 		}
 		page.Items = append(page.Items, item)
 	}
@@ -175,8 +206,11 @@ func (g *GitLabClient) ListIssues(ctx context.Context, in GitLabIssueQuery) (Git
 		}
 		query.Set("labels", names)
 	}
-	return gitLabListPage(ctx, g, "", query, in.gitLabPagination, func(row gitLabIssueResponse) (GitLabIssueSummary, bool) {
-		return row.GitLabIssueSummary, row.valid(g.projectID, 0)
+	return gitLabListPage(ctx, g, "", query, in.gitLabPagination, func(row gitLabIssueResponse) (GitLabIssueSummary, error) {
+		if !row.valid(g.projectID, 0) {
+			return GitLabIssueSummary{}, g.invalidResponse()
+		}
+		return row.GitLabIssueSummary, nil
 	})
 }
 
@@ -267,9 +301,7 @@ func (g *GitLabClient) ListIssueNotes(ctx context.Context, in GitLabIssueNoteQue
 			query.Set(key, value)
 		}
 	}
-	return gitLabListPage(ctx, g, in.path()+"/notes", query, in.gitLabPagination, func(row gitLabIssueNoteResponse) (GitLabIssueNote, bool) {
-		return row.GitLabIssueNote, row.valid(g.projectID, in.IID)
-	})
+	return gitLabListPage(ctx, g, in.path()+"/notes", query, in.gitLabPagination, g.issueNoteValidator(ctx, in.GitLabIssueTarget))
 }
 
 func (g *GitLabClient) CreateIssueNote(ctx context.Context, in GitLabIssueNoteCreate) (GitLabIssueNote, error) {
@@ -288,8 +320,9 @@ func (g *GitLabClient) CreateIssueNote(ctx context.Context, in GitLabIssueNoteCr
 	if err != nil {
 		return GitLabIssueNote{}, err
 	}
-	if !row.valid(g.projectID, in.IID) || in.Internal != row.Internal || row.System {
+	note, err := g.issueNoteValidator(ctx, in.GitLabIssueTarget)(row)
+	if err != nil || in.Internal != row.Internal || row.System {
 		return GitLabIssueNote{}, g.unknown()
 	}
-	return row.GitLabIssueNote, nil
+	return note, nil
 }
