@@ -261,26 +261,30 @@ func (s *Store) schemaReady(ctx context.Context, target int64) error {
 		return err
 	}
 	var tables int
-	if err = s.db.GetContext(ctx, &tables, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' AND TABLE_NAME IN ('user','user_password','avatar_file','session','system_setting','system_instance','audit_event','activity','icon_file','project','team','project_member','team_member','project_team','role','role_binding','user_sidebar_preference','user_project_shortcut','user_team_shortcut','service_connection','service_connection_grant','service_connection_gitlab','credential','remote_host','remote_host_key','credential_preference','project_repository','project_repository_label','project_repository_label_binding','email_profile','email_sender_name','email_template','email_send_log','sms_profile','sms_template','sms_send_log','dingtalk_robot','dingtalk_app','dingtalk_app_bot','dingtalk_app_group','dingtalk_app_session','dingtalk_app_inbox','dingtalk_app_inbox_attachment','dingtalk_app_reply','user_identification_code','dingtalk_corp_staff')"); err != nil {
+	if err = s.db.GetContext(ctx, &tables, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' AND TABLE_NAME IN ('user','user_password','avatar_file','session','system_setting','system_instance','audit_event','activity','icon_file','project','team','project_member','team_member','project_team','role','role_binding','user_sidebar_preference','user_project_shortcut','user_team_shortcut','service_connection','service_connection_grant','service_connection_gitlab','credential','remote_host','remote_host_key','credential_preference','project_repository','project_label','project_label_target_type','project_label_binding','email_profile','email_sender_name','email_template','email_send_log','sms_profile','sms_template','sms_send_log','dingtalk_robot','dingtalk_app','dingtalk_app_bot','dingtalk_app_group','dingtalk_app_session','dingtalk_app_inbox','dingtalk_app_inbox_attachment','dingtalk_app_reply','user_identification_code','dingtalk_corp_staff')"); err != nil {
 		return err
 	}
-	if tables != 46 {
+	if tables != 47 {
 		return install.ErrIncompleteSchema
 	}
 	var bindingIndexes int
 	if err = s.db.GetContext(ctx, &bindingIndexes, `SELECT COUNT(*) FROM (
-        SELECT table_name,index_name,GROUP_CONCAT(column_name ORDER BY seq_in_index) fields
-        FROM information_schema.statistics WHERE table_schema=DATABASE() AND non_unique=0
-          AND table_name IN ('user_identification_code','dingtalk_corp_staff','dingtalk_app_session')
-        GROUP BY table_name,index_name
-    ) idx WHERE (table_name,index_name,fields) IN (
-        ('user_identification_code','PRIMARY','user_id'),('user_identification_code','uq_user_identification_hash','code_hash'),
-        ('dingtalk_corp_staff','uq_corp_staff','corp_id,staff_id'),('dingtalk_corp_staff','uq_user_corp','user_id,corp_id'),
-        ('dingtalk_app_session','uq_app_session_route','app_id,binding_version,chat_type,conversation_id,sender_staff_id,route_version,staff_binding_id')
+        SELECT table_name,index_name,non_unique,GROUP_CONCAT(column_name ORDER BY seq_in_index) fields
+        FROM information_schema.statistics WHERE table_schema=DATABASE()
+          AND table_name IN ('user_identification_code','dingtalk_corp_staff','dingtalk_app_session','project_label','project_label_target_type','project_label_binding')
+        GROUP BY table_name,index_name,non_unique
+    ) idx WHERE (table_name,index_name,non_unique,fields) IN (
+        ('user_identification_code','PRIMARY',0,'user_id'),('user_identification_code','uq_user_identification_hash',0,'code_hash'),
+        ('dingtalk_corp_staff','uq_corp_staff',0,'corp_id,staff_id'),('dingtalk_corp_staff','uq_user_corp',0,'user_id,corp_id'),
+        ('dingtalk_app_session','uq_app_session_route',0,'app_id,binding_version,chat_type,conversation_id,sender_staff_id,route_version,staff_binding_id'),
+        ('project_label','uq_project_label_code',0,'project_id,code'),
+        ('project_label_target_type','PRIMARY',0,'label_id,object_type'),
+        ('project_label_binding','PRIMARY',0,'project_id,object_type,object_id,label_id'),
+        ('project_label_binding','idx_project_label_binding_label',1,'project_id,label_id,object_type,object_id')
     )`); err != nil {
 		return err
 	}
-	if bindingIndexes != 5 {
+	if bindingIndexes != 9 {
 		return install.ErrIncompleteSchema
 	}
 	var publishIndex string
@@ -306,17 +310,17 @@ AND index_name='uq_activity_publish' AND non_unique=0`); err != nil {
 		return install.ErrIncompleteSchema
 	}
 	var repoColumns int
-	if err = s.db.GetContext(ctx, &repoColumns, "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND ((TABLE_NAME='project' AND COLUMN_NAME='repositories_version') OR (TABLE_NAME='project_repository' AND COLUMN_NAME IN ('repo_id','connection_id','last_synced_at')))"); err != nil {
+	if err = s.db.GetContext(ctx, &repoColumns, "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND ((TABLE_NAME='project' AND COLUMN_NAME IN ('repositories_version','labels_version')) OR (TABLE_NAME='project_repository' AND COLUMN_NAME IN ('repo_id','connection_id','last_synced_at')))"); err != nil {
 		return err
 	}
-	if repoColumns != 4 {
+	if repoColumns != 5 {
 		return install.ErrIncompleteSchema
 	}
 	var labelColumns int
-	if err = s.db.GetContext(ctx, &labelColumns, "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND ((TABLE_NAME='project_repository_label' AND COLUMN_NAME IN ('id','project_id','code','name','color','created_by_user_id','created_at','updated_at')) OR (TABLE_NAME='project_repository_label_binding' AND COLUMN_NAME IN ('project_repository_id','label_id','created_at')))"); err != nil {
+	if err = s.db.GetContext(ctx, &labelColumns, "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND ((TABLE_NAME='project_label' AND COLUMN_NAME IN ('target_mode','id','project_id','code','name','color','created_by_user_id','created_at','updated_at')) OR (TABLE_NAME='project_label_target_type' AND COLUMN_NAME IN ('label_id','object_type')) OR (TABLE_NAME='project_label_binding' AND COLUMN_NAME IN ('project_id','object_type','object_id','label_id','created_at')))"); err != nil {
 		return err
 	}
-	if labelColumns != 11 {
+	if labelColumns != 16 {
 		return install.ErrIncompleteSchema
 	}
 	// Validate the baseline shape as well as its version number.

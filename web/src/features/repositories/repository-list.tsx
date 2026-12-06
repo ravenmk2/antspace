@@ -1,7 +1,9 @@
 import {
-  RepositoryLabelBadges,
+  ProjectLabelManager,
+  ProjectLabelBadges,
+} from "@/features/collaboration/project-labels";
+import {
   RepositoryLabelFilter,
-  RepositoryLabelManager,
   RepositoryLabelPicker,
 } from "@/features/repositories/labels";
 import { isUncertain, request } from "@/api/client";
@@ -118,7 +120,7 @@ export function RepositoryList({
         "repositories",
         "repository",
         "repository-diagnostics",
-        "repository-labels",
+        "project-labels",
       ].map((key) =>
         queryClient.invalidateQueries({ queryKey: [key, project.id] }),
       ),
@@ -301,7 +303,7 @@ export function RepositoryList({
                   </small>
                 </button>
                 <div className="mt-2">
-                  <RepositoryLabelBadges labels={repo.labels} />
+                  <ProjectLabelBadges labels={repo.labels} />
                 </div>
               </td>
               <td>
@@ -377,10 +379,9 @@ export function RepositoryList({
       )}
       <OverlayPresence>
         {manageLabels && (
-          <RepositoryLabelManager
+          <ProjectLabelManager
             projectId={project.id}
             onClose={() => setManageLabels(false)}
-            onSaved={refresh}
           />
         )}
       </OverlayPresence>
@@ -484,7 +485,7 @@ function RepositoryDetail({
           {
             label: "标签",
             value: repo.labels?.length ? (
-              <RepositoryLabelBadges labels={repo.labels} />
+              <ProjectLabelBadges labels={repo.labels} />
             ) : (
               "无标签"
             ),

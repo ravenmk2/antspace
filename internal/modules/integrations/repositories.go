@@ -31,7 +31,7 @@ type RepoInfo struct {
 	Linked    bool    `db:"-" json:"already_linked"`
 }
 type ProjectRepo struct {
-	Labels []RepositoryLabel `db:"-" json:"labels"`
+	Labels []ProjectLabel `db:"-" json:"labels"`
 	RepoInfo
 	ID                uint64    `db:"id" json:"id,string"`
 	ProjectID         uint64    `db:"project_id" json:"project_id,string"`
@@ -81,25 +81,17 @@ type RepoWrite struct {
 func (s *Service) repoTag(p, v uint64) string { return s.tag("project-repositories", p, "/", v) }
 func (s *Service) decorateRepo(v *ProjectRepo) {
 	if v.Labels == nil {
-		v.Labels = []RepositoryLabel{}
+		v.Labels = []ProjectLabel{}
 	}
 	v.ETag = s.tag("project-repository", v.ID, "/", v.Version)
 }
-func (s *Service) projectRepoAccess(ctx context.Context, raw string, pid uint64, write bool, fn func(identity.Tx, Repository, ProjectRepoStore, *identity.Auth, *c.Resource) error) (*identity.Auth, error) {
+func (s *Service) projectAccess(ctx context.Context, raw string, pid uint64, write bool, fn func(identity.Tx, *identity.Auth, *c.Resource) error) (*identity.Auth, error) {
 	return s.Identity.BusinessAccess(ctx, raw, nil, func(tx identity.Tx, a *identity.Auth) error {
 		cr, ok := tx.(c.Repository)
 		if !ok {
 			return integrity()
 		}
-		r, e := repo(tx)
-		if e != nil {
-			return e
-		}
-		pr, ok := tx.(ProjectRepoStore)
-		if !ok {
-			return integrity()
-		}
-		if e = cr.LockCollaboration(c.Project, pid, 0); e != nil {
+		if e := cr.LockCollaboration(c.Project, pid, 0); e != nil {
 			return e
 		}
 		p, e := cr.Resource(c.Project, pid, a.User.ID)
@@ -115,9 +107,23 @@ func (s *Service) projectRepoAccess(ctx context.Context, raw string, pid uint64,
 		if write && p.EndedAt != nil {
 			return httpx.E(409, "PROJECT_ARCHIVED", "归档项目只读")
 		}
+		return fn(tx, a, p)
+	})
+}
+func (s *Service) projectRepoAccess(ctx context.Context, raw string, pid uint64, write bool, fn func(identity.Tx, Repository, ProjectRepoStore, *identity.Auth, *c.Resource) error) (*identity.Auth, error) {
+	return s.projectAccess(ctx, raw, pid, write, func(tx identity.Tx, a *identity.Auth, p *c.Resource) error {
+		r, e := repo(tx)
+		if e != nil {
+			return e
+		}
+		pr, ok := tx.(ProjectRepoStore)
+		if !ok {
+			return integrity()
+		}
 		return fn(tx, r, pr, a, p)
 	})
 }
+
 func (s *Service) ProjectRepoList(ctx context.Context, raw string, pid uint64, q RepoQuery) (Result, *identity.Auth, error) {
 	var out Result
 	if q.Page < 1 || q.Page > 1000000 || q.Size < 1 || q.Size > 100 || utf8.RuneCountInString(q.Search) > 100 || (q.LabelCode != "" && !labelCodePattern.MatchString(q.LabelCode)) {

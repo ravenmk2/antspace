@@ -1,4 +1,11 @@
-import { FileText, Pencil, RotateCw, Star, UserMinus } from "lucide-react";
+import {
+  FileText,
+  Pencil,
+  RotateCw,
+  Tags,
+  Star,
+  UserMinus,
+} from "lucide-react";
 import {
   RowAction,
   RowActionSeparator,
@@ -15,6 +22,7 @@ export function WorkspaceResourceActions({
   shortcut,
   onEdit,
   editDescriptionTo,
+  onManageLabels,
   onRefresh,
   onLeave,
 }: {
@@ -23,6 +31,7 @@ export function WorkspaceResourceActions({
   shortcut: ShortcutState;
   onEdit: () => void;
   editDescriptionTo?: string;
+  onManageLabels?: () => void;
   onRefresh: () => void;
   onLeave: () => void;
 }) {
@@ -51,6 +60,15 @@ export function WorkspaceResourceActions({
       {resource.can_manage && editDescriptionTo && (
         <RowAction icon={<FileText />} to={editDescriptionTo}>
           编辑介绍
+        </RowAction>
+      )}
+      {resource.can_manage && onManageLabels && (
+        <RowAction
+          icon={<Tags />}
+          disabled={resource.status !== "active"}
+          onSelect={onManageLabels}
+        >
+          项目标签
         </RowAction>
       )}
       {resource.direct_role && (

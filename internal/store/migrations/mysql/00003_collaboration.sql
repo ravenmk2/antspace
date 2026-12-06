@@ -35,6 +35,7 @@ CREATE TABLE `project` (
     archived_at DATETIME(3) NULL,
     created_at DATETIME(3) NOT NULL,
     updated_at DATETIME(3) NOT NULL,
+    labels_version BIGINT UNSIGNED NOT NULL DEFAULT 1,
     repositories_version BIGINT UNSIGNED NOT NULL DEFAULT 1,
     PRIMARY KEY (id),
     UNIQUE KEY uq_project_code (code),
@@ -42,6 +43,36 @@ CREATE TABLE `project` (
     UNIQUE KEY uq_project_icon (icon_file_id),
     KEY idx_project_status_created (archived_at, created_at, id),
     KEY idx_project_creator (created_by_user_id)
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE `project_label` (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    project_id BIGINT UNSIGNED NOT NULL,
+    code VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    name VARCHAR(100) NOT NULL,
+    color CHAR(7) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    target_mode VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    created_by_user_id BIGINT UNSIGNED NOT NULL,
+    created_at DATETIME(3) NOT NULL,
+    updated_at DATETIME(3) NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_project_label_code (project_id, code)
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE `project_label_target_type` (
+    label_id BIGINT UNSIGNED NOT NULL,
+    object_type VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    PRIMARY KEY (label_id, object_type)
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE `project_label_binding` (
+    project_id BIGINT UNSIGNED NOT NULL,
+    object_type VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    object_id BIGINT UNSIGNED NOT NULL,
+    label_id BIGINT UNSIGNED NOT NULL,
+    created_at DATETIME(3) NOT NULL,
+    PRIMARY KEY (project_id, object_type, object_id, label_id),
+    KEY idx_project_label_binding_label (project_id, label_id, object_type, object_id)
 ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE `team` (

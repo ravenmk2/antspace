@@ -38,7 +38,7 @@ func (t *identityTx) ProjectRepos(pid uint64, q i.RepoQuery) (i.RepoPage, error)
 	where := "r.project_id=?"
 	args := []any{pid}
 	if q.LabelCode != "" {
-		where += " AND EXISTS(SELECT 1 FROM project_repository_label_binding b JOIN project_repository_label l ON l.id=b.label_id WHERE b.project_repository_id=r.id AND l.project_id=r.project_id AND l.code=?)"
+		where += " AND EXISTS(SELECT 1 FROM project_label_binding b JOIN project_label l ON l.id=b.label_id WHERE b.project_id=r.project_id AND b.object_type='project_repository' AND b.object_id=r.id AND l.project_id=r.project_id AND l.code=?)"
 		args = append(args, q.LabelCode)
 	}
 	if q.ConnectionID != 0 {
@@ -96,10 +96,20 @@ func (t *identityTx) SaveProjectRepo(v *i.ProjectRepo) error {
 	return e
 }
 func (t *identityTx) DeleteProjectRepo(pid, id uint64) error {
-	if _, e := t.tx.ExecContext(t.ctx, "DELETE b FROM project_repository_label_binding b JOIN project_repository r ON r.id=b.project_repository_id WHERE r.project_id=? AND r.id=?", pid, id); e != nil {
+	result, e := t.tx.ExecContext(t.ctx, "DELETE FROM project_label_binding WHERE project_id=? AND object_type='project_repository' AND object_id=?", pid, id)
+	if e != nil {
 		return e
 	}
-	_, e := t.tx.ExecContext(t.ctx, "DELETE FROM project_repository WHERE project_id=? AND id=?", pid, id)
+	count, e := result.RowsAffected()
+	if e != nil {
+		return e
+	}
+	if count > 0 {
+		if err := t.BumpLabels(pid); err != nil {
+			return err
+		}
+	}
+	_, e = t.tx.ExecContext(t.ctx, "DELETE FROM project_repository WHERE project_id=? AND id=?", pid, id)
 	return e
 }
 func (t *identityTx) BumpRepos(pid uint64) error {

@@ -255,7 +255,7 @@ it("retains lifecycle confirmation and uses the project version", async () => {
   );
   await user.click(await screen.findByRole("menuitem", { name: "归档项目" }));
   const dialog = await screen.findByRole("dialog", { name: "归档项目" });
-  expect(dialog).toHaveTextContent("归档后项目资料与仓库标签只读");
+  expect(dialog).toHaveTextContent("归档后项目资料与项目标签只读");
   await user.click(screen.getByRole("button", { name: "确认归档" }));
   await waitFor(() =>
     expect(mockedRequest).toHaveBeenCalledWith("/projects/7/archive", {

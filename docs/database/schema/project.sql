@@ -14,6 +14,7 @@ CREATE TABLE `project` (
     archived_at DATETIME(3) NULL,
     created_at DATETIME(3) NOT NULL,
     updated_at DATETIME(3) NOT NULL,
+    labels_version BIGINT UNSIGNED NOT NULL DEFAULT 1,
     repositories_version BIGINT UNSIGNED NOT NULL DEFAULT 1,
     PRIMARY KEY (id),
     UNIQUE KEY uq_project_code (code),

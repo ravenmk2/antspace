@@ -107,17 +107,20 @@ export interface RemoteRepository {
   ssh_clone_url: string | null;
   already_linked?: boolean;
 }
-export interface RepositoryLabel {
+export interface ProjectLabel {
   id: string;
   code: string;
   name: string;
   color: string;
 }
-export interface RepositoryLabelDefinition extends RepositoryLabel {
+export interface ProjectLabelDefinition extends ProjectLabel {
+  target_mode: "all" | "selected";
+  target_types: string[];
+  object_count: number;
   repository_count: number;
 }
 export interface ProjectRepository extends RemoteRepository {
-  labels: RepositoryLabel[];
+  labels: ProjectLabel[];
   id: string;
   connection_id: string;
   connection_name: string;

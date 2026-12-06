@@ -172,7 +172,7 @@ func TestInitialMigration(t *testing.T) {
 		t.Fatal("unexpected baseline migration history", versions, err)
 	}
 	var tables int
-	if err = s.db.GetContext(ctx, &tables, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()"); err != nil || tables != 117 {
+	if err = s.db.GetContext(ctx, &tables, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()"); err != nil || tables != 118 {
 		t.Fatal("expected baseline tables and goose history", tables, err)
 	}
 	t.Run("state store", func(t *testing.T) { stateStoreIntegration(t, ctx, s) })
@@ -247,7 +247,7 @@ func TestInitialMigration(t *testing.T) {
 	if _, err = s.db.ExecContext(ctx, "UPDATE web_access_setting SET id=1 WHERE id=2"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.db.ExecContext(ctx, "ALTER TABLE project_repository_label DROP COLUMN color"); err != nil {
+	if _, err = s.db.ExecContext(ctx, "ALTER TABLE project_label DROP COLUMN color"); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.SchemaReady(ctx); err == nil {
@@ -256,7 +256,7 @@ func TestInitialMigration(t *testing.T) {
 	if err = s.Migrate(ctx); err == nil {
 		t.Fatal("incomplete baseline silently repaired")
 	}
-	if _, err = s.db.ExecContext(ctx, "ALTER TABLE project_repository_label ADD COLUMN color CHAR(7) CHARACTER SET ascii COLLATE ascii_bin NOT NULL AFTER name"); err != nil {
+	if _, err = s.db.ExecContext(ctx, "ALTER TABLE project_label ADD COLUMN color CHAR(7) CHARACTER SET ascii COLLATE ascii_bin NOT NULL AFTER name"); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.SchemaReady(ctx); err != nil {

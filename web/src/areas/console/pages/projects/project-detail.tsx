@@ -9,6 +9,7 @@ import {
   Pencil,
   RotateCcw,
   Settings2,
+  Tags,
   Shield,
   Users,
   UsersRound,
@@ -48,6 +49,7 @@ import {
   normalizeProjectSetting,
   ProjectSettings,
 } from "@/areas/console/pages/projects/project-settings";
+import { ProjectLabelManager } from "@/features/collaboration/project-labels";
 import { ProjectProfileEditor } from "@/areas/console/pages/projects/project-profile-editor";
 
 import { isRemovedProjectView } from "@/features/collaboration/project-navigation";
@@ -117,6 +119,7 @@ function DetailContent({
 }) {
   const [params, setParams] = useSearchParams();
   const queryClient = useQueryClient();
+  const [labelsOpen, setLabelsOpen] = useState(false);
   const [edit, setEdit] = useState(false);
   const [life, setLife] = useState<"archive" | "restore" | null>(null);
   const [recovering, setRecovering] = useState(false);
@@ -286,6 +289,13 @@ function DetailContent({
                 >
                   编辑介绍
                 </RowAction>
+                <RowAction
+                  icon={<Tags />}
+                  disabled={!project.can_manage || project.status !== "active"}
+                  onSelect={() => setLabelsOpen(true)}
+                >
+                  项目标签
+                </RowAction>
                 <RowActionSeparator />
                 <RowAction
                   icon={
@@ -318,6 +328,14 @@ function DetailContent({
         />
       }
     >
+      <OverlayPresence>
+        {labelsOpen && (
+          <ProjectLabelManager
+            projectId={project.id}
+            onClose={() => setLabelsOpen(false)}
+          />
+        )}
+      </OverlayPresence>
       <div className="min-w-0">
         {tab === "overview" && <ProjectInformation project={project} />}
         {tab === "activities" && <ProjectActivities projectId={project.id} />}
@@ -385,7 +403,7 @@ function DetailContent({
         )}
         <p className="mt-3 text-sm leading-6 text-muted">
           {life === "archive"
-            ? "归档后项目资料与仓库标签只读，成员关系和仓库快照保留。"
+            ? "归档后项目资料与项目标签只读，成员关系和仓库快照保留。"
             : "恢复后可继续维护项目，既有成员关系保持不变。"}
         </p>
       </ConsoleDialog>

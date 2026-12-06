@@ -23,6 +23,9 @@ var targetPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 
 // Labels are search aliases for the same stable action codes used by clients.
 var labels = map[string]string{
+	"project_label.created":             "创建项目标签",
+	"project_label.updated":             "更新项目标签",
+	"project_label.deleted":             "删除项目标签",
 	"project_repository_label.created":  "创建仓库标签",
 	"project_repository_label.updated":  "更新仓库标签",
 	"project_repository_label.deleted":  "删除仓库标签",
@@ -171,12 +174,18 @@ func PublicDetail(action string, raw json.RawMessage) json.RawMessage {
 			result["subject_id"] = id
 		}
 	}
-	if strings.HasPrefix(action, "project_repository_label.") {
-		for key, limit := range map[string]int{"project_id": 20, "code": 64, "name": 100, "color": 7} {
+	if strings.HasPrefix(action, "project_repository_label.") || strings.HasPrefix(action, "project_label.") {
+		for key, limit := range map[string]int{"project_id": 20, "code": 64, "name": 100, "color": 7, "target_mode": 16} {
 			var value string
 			if json.Unmarshal(src[key], &value) == nil && utf8.RuneCountInString(value) <= limit {
 				result[key] = value
 			}
+		}
+	}
+	if strings.HasPrefix(action, "project_label.") {
+		var types []string
+		if json.Unmarshal(src["target_types"], &types) == nil {
+			result["target_types"] = types
 		}
 	}
 	if action == "project_repository.labels_updated" {

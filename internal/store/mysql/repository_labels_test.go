@@ -10,6 +10,7 @@ import (
 )
 
 func verifyRepositoryLabels(t *testing.T, db *Store, admin, member, other *apiClient, pid, rid string) {
+	verifyProjectLabelScopes(t, db, admin, pid, rid)
 	base := "/projects/" + pid + "/repository-labels"
 	repo := "/projects/" + pid + "/repositories/" + rid
 	collection := func() map[string]string {
@@ -29,7 +30,7 @@ func verifyRepositoryLabels(t *testing.T, db *Store, admin, member, other *apiCl
 	item := testData(member.call(t, "POST", base, create, 201, stale))["item"].(map[string]any)
 	lid := item["id"].(string)
 	label := base + "/" + lid
-	if item["name"] != "后端服务" || item["color"] != "#3B82F6" {
+	if item["target_mode"] != "selected" || fmt.Sprint(item["target_types"]) != "[project_repository]" || item["name"] != "后端服务" || item["color"] != "#3B82F6" {
 		t.Fatal("label normalization", item)
 	}
 	admin.call(t, "POST", base, map[string]any{"code": "another", "name": "另一标签", "color": "#FFFFFF"}, 412, stale)
@@ -49,7 +50,7 @@ func verifyRepositoryLabels(t *testing.T, db *Store, admin, member, other *apiCl
 	admin.call(t, "PUT", repo+"/labels", map[string]any{"label_ids": []string{}}, 412, old)
 	auditCount := func() int {
 		var n int
-		if e := db.db.Get(&n, "SELECT COUNT(*) FROM audit_event WHERE action LIKE 'project_repository%'"); e != nil {
+		if e := db.db.Get(&n, "SELECT COUNT(*) FROM audit_event WHERE action LIKE 'project_repository%' OR action LIKE 'project_label.%'"); e != nil {
 			t.Fatal(e)
 		}
 		return n
@@ -147,7 +148,7 @@ func verifyRepositoryLabels(t *testing.T, db *Store, admin, member, other *apiCl
 		t.Fatal("delete did not unbind")
 	}
 	var count int
-	if e := db.db.Get(&count, "SELECT COUNT(*) FROM project_repository_label_binding WHERE label_id=?", lid); e != nil || count != 0 {
+	if e := db.db.Get(&count, "SELECT COUNT(*) FROM project_label_binding WHERE label_id=?", lid); e != nil || count != 0 {
 		t.Fatal("orphan binding", count, e)
 	}
 	// Leave a binding for the caller's unlink regression: definitions must survive unlink.
@@ -162,4 +163,58 @@ func verifyRepositoryLabels(t *testing.T, db *Store, admin, member, other *apiCl
 			t.Fatal(fmt.Sprint("obsolete table ", table), e)
 		}
 	}
+}
+
+func verifyProjectLabelScopes(t *testing.T, db *Store, admin *apiClient, pid, rid string) {
+	t.Helper()
+	base := "/projects/" + pid + "/labels"
+	repo := "/projects/" + pid + "/repositories/" + rid
+	version := func() map[string]string {
+		res := testData(admin.call(t, "GET", base, nil, 200, nil))
+		return map[string]string{"If-Match": res["mutation_version"].(string)}
+	}
+	repoTag := func() map[string]string {
+		admin.call(t, "GET", repo, nil, 200, nil)
+		return map[string]string{"If-Match": admin.last.Header().Get("ETag")}
+	}
+	create := map[string]any{"name": "Shared", "code": "shared", "color": "#123456"}
+	tag := version()
+	admin.call(t, "POST", base, create, 422, tag)
+	create["target_mode"] = "all"
+	item := testData(admin.call(t, "POST", base, create, 201, tag))["item"].(map[string]any)
+	id := item["id"].(string)
+	path := base + "/" + id
+	if fmt.Sprint(item["target_types"]) != "[]" {
+		t.Fatal(item)
+	}
+	admin.call(t, "GET", base+"?object_type=unknown", nil, 422, nil)
+	visible := testData(admin.call(t, "GET", base+"?object_type=project_repository", nil, 200, nil))
+	if len(visible["items"].([]any)) != 1 {
+		t.Fatal(visible)
+	}
+	tag = version()
+	for _, types := range [][]string{{}, {"unknown"}, {"project_repository", "project_repository"}} {
+		admin.call(t, "PATCH", path, map[string]any{"target_mode": "selected", "target_types": types}, 422, tag)
+	}
+	admin.call(t, "PUT", repo+"/labels", map[string]any{"label_ids": []string{id}}, 200, repoTag())
+	narrow := map[string]any{"target_mode": "selected", "target_types": []string{"project_repository"}}
+	admin.call(t, "PATCH", path, narrow, 412, tag)
+	// A future object kind can reuse the same numeric ID without joining or clearing a repository binding.
+	if _, err := db.db.Exec("INSERT INTO project_label_binding VALUES(?, 'future_kind', ?, ?, UTC_TIMESTAMP(3))", pid, rid, id); err != nil {
+		t.Fatal(err)
+	}
+	tag = version()
+	admin.call(t, "PATCH", path, narrow, 409, tag)
+	admin.call(t, "PUT", repo+"/labels", map[string]any{"label_ids": []string{}}, 200, repoTag())
+	row := testData(admin.call(t, "GET", base, nil, 200, nil))["items"].([]any)[0].(map[string]any)
+	if row["object_count"] != float64(1) || row["repository_count"] != float64(0) || row["target_mode"] != "all" {
+		t.Fatal(row)
+	}
+	if _, err := db.db.Exec("DELETE FROM project_label_binding WHERE project_id=? AND object_type='future_kind' AND object_id=? AND label_id=?", pid, rid, id); err != nil {
+		t.Fatal(err)
+	}
+	tag = version()
+	admin.call(t, "PATCH", path, narrow, 200, tag)
+	admin.call(t, "DELETE", path, nil, 412, tag)
+	admin.call(t, "DELETE", path, nil, 200, version())
 }

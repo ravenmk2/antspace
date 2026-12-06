@@ -29,26 +29,5 @@ CREATE TABLE `project_repository` (
     KEY idx_project_repository_creator (created_by_user_id)
 ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE project_repository_label (
-    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    project_id BIGINT UNSIGNED NOT NULL,
-    code VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    name VARCHAR(100) NOT NULL,
-    color CHAR(7) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    created_by_user_id BIGINT UNSIGNED NOT NULL,
-    created_at DATETIME(3) NOT NULL,
-    updated_at DATETIME(3) NOT NULL,
-    PRIMARY KEY (id),
-    UNIQUE KEY uq_project_repository_label_code (project_id, code)
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
-
-CREATE TABLE project_repository_label_binding (
-    project_repository_id BIGINT UNSIGNED NOT NULL,
-    label_id BIGINT UNSIGNED NOT NULL,
-    created_at DATETIME(3) NOT NULL,
-    PRIMARY KEY (project_repository_id, label_id),
-    KEY idx_repository_label_binding_label (label_id, project_repository_id)
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
-
 -- +goose Down
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Restore matching database and data backups to downgrade';

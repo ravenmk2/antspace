@@ -1,12 +1,10 @@
+import { ProjectLabelManager } from "@/features/collaboration/project-labels";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ApiError, request } from "@/api/client";
-import {
-  RepositoryLabelManager,
-  RepositoryLabelPicker,
-} from "@/features/repositories/labels";
+import { RepositoryLabelPicker } from "@/features/repositories/labels";
 import type { ProjectRepository } from "@/types/integrations";
 
 vi.mock("@/api/client", async (original) => ({
@@ -19,7 +17,9 @@ const label = {
   code: "backend",
   name: "后端服务",
   color: "#3B82F6",
-  repository_count: 1,
+  target_mode: "selected",
+  target_types: ["project_repository"],
+  object_count: 1,
 };
 const repo: ProjectRepository = {
   id: "2",
@@ -57,7 +57,10 @@ beforeEach(() => {
   mock.mockReset();
   mock.mockImplementation(async (path, options) => {
     if (options?.method) return { data: {}, etag: "", status: 200 };
-    if (path.endsWith("/repository-labels"))
+    if (
+      path.endsWith("/labels") ||
+      path.endsWith("/labels?object_type=project_repository")
+    )
       return {
         data: { items: [label], mutation_version: '"labels-v1"' },
         etag: "",
@@ -73,11 +76,13 @@ it("creates a label with a numeric-leading resource code and the dictionary vers
   const saved = vi.fn(async () => {});
   const user = userEvent.setup();
   mount(
-    <RepositoryLabelManager projectId="7" onClose={vi.fn()} onSaved={saved} />,
+    <ProjectLabelManager projectId="7" onClose={vi.fn()} onSaved={saved} />,
   );
   await screen.findByText("后端服务");
   await user.click(screen.getByRole("button", { name: "新建标签" }));
-  const dialog = screen.getByRole("dialog", { name: "新建仓库标签" });
+  const dialog = screen.getByRole("dialog", { name: "新建项目标签" });
+  await user.click(within(dialog).getByRole("combobox", { name: "适用范围" }));
+  await user.click(await screen.findByRole("option", { name: /全部对象类型/ }));
   await user.type(within(dialog).getByLabelText("编码"), "1deployment");
   await user.type(within(dialog).getByLabelText("名称"), "部署配置");
   await user.click(
@@ -86,11 +91,17 @@ it("creates a label with a numeric-leading resource code and the dictionary vers
   await user.click(within(dialog).getByRole("button", { name: "保存" }));
   await waitFor(() => expect(saved).toHaveBeenCalled());
   expect(mock).toHaveBeenCalledWith(
-    "/projects/7/repository-labels",
+    "/projects/7/labels",
     expect.objectContaining({
       method: "POST",
       etag: '"labels-v1"',
-      body: { code: "1deployment", name: "部署配置", color: "#10B981" },
+      body: {
+        code: "1deployment",
+        name: "部署配置",
+        color: "#10B981",
+        target_mode: "all",
+        target_types: [],
+      },
     }),
   );
 });
@@ -98,7 +109,7 @@ it("creates a label with a numeric-leading resource code and the dictionary vers
 it("edits display metadata without sending the immutable code", async () => {
   const user = userEvent.setup();
   mount(
-    <RepositoryLabelManager
+    <ProjectLabelManager
       projectId="7"
       onClose={vi.fn()}
       onSaved={vi.fn(async () => {})}
@@ -107,17 +118,22 @@ it("edits display metadata without sending the immutable code", async () => {
   await user.click(
     await screen.findByRole("button", { name: "编辑标签 后端服务" }),
   );
-  const dialog = screen.getByRole("dialog", { name: "编辑仓库标签" });
+  const dialog = screen.getByRole("dialog", { name: "编辑项目标签" });
   expect(within(dialog).getByLabelText("编码")).toHaveAttribute("readonly");
   await user.clear(within(dialog).getByLabelText("名称"));
   await user.type(within(dialog).getByLabelText("名称"), "服务端");
   await user.click(within(dialog).getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(mock).toHaveBeenCalledWith(
-      "/projects/7/repository-labels/10",
+      "/projects/7/labels/10",
       expect.objectContaining({
         method: "PATCH",
-        body: { name: "服务端", color: "#3B82F6" },
+        body: {
+          name: "服务端",
+          color: "#3B82F6",
+          target_mode: "selected",
+          target_types: ["project_repository"],
+        },
       }),
     ),
   );
@@ -185,7 +201,7 @@ it("blocks replay after a version conflict until current bindings are reloaded",
 it("shows binding impact and uses a collection version before deleting a label", async () => {
   const user = userEvent.setup();
   mount(
-    <RepositoryLabelManager
+    <ProjectLabelManager
       projectId="7"
       onClose={vi.fn()}
       onSaved={vi.fn(async () => {})}
@@ -194,12 +210,12 @@ it("shows binding impact and uses a collection version before deleting a label",
   await user.click(
     await screen.findByRole("button", { name: "删除标签 后端服务" }),
   );
-  const dialog = screen.getByRole("dialog", { name: "删除仓库标签" });
-  expect(dialog).toHaveTextContent("将从 1 个仓库移除此标签");
+  const dialog = screen.getByRole("dialog", { name: "删除项目标签" });
+  expect(dialog).toHaveTextContent("将从 1 个对象移除此标签");
   await user.click(within(dialog).getByRole("button", { name: "删除标签" }));
   await waitFor(() =>
     expect(mock).toHaveBeenCalledWith(
-      "/projects/7/repository-labels/10",
+      "/projects/7/labels/10",
       expect.objectContaining({ method: "DELETE", etag: '"labels-v1"' }),
     ),
   );
@@ -246,7 +262,7 @@ it("keeps the confirmed deletion impact and version during background refresh", 
   });
   const user = userEvent.setup();
   mount(
-    <RepositoryLabelManager
+    <ProjectLabelManager
       projectId="7"
       onClose={vi.fn()}
       onSaved={vi.fn(async () => {})}
@@ -257,21 +273,21 @@ it("keeps the confirmed deletion impact and version during background refresh", 
     await screen.findByRole("button", { name: "删除标签 后端服务" }),
   );
   await act(async () => {
-    client.setQueryData(["repository-labels", "7"], {
+    client.setQueryData(["project-labels", "7", ""], {
       data: {
-        items: [{ ...label, repository_count: 4 }],
+        items: [{ ...label, object_count: 4 }],
         mutation_version: '"labels-v2"',
       },
       etag: "",
       status: 200,
     });
   });
-  const dialog = screen.getByRole("dialog", { name: "删除仓库标签" });
-  expect(dialog).toHaveTextContent("将从 1 个仓库移除此标签");
+  const dialog = screen.getByRole("dialog", { name: "删除项目标签" });
+  expect(dialog).toHaveTextContent("将从 1 个对象移除此标签");
   await user.click(within(dialog).getByRole("button", { name: "删除标签" }));
   await waitFor(() =>
     expect(mock).toHaveBeenCalledWith(
-      "/projects/7/repository-labels/10",
+      "/projects/7/labels/10",
       expect.objectContaining({ method: "DELETE", etag: '"labels-v1"' }),
     ),
   );

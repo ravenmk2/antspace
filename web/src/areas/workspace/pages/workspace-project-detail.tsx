@@ -25,6 +25,7 @@ import { useSubmission } from "@/hooks/use-form";
 import { formatDate } from "@/lib/utils";
 import { recordRecent } from "@/lib/recent";
 import type { Resource } from "@/types/collaboration";
+import { ProjectLabelManager } from "@/features/collaboration/project-labels";
 import { ProjectRepositories } from "@/features/repositories/repositories";
 import { ProjectTeams } from "@/features/collaboration/members";
 import { ProjectRoles } from "@/features/collaboration/project-roles";
@@ -80,6 +81,7 @@ function ProjectContent({
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const queryClient = useQueryClient();
+  const [labelsOpen, setLabelsOpen] = useState(false);
   const [edit, setEdit] = useState(false);
   const [leave, setLeave] = useState(false);
   const submission = useSubmission();
@@ -146,6 +148,7 @@ function ProjectContent({
                 resource={project}
                 shortcut={shortcut}
                 onEdit={() => setEdit(true)}
+                onManageLabels={() => setLabelsOpen(true)}
                 editDescriptionTo={`/projects/${project.id}/description/edit`}
                 onRefresh={onRefresh}
                 onLeave={() => setLeave(true)}
@@ -155,6 +158,14 @@ function ProjectContent({
         )
       }
     >
+      <OverlayPresence>
+        {labelsOpen && (
+          <ProjectLabelManager
+            projectId={project.id}
+            onClose={() => setLabelsOpen(false)}
+          />
+        )}
+      </OverlayPresence>
       {view.page === "overview" && (
         <>
           {Boolean(shortcut.error) && (
