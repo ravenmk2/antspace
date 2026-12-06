@@ -50,19 +50,23 @@ func runtimeSessionTitles(t *testing.T, f *agentIntegrationFixture, agent uint64
 		in, out, hit := int64(30), int64(4), int64(12)
 		return modelcore.Response{Message: modelcore.Message{Role: "assistant", Content: "自动命名测试"}, FinishReason: "stop", Usage: modelcore.Usage{InputTokens: &in, OutputTokens: &out, CacheReadTokens: &hit}}, nil
 	}}
-	ctx, cancel := context.WithCancel(f.Context)
-	done := make(chan struct{})
 	errorsSeen := make(chan error, 64)
-	go func() {
-		defer close(done)
-		svc.RunSessionTitles(ctx, func(err error) {
-			select {
-			case errorsSeen <- err:
-			default:
-			}
-		})
-	}()
-	t.Cleanup(func() { cancel(); <-done; svc.RuntimeModels = old })
+	startWorker := func() func() {
+		ctx, cancel := context.WithCancel(f.Context)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			svc.RunSessionTitles(ctx, func(err error) {
+				select {
+				case errorsSeen <- err:
+				default:
+				}
+			})
+		}()
+		return func() { cancel(); <-done }
+	}
+	stopWorker := startWorker()
+	t.Cleanup(func() { stopWorker(); svc.RuntimeModels = old })
 	wait := func(t *testing.T, id uint64, want string) {
 		t.Helper()
 		deadline := time.NewTimer(10 * time.Second)
@@ -198,6 +202,7 @@ func runtimeSessionTitles(t *testing.T, f *agentIntegrationFixture, agent uint64
 		id := session.Configuration.ID
 		x := runtimeClaim(t, f, id, "restart recovery")
 		wait(t, id, "succeeded")
+		stopWorker()
 		// Reconstruct the committed in-flight state left by an old process.
 		if _, err := f.Store.db.ExecContext(f.Context, "UPDATE agent_model_call SET status='running',executor_epoch='retired-title-executor',response_event_seq=NULL,finished_at=NULL WHERE session_id=? AND purpose='title'", id); err != nil {
 			t.Fatal(err)
@@ -205,6 +210,7 @@ func runtimeSessionTitles(t *testing.T, f *agentIntegrationFixture, agent uint64
 		if _, err := f.Store.db.ExecContext(f.Context, "UPDATE agent_session SET title_generation_status='running',title_source='fallback' WHERE id=?", id); err != nil {
 			t.Fatal(err)
 		}
+		stopWorker = startWorker()
 		wait(t, id, "interrupted")
 		var calls int
 		var status string

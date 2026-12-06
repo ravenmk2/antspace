@@ -16,6 +16,7 @@ import (
 	"github.com/ravenmk2/antspace/internal/modules/install"
 	"github.com/ravenmk2/antspace/internal/modules/settings"
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
 )
 
 func (s *Store) Credential(ctx context.Context, username string) (*identity.Credential, error) {
@@ -37,6 +38,9 @@ func (s *Store) Transact(ctx context.Context, fn func(identity.Tx) error) error 
 		if err == nil {
 			err = tx.Commit()
 			if err == nil {
+				for k := range attemptTx.changed {
+					s.WorkSignal(k).Notify()
+				}
 				if attemptTx.jobsChanged {
 					s.jobsChanged.Notify()
 				}
@@ -83,7 +87,15 @@ func (s *Store) Transact(ctx context.Context, fn func(identity.Tx) error) error 
 	}
 }
 
+func (t *identityTx) markWork(k workqueue.Kind) {
+	if t.changed == nil {
+		t.changed = make(map[workqueue.Kind]struct{})
+	}
+	t.changed[k] = struct{}{}
+}
+
 type identityTx struct {
+	changed                    map[workqueue.Kind]struct{}
 	ctx                        context.Context
 	tx                         *sqlx.Tx
 	store                      *Store

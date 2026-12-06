@@ -391,6 +391,7 @@ type StateRepository interface {
 	ImageCacheCandidates(string, time.Time, int) ([]ImageCacheRow, error)
 	DeleteImageCache(string, []byte, string) error
 	PendingCompactions(string, time.Time, int) ([]CompactionRow, error)
+	NextCompactionDeadline(string) (*time.Time, error)
 	CompactionModelCall(uint64) (*ModelCallRow, error)
 	LatestGenerationCall(uint64, bool) (*ModelCallRow, error)
 	FileCleanupCandidates(time.Time, int) ([]FileRow, error)

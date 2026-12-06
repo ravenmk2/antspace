@@ -252,9 +252,11 @@ func maintainAgentResources(ctx context.Context, installer *install.Service, app
 			})
 		})
 	}
+	workers.Go(func() {
+		app.Service.RunCompactions(ctx, func(err error) { logger.Error("agent compaction maintenance failed", "error", err) })
+	})
 	for _, process := range []func(context.Context) error{
 		func(c context.Context) error { return app.Resources.CleanupMCPDebug(c) },
-		func(c context.Context) error { return app.Service.ProcessPendingCompactions(c, 4) },
 		sandboxWorker(app.Sandboxes.ReconcileResources, 32),
 		sandboxWorker(app.Sandboxes.ProcessPending, 8),
 		sandboxWorker(app.Sandboxes.ProcessWorkspaceOperations, 8),

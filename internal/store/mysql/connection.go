@@ -28,6 +28,7 @@ import (
 )
 
 type Store struct {
+	workqueue.Signals
 	db                         *sqlx.DB
 	name                       string
 	jobsChanged, eventsChanged workqueue.Signal

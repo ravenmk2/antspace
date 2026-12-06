@@ -13,6 +13,11 @@ func (t *agentsTx) PendingCompactions(epoch string, now time.Time, limit int) ([
 	e := t.tx.SelectContext(t.ctx, &rows, "SELECT "+agentCompactionColumns+" FROM agent_compaction WHERE status='queued' OR (status='running' AND (executor_epoch<>? OR deadline_at<=?)) ORDER BY id LIMIT ?", epoch, now, limit)
 	return rows, e
 }
+func (t *agentsTx) NextCompactionDeadline(epoch string) (*time.Time, error) {
+	var deadline *time.Time
+	err := t.tx.QueryRowxContext(t.ctx, "SELECT MIN(deadline_at) FROM agent_compaction WHERE status='running' AND executor_epoch=?", epoch).Scan(&deadline)
+	return deadline, err
+}
 func (t *agentsTx) CompactionModelCall(id uint64) (*a.ModelCallRow, error) {
 	v := &a.ModelCallRow{}
 	e := t.tx.GetContext(t.ctx, v, "SELECT "+agentModelCallColumns+" FROM agent_model_call WHERE compaction_id=? AND purpose='compaction' ORDER BY id DESC LIMIT 1", id)

@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"errors"
 
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
+
 	a "github.com/ravenmk2/antspace/internal/modules/agents"
 )
 
@@ -35,6 +37,9 @@ func (t *agentsTx) SessionTitle(id uint64, lock bool) (*a.SessionTitleRow, error
 }
 
 func (t *agentsTx) SaveSessionTitle(v *a.SessionTitleRow) error {
+	if v.Status == "queued" {
+		t.owner.markWork(workqueue.Titles)
+	}
 	_, err := t.named("UPDATE agent_session SET title_source=:source,title_source_event_seq=:source_event_seq,title_generation_status=:status,title_model_call_id=:model_call_id WHERE id=:session_id", v)
 	return err
 }

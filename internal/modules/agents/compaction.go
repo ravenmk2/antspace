@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
+
 	"github.com/ravenmk2/antspace/internal/agentcore"
 	"github.com/ravenmk2/antspace/internal/modelcore"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
@@ -370,18 +372,41 @@ func summaryRequest(original modelcore.Request, m agentcore.SurfaceManifest, fac
 }
 
 func (s *Service) ProcessPendingCompactions(ctx context.Context, limit int) error {
+	_, err := s.processCompactions(ctx, limit)
+	return err
+}
+
+func (s *Service) RunCompactions(ctx context.Context, report func(error)) {
+	workqueue.Run(ctx, func() workqueue.Signal { return s.workSignal(workqueue.Compactions) }, func(ctx context.Context) (time.Duration, error) { return s.processCompactions(ctx, 4) }, report)
+}
+
+func (s *Service) processCompactions(ctx context.Context, limit int) (time.Duration, error) {
 	if s.Compactor == nil || s.Epoch == "" {
-		return nil
+		return workqueue.AuditInterval, nil
 	}
 	var rows []CompactionRow
-	e := s.background(ctx, func(_ identity.Tx, _ Repository, st StateRepository) error {
-		var e error
-		rows, e = st.PendingCompactions(s.Epoch, time.Now().UTC(), limit)
-		return e
+	var deadline *time.Time
+	err := s.background(ctx, func(_ identity.Tx, _ Repository, st StateRepository) error {
+		var err error
+		rows, err = st.PendingCompactions(s.Epoch, time.Now().UTC(), limit)
+		if err == nil && len(rows) == 0 {
+			deadline, err = st.NextCompactionDeadline(s.Epoch)
+		}
+		return err
 	})
-	if e != nil {
-		return e
+	if err != nil {
+		return 0, err
 	}
+	if len(rows) > 0 {
+		return time.Second, s.processCompactionBatch(ctx, rows)
+	}
+	if deadline != nil {
+		return time.Until(*deadline), nil
+	}
+	return workqueue.AuditInterval, nil
+}
+
+func (s *Service) processCompactionBatch(ctx context.Context, rows []CompactionRow) error {
 	for _, row := range rows {
 		request, e := compactionRange(&row)
 		if e != nil {

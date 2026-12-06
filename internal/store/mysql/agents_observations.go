@@ -4,7 +4,9 @@ import (
 	a "github.com/ravenmk2/antspace/internal/modules/agents"
 )
 
-func (t *identityTx) AgentObservations() a.ObservationRepository { return &agentsTx{t.ctx, t.tx} }
+func (t *identityTx) AgentObservations() a.ObservationRepository {
+	return &agentsTx{ctx: t.ctx, tx: t.tx, owner: t}
+}
 func (t *agentsTx) HistoryGroups(session, from, through uint64) ([]a.SequenceRange, error) {
 	rows := []a.SequenceRange{}
 	// The observation boundary is the atomically committed assistant + call

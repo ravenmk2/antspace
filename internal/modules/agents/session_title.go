@@ -13,6 +13,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
+
 	"github.com/ravenmk2/antspace/internal/agentcore"
 	"github.com/ravenmk2/antspace/internal/modelcore"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
@@ -110,44 +112,57 @@ func (s *Service) commitSessionTitle(st StateRepository, v *SessionRow, row *Ses
 // RunSessionTitles owns the auxiliary worker lifetime and makes one attempt
 // per queued revision. Crashed or failed calls require an explicit refresh.
 func (s *Service) RunSessionTitles(ctx context.Context, report func(error)) {
-	timer := time.NewTicker(time.Second)
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-		}
-		var pending []SessionTitleRow
-		err := s.background(ctx, func(_ identity.Tx, _ Repository, st StateRepository) error {
-			repo, ok := st.(ConversationRepository)
-			if !ok {
-				return nil
-			}
-			var err error
-			pending, err = repo.PendingSessionTitles(16)
-			return err
-		})
-		if err != nil {
-			report(err)
-			continue
-		}
-		var workers sync.WaitGroup
-		slots := make(chan struct{}, 4)
-		for _, row := range pending {
-			if ctx.Err() != nil {
-				break
-			}
-			slots <- struct{}{}
-			workers.Go(func() {
-				defer func() { <-slots }()
-				if err := s.generateSessionTitle(ctx, row); err != nil {
-					report(err)
-				}
-			})
-		}
-		workers.Wait()
+	workqueue.Run(ctx, func() workqueue.Signal { return s.workSignal(workqueue.Titles) }, s.processTitles, report)
+}
+
+func (s *Service) workSignal(k workqueue.Kind) workqueue.Signal {
+	store, err := s.Store()
+	if err != nil {
+		return nil
 	}
+	return workqueue.Watch(store, k)
+}
+
+func (s *Service) processTitles(ctx context.Context) (time.Duration, error) {
+	var pending []SessionTitleRow
+	err := s.background(ctx, func(_ identity.Tx, _ Repository, st StateRepository) error {
+		repo, ok := st.(ConversationRepository)
+		if !ok {
+			return nil
+		}
+		var err error
+		pending, err = repo.PendingSessionTitles(16)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	delay := workqueue.AuditInterval
+	if len(pending) > 0 {
+		delay = time.Second
+	}
+	var workers sync.WaitGroup
+	errorsSeen := make(chan error, len(pending))
+	slots := make(chan struct{}, 4)
+	for _, row := range pending {
+		if ctx.Err() != nil {
+			break
+		}
+		slots <- struct{}{}
+		workers.Go(func() {
+			defer func() { <-slots }()
+			if err := s.generateSessionTitle(ctx, row); err != nil {
+				errorsSeen <- err
+			}
+		})
+	}
+	workers.Wait()
+	close(errorsSeen)
+	var failures []error
+	for err := range errorsSeen {
+		failures = append(failures, err)
+	}
+	return delay, errors.Join(failures...)
 }
 
 func titleRequest(model agentcore.LockedModel, text string) (modelcore.Request, error) {

@@ -4,10 +4,12 @@ import (
 	"database/sql"
 	"errors"
 
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
+
 	a "github.com/ravenmk2/antspace/internal/modules/agents"
 )
 
-func (t *identityTx) AgentState() a.StateRepository { return &agentsTx{t.ctx, t.tx} }
+func (t *identityTx) AgentState() a.StateRepository { return &agentsTx{ctx: t.ctx, tx: t.tx, owner: t} }
 
 const agentSessionColumns = "`id`,`agent_id`,`agent_type`,`executor_kind`,`chat_user_id`,`session_kind`,`root_session_id`,`parent_run_id`,`run_as_user_id`,`title`,`cloud_computer_id`,`selected_model_binding_id`,COALESCE(`selected_thinking_option_key`,'') AS `selected_thinking_option_key`,COALESCE(`locked_model_config`,CAST('null' AS JSON)) AS `locked_model_config`,`model_selection_hash`,`model_locked_at`,`queue_paused`,`next_input_order`,`last_seq`,`projection_seq`,`active_run_id`,`active_compaction_id`,`surface_revision`,`row_version`,`created_by_actor_kind`,`created_by_actor_id`,`created_at`,`updated_at`,`last_activity_at`,`archived_at`,`archived_by_user_id`"
 
@@ -181,6 +183,7 @@ func (t *agentsTx) Compaction(id uint64, lock bool) (*a.CompactionRow, error) {
 	return v, e
 }
 func (t *agentsTx) InsertCompaction(v *a.CompactionRow) error {
+	t.owner.markWork(workqueue.Compactions)
 	r, e := t.named("INSERT INTO agent_compaction(`session_id`,`run_id`,`command_receipt_id`,`public_operation_id`,`status`,`from_seq`,`through_seq`,`source_surface_revision`,`source_manifest`,`source_hash`,`start_event_seq`,`summary_event_seq`,`end_event_seq`,`executor_epoch`,`fence_version`,`error_code`,`created_at`,`deadline_at`,`finished_at`) VALUES(:session_id,:run_id,:command_receipt_id,:public_operation_id,:status,:from_seq,:through_seq,:source_surface_revision,:source_manifest,:source_hash,:start_event_seq,:summary_event_seq,:end_event_seq,:executor_epoch,:fence_version,:error_code,:created_at,:deadline_at,:finished_at)", v)
 	return modelID(r, e, &v.ID)
 }

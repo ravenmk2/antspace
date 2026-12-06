@@ -8,7 +8,7 @@ import (
 	sb "github.com/ravenmk2/antspace/internal/modules/sandboxes"
 )
 
-func (t *identityTx) CloudState() a.CloudRepository { return &agentsTx{t.ctx, t.tx} }
+func (t *identityTx) CloudState() a.CloudRepository { return &agentsTx{ctx: t.ctx, tx: t.tx, owner: t} }
 
 const computerColumns = "`id`,`owner_user_id`,`pool_agent_id`,`workspace_user_id`,`allocation_kind`,`state`,`backend_generation`,COALESCE(sandbox_instance_id,0) AS sandbox_instance_id,`storage_generation`,`volume_id`,`volume_name`,`volume_state`,`volume_cleanup_state`,`applied_spec_id`,`applied_spec_version`,`idle_since`,`last_activity_at`,`error_code`,`fence_version`,`row_version`,`deleted_at`,`created_at`,`updated_at`"
 
