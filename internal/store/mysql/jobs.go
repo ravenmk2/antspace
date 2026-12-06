@@ -11,6 +11,7 @@ import (
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
 
 	"github.com/ravenmk2/antspace/internal/modules/jobs"
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
 )
 
 type jobTx struct{ *identityTx }
@@ -186,6 +187,9 @@ func (t *jobTx) QueuedActors(job uint64) ([]uint64, error) {
 	return out, err
 }
 func (t *jobTx) SaveRun(v *jobs.Run) error {
+	if v.Status == "queued" {
+		t.jobsChanged = true
+	}
 	if v.ID == 0 {
 		result, err := t.tx.NamedExecContext(t.ctx, `INSERT INTO job_run(job_id,revision_id,run_as_user_id,trigger_kind,actor_user_id,trigger_context,inputs,timeout_ms,state_mode,rerun_of_run_id,status,stop_reason,error_code,error_summary,queued_at) VALUES(:job_id,:revision_id,:run_as_user_id,:trigger_kind,:actor_user_id,:trigger_context,:inputs,:timeout_ms,:state_mode,:rerun_of_run_id,:status,:stop_reason,:error_code,:error_summary,:queued_at)`, v)
 		if err != nil {
@@ -254,6 +258,7 @@ func (t *jobTx) ScheduleTimezone() (string, error) {
 }
 
 func (t *identityTx) RescheduleCron(zone string, at time.Time) error {
+	t.jobsChanged = true
 	var plans []struct {
 		ID   uint64 `db:"id"`
 		Cron string `db:"cron"`
@@ -307,6 +312,7 @@ func (t *jobTx) Schedules(job uint64) ([]jobs.Schedule, error) {
 	return out, err
 }
 func (t *jobTx) SaveSchedule(v *jobs.Schedule) error {
+	t.jobsChanged = true
 	if v.ID == 0 {
 		result, err := t.tx.NamedExecContext(t.ctx, `INSERT INTO job_schedule(code,schedule_kind,run_at,max_fires,fire_count,job_id,name,cron,inputs,enabled,next_fire_at,row_version,created_by_user_id,created_at,updated_at) VALUES(:code,:schedule_kind,:run_at,:max_fires,:fire_count,:job_id,:name,:cron,:inputs,:enabled,:next_fire_at,:row_version,:created_by_user_id,:created_at,:updated_at)`, v)
 		if err != nil {
@@ -370,10 +376,13 @@ func (t *jobTx) CallsForLogs(run, after, through uint64) ([]jobs.Call, error) {
 		ON l.resource_call_id=c.id WHERE c.job_run_id=? ORDER BY c.id`, run, after, through, run)
 	return out, err
 }
-func (t *jobTx) WorkJobs() ([]uint64, error) {
-	out := []uint64{}
-	err := t.tx.SelectContext(t.ctx, &out, "SELECT id FROM job WHERE EXISTS(SELECT 1 FROM job_run WHERE job_id=job.id AND status='queued') OR EXISTS(SELECT 1 FROM job_schedule WHERE job_id=job.id AND enabled=TRUE AND next_fire_at<=UTC_TIMESTAMP(3)) ORDER BY id")
-	return out, err
+func (t *jobTx) WorkJobs() (workqueue.Poll, error) {
+	return t.pollWork(t.store.jobsChanged, `SELECT job_id AS id, MIN(wait_us) AS wait_us FROM (
+    SELECT job_id, 0 AS wait_us FROM job_run WHERE status='queued'
+    UNION ALL
+    SELECT job_id, GREATEST(0,TIMESTAMPDIFF(MICROSECOND,UTC_TIMESTAMP(3),next_fire_at))
+    FROM job_schedule WHERE enabled=TRUE AND next_fire_at<=TIMESTAMPADD(MICROSECOND,?,UTC_TIMESTAMP(3))
+    ) candidates GROUP BY job_id ORDER BY job_id`)
 }
 func (t *jobTx) RecoveryJobs() ([]uint64, error) {
 	out := []uint64{}

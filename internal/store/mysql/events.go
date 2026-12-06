@@ -6,6 +6,7 @@ import (
 	"time"
 
 	e "github.com/ravenmk2/antspace/internal/modules/events"
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
 )
 
 type eventTx struct{ *identityTx }
@@ -134,6 +135,7 @@ func (t *eventTx) Subscription(id uint64, lock bool) (*e.Subscription, error) {
 	return v, err
 }
 func (t *eventTx) SaveSubscription(v *e.Subscription) error {
+	t.eventsChanged = true
 	if v.ID == 0 {
 		return t.insert(`INSERT INTO event_subscription(scope_kind,scope_id,name,description,enabled,current_revision_id,next_enqueue_seq,next_consume_seq,row_version,created_by_user_id,updated_by_user_id,created_at,updated_at,deleted_at) VALUES(:scope_kind,:scope_id,:name,:description,:enabled,:current_revision_id,:next_enqueue_seq,:next_consume_seq,:row_version,:created_by_user_id,:updated_by_user_id,:created_at,:updated_at,:deleted_at)`, v, &v.ID)
 	}
@@ -197,6 +199,9 @@ func (t *eventTx) InsertConsumption(v *e.Consumption) error {
 	return t.insert(`INSERT INTO event_consumption(subscription_id,revision_id,scope_ref_id,queue_seq,status,attempt_count,error_code,error_summary,result,has_result,retry_of_id,operator_user_id,created_at) VALUES(:subscription_id,:revision_id,:scope_ref_id,:queue_seq,:status,:attempt_count,:error_code,:error_summary,:result,:has_result,:retry_of_id,:operator_user_id,:created_at)`, v, &v.ID)
 }
 func (t *eventTx) SaveConsumption(v *e.Consumption) error {
+	if v.Status == "retry_wait" {
+		t.eventsChanged = true
+	}
 	_, err := t.tx.NamedExecContext(t.ctx, `UPDATE event_consumption SET status=:status,attempt_count=:attempt_count,started_at=:started_at,deadline_at=:deadline_at,next_retry_at=:next_retry_at,finished_at=:finished_at,error_code=:error_code,error_summary=:error_summary,result=:result,has_result=:has_result,last_log_seq=:last_log_seq,script_log_count=:script_log_count,script_log_bytes=:script_log_bytes,script_logs_truncated=:script_logs_truncated WHERE id=:id`, v)
 	return err
 }
@@ -234,10 +239,14 @@ func (t *eventTx) CancelQueued(id uint64, at time.Time) error {
 	}
 	return nil
 }
-func (t *eventTx) WorkSubscriptions(includeDisabled bool) ([]uint64, error) {
-	rows := []uint64{}
-	err := t.tx.SelectContext(t.ctx, &rows, `SELECT s.id FROM event_subscription s JOIN project p ON s.scope_kind='project' AND p.id=s.scope_id JOIN event_consumption c ON c.subscription_id=s.id AND c.queue_seq=s.next_consume_seq WHERE (? OR (s.enabled=TRUE AND s.deleted_at IS NULL AND p.archived_at IS NULL)) AND (c.status='queued' OR (c.status='retry_wait' AND c.next_retry_at<=UTC_TIMESTAMP(3))) ORDER BY c.created_at,c.id LIMIT 100`, includeDisabled)
-	return rows, err
+func (t *eventTx) WorkSubscriptions() (workqueue.Poll, error) {
+	return t.pollWork(t.store.eventsChanged, `SELECT s.id, CASE WHEN c.status='queued' THEN 0
+    ELSE GREATEST(0,TIMESTAMPDIFF(MICROSECOND,UTC_TIMESTAMP(3),c.next_retry_at)) END AS wait_us
+    FROM event_subscription s JOIN project p ON s.scope_kind='project' AND p.id=s.scope_id
+    JOIN event_consumption c ON c.subscription_id=s.id AND c.queue_seq=s.next_consume_seq
+    WHERE s.enabled=TRUE AND s.deleted_at IS NULL AND p.archived_at IS NULL AND
+    (c.status='queued' OR (c.status='retry_wait' AND c.next_retry_at<=TIMESTAMPADD(MICROSECOND,?,UTC_TIMESTAMP(3))))
+    ORDER BY wait_us,c.created_at,c.id LIMIT 100`)
 }
 func (t *eventTx) ActiveConsumptions() ([]e.Consumption, error) {
 	rows := []e.Consumption{}

@@ -25,5 +25,6 @@ CREATE TABLE `sandbox_operation` (
     UNIQUE KEY uq_sandbox_operation_active (active_instance_id),
     KEY idx_sandbox_operation_instance (sandbox_instance_id,finished_at,id),
     KEY idx_sandbox_operation_lease (lease_id,finished_at,id),
+    KEY idx_sandbox_operation_unfinished (finished_at,id),
     KEY idx_sandbox_operation_due (status,updated_at,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

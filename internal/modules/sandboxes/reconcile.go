@@ -90,7 +90,7 @@ func (s *Service) Reconcile(ctx context.Context, limit int) error {
 			failures = append(failures, err)
 		}
 	}
-	if err = s.reconcileFiles(ctx, limit, cursor); err != nil {
+	if err = s.reconcileFiles(ctx, operations); err != nil {
 		failures = append(failures, err)
 	}
 	var leases []Lease

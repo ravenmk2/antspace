@@ -172,7 +172,19 @@ func eventSubscriptionsIntegration(t *testing.T, f *agentIntegrationFixture) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// No worker has started. Concurrently committed enqueues coalesce into one
+	// pending wake; a rolled-back enqueue must leave the sleeping worker alone.
+	select {
+	case <-f.Store.eventsChanged:
+	default:
+		t.Fatal("committed event did not wake the consumer")
+	}
 	receive("rolled-back", false, "push", true)
+	select {
+	case <-f.Store.eventsChanged:
+		t.Fatal("rolled-back enqueue woke the consumer")
+	default:
+	}
 	after, _, err := s.Events(ctx, reader, p.ID, events.Filter{})
 	if err != nil || len(after) != len(before) {
 		t.Fatal("ingress transaction did not roll back", len(before), len(after), err)

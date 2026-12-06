@@ -75,6 +75,7 @@ CREATE TABLE `sandbox_lease` (
     PRIMARY KEY (id),
     UNIQUE KEY uq_sandbox_lease_consumer (sandbox_instance_id,active_consumer),
     KEY idx_sandbox_lease_instance (sandbox_instance_id,released_at,id),
+    KEY idx_sandbox_lease_release_expiry (released_at,lease_expires_at,id),
     KEY idx_sandbox_lease_expiry (state,lease_expires_at,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -104,6 +105,7 @@ CREATE TABLE `sandbox_execution` (
     UNIQUE KEY uq_sandbox_execution_token (execution_token),
     KEY idx_sandbox_execution_instance (sandbox_instance_id,finished_at,id),
     KEY idx_sandbox_execution_lease (lease_id,finished_at,id),
+    KEY idx_sandbox_execution_unfinished (finished_at,id),
     KEY idx_sandbox_execution_due (status,deadline_at,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -132,6 +134,7 @@ CREATE TABLE `sandbox_operation` (
     UNIQUE KEY uq_sandbox_operation_active (active_instance_id),
     KEY idx_sandbox_operation_instance (sandbox_instance_id,finished_at,id),
     KEY idx_sandbox_operation_lease (lease_id,finished_at,id),
+    KEY idx_sandbox_operation_unfinished (finished_at,id),
     KEY idx_sandbox_operation_due (status,updated_at,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 

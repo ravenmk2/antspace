@@ -18,5 +18,6 @@ CREATE TABLE `sandbox_lease` (
     PRIMARY KEY (id),
     UNIQUE KEY uq_sandbox_lease_consumer (sandbox_instance_id,active_consumer),
     KEY idx_sandbox_lease_instance (sandbox_instance_id,released_at,id),
+    KEY idx_sandbox_lease_release_expiry (released_at,lease_expires_at,id),
     KEY idx_sandbox_lease_expiry (state,lease_expires_at,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

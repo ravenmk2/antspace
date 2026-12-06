@@ -11,6 +11,7 @@ import (
 	"github.com/ravenmk2/antspace/internal/modules/identity"
 	"github.com/ravenmk2/antspace/internal/modules/integrations"
 	"github.com/ravenmk2/antspace/internal/papi"
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
 	"github.com/ravenmk2/antspace/internal/statestore"
 )
 
@@ -247,7 +248,7 @@ type Repository interface {
 	Call(uint64) (*Call, error)
 	Calls(uint64) ([]Call, error)
 	CallsForLogs(uint64, uint64, uint64) ([]Call, error)
-	WorkJobs() ([]uint64, error)
+	WorkJobs() (workqueue.Poll, error)
 	RecoveryJobs() ([]uint64, error)
 }
 type Service struct {

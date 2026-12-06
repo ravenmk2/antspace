@@ -21,5 +21,6 @@ CREATE TABLE `agent_cloud_computer_lease` (
     PRIMARY KEY (root_run_id),
     UNIQUE KEY uq_cloud_lease_exclusive (exclusive_computer_id),
     KEY idx_cloud_lease_computer (cloud_computer_id,released_at,root_run_id),
+    KEY idx_cloud_lease_pending (released_at,updated_at,root_run_id),
     KEY idx_cloud_lease_reconcile (state,lease_expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

@@ -26,5 +26,6 @@ CREATE TABLE `sandbox_execution` (
     UNIQUE KEY uq_sandbox_execution_token (execution_token),
     KEY idx_sandbox_execution_instance (sandbox_instance_id,finished_at,id),
     KEY idx_sandbox_execution_lease (lease_id,finished_at,id),
+    KEY idx_sandbox_execution_unfinished (finished_at,id),
     KEY idx_sandbox_execution_due (status,deadline_at,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

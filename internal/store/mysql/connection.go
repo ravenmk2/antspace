@@ -27,8 +27,9 @@ import (
 )
 
 type Store struct {
-	db   *sqlx.DB
-	name string
+	db                         *sqlx.DB
+	name                       string
+	jobsChanged, eventsChanged chan struct{}
 }
 type silentLogger struct{}
 
@@ -75,10 +76,13 @@ func Open(d config.Database, migration bool) (install.Backend, error) {
 		return nil, errors.New("invalid database connection configuration")
 	}
 	db := sqlx.NewDb(sql.OpenDB(connector), "mysql")
-	db.SetMaxOpenConns(12)
-	db.SetMaxIdleConns(4)
+	const poolSize = 12
+	db.SetMaxOpenConns(poolSize)
+	// Concurrent maintenance scans can use the whole pool on the same tick.
+	db.SetMaxIdleConns(poolSize)
+	db.SetConnMaxIdleTime(time.Minute)
 	db.SetConnMaxLifetime(3 * time.Minute)
-	return &Store{db: db, name: d.Name}, nil
+	return &Store{db: db, name: d.Name, jobsChanged: make(chan struct{}, 1), eventsChanged: make(chan struct{}, 1)}, nil
 }
 func (s *Store) Close() error { return s.db.Close() }
 

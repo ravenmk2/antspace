@@ -22,6 +22,7 @@ CREATE TABLE `agent_cloud_computer_lease` (
     PRIMARY KEY (root_run_id),
     UNIQUE KEY uq_cloud_lease_exclusive (exclusive_computer_id),
     KEY idx_cloud_lease_computer (cloud_computer_id,released_at,root_run_id),
+    KEY idx_cloud_lease_pending (released_at,updated_at,root_run_id),
     KEY idx_cloud_lease_reconcile (state,lease_expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -95,6 +96,8 @@ CREATE TABLE `cloud_computer_operation` (
     UNIQUE KEY uq_cloud_operation_receipt (command_receipt_id),
     UNIQUE KEY uq_cloud_operation_active (active_computer_id),
     KEY idx_cloud_operation_computer (cloud_computer_id,status,id),
+    KEY idx_cloud_operation_unfinished (finished_at,kind),
+    KEY idx_cloud_operation_kind_status (kind,status),
     KEY idx_cloud_operation_due (status,updated_at,id),
     UNIQUE KEY uq_cloud_request (actor_kind,actor_id,request_scope_kind,request_scope_id,request_command,request_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

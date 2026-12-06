@@ -32,9 +32,18 @@ func (s *Store) Transact(ctx context.Context, fn func(identity.Tx) error) error 
 		if err != nil {
 			return err
 		}
-		err = fn(&identityTx{ctx, tx})
+		attemptTx := &identityTx{ctx: ctx, tx: tx, store: s}
+		err = fn(attemptTx)
 		if err == nil {
 			err = tx.Commit()
+			if err == nil {
+				if attemptTx.jobsChanged {
+					notifyWorker(s.jobsChanged)
+				}
+				if attemptTx.eventsChanged {
+					notifyWorker(s.eventsChanged)
+				}
+			}
 		} else {
 			_ = tx.Rollback()
 		}
@@ -75,8 +84,10 @@ func (s *Store) Transact(ctx context.Context, fn func(identity.Tx) error) error 
 }
 
 type identityTx struct {
-	ctx context.Context
-	tx  *sqlx.Tx
+	ctx                        context.Context
+	tx                         *sqlx.Tx
+	store                      *Store
+	jobsChanged, eventsChanged bool
 }
 
 const userColumns = "id,account_type,username,display_name,email,email_verified_at,role,status,avatar_file_id,auth_version,row_version,last_login_at,created_at,updated_at,deleted_at,(SELECT IF(COUNT(*)=1,MIN(a.id),NULL) FROM agent a WHERE a.robot_user_id=`user`.id AND a.deleted_at IS NULL) AS managed_agent_id,(SELECT COUNT(*) FROM agent a WHERE a.robot_user_id=`user`.id AND a.deleted_at IS NULL) AS bound_agent_count"

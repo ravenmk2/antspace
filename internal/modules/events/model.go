@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ravenmk2/antspace/internal/modules/identity"
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
 	"github.com/ravenmk2/antspace/internal/scriptcore"
 	"github.com/ravenmk2/antspace/internal/statestore"
 )
@@ -185,7 +186,7 @@ type Repository interface {
 	AppendLog(*Consumption, *Log) error
 	Logs(uint64, uint64) ([]Log, error)
 	CancelQueued(uint64, time.Time) error
-	WorkSubscriptions(bool) ([]uint64, error)
+	WorkSubscriptions() (workqueue.Poll, error)
 	ActiveConsumptions() ([]Consumption, error)
 }
 

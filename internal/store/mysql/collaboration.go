@@ -194,6 +194,9 @@ func (t *identityTx) InsertResource(k c.Kind, o *c.Resource, admins []uint64) er
 	return nil
 }
 func (t *identityTx) SaveResource(k c.Kind, o *c.Resource) error {
+	if k == c.Project && o.EndedAt == nil {
+		t.eventsChanged = true
+	}
 	_, err := t.tx.ExecContext(t.ctx, "UPDATE "+collabTable(k)+" SET name=?,summary=?,description=?,icon_key=?,icon_file_id=?,row_version=?,membership_version=?,"+collabEnd(k)+"=?,updated_at=? WHERE id=?", o.Name, o.Summary, o.Description, o.IconKey, o.IconFileID, o.Version, o.MembershipVersion, o.EndedAt, o.UpdatedAt, o.ID)
 	return err
 }

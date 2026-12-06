@@ -125,10 +125,7 @@ func (s *Service) ReconcileFiles(ctx context.Context, limit int) error {
 	if limit < 1 || limit > 100 {
 		limit = 25
 	}
-	return s.reconcileFiles(ctx, limit, cursor)
-}
 
-func (s *Service) reconcileFiles(ctx context.Context, limit int, cursor *RecoveryCursor) error {
 	var rows []Operation
 	err := s.Transact(ctx, func(r Repository) error { var e error; rows, e = r.PendingOperations(cursor.files, limit); return e })
 	if err != nil {
@@ -137,6 +134,10 @@ func (s *Service) reconcileFiles(ctx context.Context, limit int, cursor *Recover
 	if len(rows) > 0 {
 		cursor.files = rows[len(rows)-1].ID
 	}
+	return s.reconcileFiles(ctx, rows)
+}
+
+func (s *Service) reconcileFiles(ctx context.Context, rows []Operation) error {
 	var failures []error
 	for _, initial := range rows {
 		if initial.Kind != "file_read" && initial.Kind != "file_write" {
@@ -146,7 +147,7 @@ func (s *Service) reconcileFiles(ctx context.Context, limit int, cursor *Recover
 			continue
 		}
 		var instance *Instance
-		err = s.Transact(ctx, func(r Repository) error { var e error; instance, e = r.Instance(initial.InstanceID, false); return e })
+		err := s.Transact(ctx, func(r Repository) error { var e error; instance, e = r.Instance(initial.InstanceID, false); return e })
 		if err != nil {
 			failures = append(failures, err)
 			continue

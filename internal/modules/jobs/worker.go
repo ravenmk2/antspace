@@ -13,6 +13,7 @@ import (
 	"github.com/ravenmk2/antspace/internal/modules/collaboration"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
 )
 
 func (s *Service) transaction(ctx context.Context, fn func(identity.Tx, Repository) error) error {
@@ -45,8 +46,7 @@ func (s *Service) Work(ctx context.Context, logger *slog.Logger) {
 		}
 		workers.Wait()
 	}()
-	ticker := time.NewTicker(250 * time.Millisecond)
-	defer ticker.Stop()
+
 	recovered := false
 	var lastError time.Time
 	report := func(err error) {
@@ -65,7 +65,7 @@ func (s *Service) Work(ctx context.Context, logger *slog.Logger) {
 				select {
 				case <-ctx.Done():
 					return
-				case <-ticker.C:
+				case <-time.After(workqueue.ActiveInterval):
 					continue
 				}
 			}
@@ -89,10 +89,17 @@ func (s *Service) Work(ctx context.Context, logger *slog.Logger) {
 				a.cancel()
 			}
 		}
-		var ids []uint64
-		err := s.transaction(ctx, func(_ identity.Tx, r Repository) error { var e error; ids, e = r.WorkJobs(); return e })
-		report(err)
-		for _, id := range ids {
+		var poll workqueue.Poll
+		err := s.transaction(ctx, func(_ identity.Tx, r Repository) error {
+			var scanErr error
+			poll, scanErr = r.WorkJobs()
+			return scanErr
+		})
+		if err != nil {
+			report(err)
+			poll = workqueue.Poll{After: workqueue.ActiveInterval}
+		}
+		for _, id := range poll.IDs {
 			started := []Run{}
 			err = s.transaction(ctx, func(tx identity.Tx, r Repository) error {
 				started = nil
@@ -211,12 +218,16 @@ func (s *Service) Work(ctx context.Context, logger *slog.Logger) {
 				})
 			}
 		}
+		if len(active) > 0 {
+			poll.After = workqueue.ActiveInterval
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case id := <-done:
 			delete(active, id)
-		case <-ticker.C:
+		case <-poll.Changed:
+		case <-time.After(poll.After):
 		}
 	}
 }

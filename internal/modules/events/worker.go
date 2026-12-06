@@ -11,6 +11,7 @@ import (
 
 	"github.com/ravenmk2/antspace/internal/modules/identity"
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
 	"github.com/ravenmk2/antspace/internal/scriptcore"
 )
 
@@ -22,8 +23,7 @@ type attempt struct {
 }
 
 func (s *Service) Work(ctx context.Context, logger *slog.Logger) {
-	ticker := time.NewTicker(250 * time.Millisecond)
-	defer ticker.Stop()
+	poll := workqueue.Poll{}
 	active := map[uint64]bool{}
 	done := make(chan uint64, 8)
 	var workers sync.WaitGroup
@@ -42,8 +42,10 @@ func (s *Service) Work(ctx context.Context, logger *slog.Logger) {
 			return
 		case id := <-done:
 			delete(active, id)
-		case <-ticker.C:
+		case <-poll.Changed:
+		case <-time.After(poll.After):
 		}
+		poll = workqueue.Poll{After: workqueue.ActiveInterval}
 		if !recovered {
 			if err := s.recover(ctx); err != nil {
 				report(err)
@@ -54,13 +56,18 @@ func (s *Service) Work(ctx context.Context, logger *slog.Logger) {
 		if len(active) >= 8 {
 			continue
 		}
-		var ids []uint64
-		err := s.transaction(ctx, func(_ identity.Tx, r Repository) error { var e error; ids, e = r.WorkSubscriptions(false); return e })
+		var next workqueue.Poll
+		err := s.transaction(ctx, func(_ identity.Tx, r Repository) error {
+			var scanErr error
+			next, scanErr = r.WorkSubscriptions()
+			return scanErr
+		})
 		if err != nil {
 			report(err)
 			continue
 		}
-		for _, id := range ids {
+		poll = next
+		for _, id := range poll.IDs {
 			if len(active) >= 8 {
 				break
 			}
