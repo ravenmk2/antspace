@@ -9,10 +9,15 @@ LDFLAGS="-s -w -X main.version=${VERSION}"
 
 platforms=(
   linux/amd64 linux/arm64
-  darwin/amd64 darwin/arm64
   windows/amd64 windows/arm64
 )
-
+if [[ "${1:-}" == "--install" ]]; then
+  os=$(go env GOOS)
+  if [[ $os == darwin ]]; then
+    echo "AntSpace does not support native macOS installation." >&2
+    exit 1
+  fi
+fi
 
 # Embed the verified frontend in every target binary.
 bash scripts/build-web.sh
@@ -20,7 +25,6 @@ bash scripts/build-web.sh
 
 # --install: build for the current platform only and install to ~/.local/bin (CLI-style projects)
 if [[ "${1:-}" == "--install" ]]; then
-  os=$(go env GOOS)
   bin=$APP
   [[ $os == windows ]] && bin=${APP}.exe
   mkdir -p "${HOME}/.local/bin"

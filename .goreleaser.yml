@@ -5,7 +5,7 @@ builds:
   - id: antspace
     main: ./cmd/antspace
     binary: antspace
-    goos: [linux, darwin, windows]
+    goos: [linux, windows]
     goarch: [amd64, arm64]
     env: [CGO_ENABLED=0]
     ldflags:

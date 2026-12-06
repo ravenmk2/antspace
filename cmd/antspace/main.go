@@ -1,3 +1,5 @@
+//go:build !darwin
+
 // Program entry point: assembly and startup only, no business logic.
 package main
 

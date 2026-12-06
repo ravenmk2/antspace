@@ -30,6 +30,11 @@ import {
   initialize,
 } from "./dev-lib.mjs";
 
+if (process.platform === "darwin") {
+  console.error("AntSpace native development requires Linux or Windows.");
+  process.exit(1);
+}
+
 const recordPath = resolve(paths.runtime, "dev.json");
 const lockPath = resolve(paths.runtime, "command.lock");
 const action = process.argv[2] || "status";

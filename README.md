@@ -4,6 +4,8 @@
 
 AI Native Team Collaboration & Development Platform
 
+Native releases are available for Linux and Windows on AMD64 and ARM64.
+
 ## Quick Start
 
 Prepare an empty MySQL 8.x database (8.0.17 or later) and a database user. Create `config.toml` in your working directory:

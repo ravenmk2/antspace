@@ -49,13 +49,9 @@ jobs:
       - uses: ./.github/actions/check-go
 
   test:
+    name: test (windows-latest)
     needs: frontend
-    strategy:
-      matrix:
-        os:
-          - windows-latest
-          - macos-latest
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     env:
       CGO_ENABLED: 0
     steps:
