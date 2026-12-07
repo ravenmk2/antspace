@@ -23,7 +23,6 @@ func TestGitLabTransferFiles(t *testing.T) {
 	root := t.TempDir()
 	stage := t.TempDir()
 	sh := "sh"
-	unixPath := func(p string) string { return p }
 	if runtime.GOOS == "windows" {
 		git, err := exec.LookPath("git")
 		if err != nil {
@@ -35,15 +34,20 @@ func TestGitLabTransferFiles(t *testing.T) {
 			t.Skip("Git for Windows shell unavailable")
 		}
 		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-		unixPath = func(p string) string {
-			b, err := exec.Command(filepath.Join(bin, "cygpath.exe"), "-u", p).Output()
-			if err != nil {
-				t.Fatal(err)
-			}
-			return strings.TrimSpace(string(b))
-		}
 	}
-	data, staging := unixPath(root), unixPath(stage)
+	// The transfer script expects physical paths even when the host's temp
+	// directory is reached through a junction, short name, or symbolic link.
+	physicalPath := func(dir string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), sh, "-c", "pwd -P")
+		cmd.Dir = dir
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("resolve physical path for %q: %v", dir, err)
+		}
+		return strings.TrimRight(string(out), "\r\n")
+	}
+	data, staging := physicalPath(root), physicalPath(stage)
 	run := func(action, dir, name string, args ...string) (string, error) {
 		argv := []string{"-c", gitLabTransferScript, "transfer", action, dir, staging, name, data}
 		out, err := exec.CommandContext(t.Context(), sh, append(argv, args...)...).CombinedOutput()
