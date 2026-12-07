@@ -12,6 +12,7 @@ import { formatDate } from "@/lib/utils";
 
 interface AssistantSettings {
   agent_id: string | null;
+  reply_mode: string;
   image_input_mode: string;
   followup_timeout_minutes: number | null;
 }
@@ -72,6 +73,7 @@ const blank: App = {
   enabled: false,
   agent_id: null,
   version: "0",
+  reply_mode: "final_only",
   image_input_mode: "workspace_upload",
   followup_timeout_minutes: 30,
   has_secret: false,
@@ -195,6 +197,7 @@ function Editor({
         robot_code: form.robot_code,
         agent_id: form.agent_id,
         enabled: form.enabled,
+        reply_mode: form.reply_mode,
         image_input_mode: form.image_input_mode,
         followup_timeout_minutes: form.followup_timeout_minutes,
         version: form.version,
@@ -209,6 +212,7 @@ function Editor({
       body: {
         enabled: g.enabled,
         agent_id: g.agent_id,
+        reply_mode: g.reply_mode,
         image_input_mode: g.image_input_mode,
         followup_timeout_minutes: g.followup_timeout_minutes,
         version: g.version,
@@ -375,6 +379,15 @@ function SettingsFields({
               {a.executor_kind === "chat_user" ? "对话用户" : "机器人账号"}
             </option>
           ))}
+        </Select>
+      </Field>
+      <Field label="助手回复方式">
+        <Select
+          value={value.reply_mode}
+          onValueChange={(v) => change({ reply_mode: v })}
+        >
+          <option value="final_only">仅最终回复</option>
+          <option value="per_step">按步骤回复</option>
         </Select>
       </Field>
       <Field label="收到图片时">

@@ -22,6 +22,7 @@ func TestSendOutcomes(t *testing.T) {
 		response, status string
 	}{
 		{"accepted", 200, `{"processQueryKey":"receipt"}`, "accepted"},
+		{"business rate limit", 400, `{"code":"too.many.group"}`, "retry"},
 		{"limited", 429, "", "retry"},
 		{"per-user rate limit", 200, `{"flowControlledStaffIdList":["user"]}`, "retry"},
 		{"recipient rejected", 200, `{"invalidStaffIdList":["user"]}`, "failed"},

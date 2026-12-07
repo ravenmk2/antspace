@@ -146,6 +146,54 @@ func ChannelReply(tx identity.Tx, inbox, session, input uint64) (string, uint64,
 	return reply.Text, reply.eventID, nil
 }
 
+// ChannelStep returns one committed assistant message or the state at the end of the cursor.
+type ChannelStep struct {
+	Seq, EventID uint64
+	Text         string
+	Done         bool
+}
+
+func NextChannelStep(tx identity.Tx, inbox, session, input, after uint64) (ChannelStep, error) {
+	var step ChannelStep
+	st, err := StateFor(tx)
+	if err != nil {
+		return step, err
+	}
+	run, err := sourceRun(st, ChatReceipt{SessionID: session, InputID: input}, "dingtalk_app_message", inbox)
+	if err != nil || run == nil {
+		return step, err
+	}
+	event, err := st.NextAssistantMessage(run.ID, after)
+	if err != nil {
+		return step, err
+	}
+	if event != nil {
+		if event.SessionID != session || run.EndedSeq != nil && event.Seq >= *run.EndedSeq {
+			return step, integrity()
+		}
+		facts, err := decodeEvent(*event)
+		if err != nil {
+			return step, err
+		}
+		if facts.Message == nil || facts.Message.Role != "assistant" {
+			return step, integrity()
+		}
+		return ChannelStep{Seq: event.Seq, EventID: event.ID, Text: facts.Message.Content}, nil
+	}
+	status := agentcore.RunStatus(run.Status)
+	if status.Active() {
+		return step, nil
+	}
+	if !status.Terminal() || run.EndedSeq == nil {
+		return step, integrity()
+	}
+	if status != agentcore.Succeeded {
+		return step, jobChatError("AGENT_RUN_", run.Status, run.EndReason)
+	}
+	step.Done = true
+	return step, nil
+}
+
 // ChannelGuard verifies the live application binding, group authorization and session generation.
 type ChannelGuard func(identity.Tx) error
 type ChannelUpload struct {

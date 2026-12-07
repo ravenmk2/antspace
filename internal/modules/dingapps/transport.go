@@ -135,7 +135,7 @@ func (t *Transport) send(ctx context.Context, c credential, token, chat, target 
 	}
 	meta, e := t.post(ctx, p, token, data, &v)
 	switch {
-	case e != nil && meta.Status == 429:
+	case e != nil && (meta.Status == 429 || meta.Code == "too.many.group" || meta.Code == "too.many.people" || meta.Code == "send.byToken.tooFast"):
 		return "retry", "RATE_LIMITED"
 	case e != nil && meta.Status >= 400 && meta.Status < 500:
 		return "failed", "DINGTALK_REJECTED"

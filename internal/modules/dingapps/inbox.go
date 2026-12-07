@@ -15,6 +15,7 @@ import (
 )
 
 type bot struct {
+	ReplyMode     string `db:"reply_mode"`
 	ID            uint64
 	Scope         string  `db:"scope_kind"`
 	ScopeID       uint64  `db:"scope_id"`
@@ -32,7 +33,7 @@ type bot struct {
 	Token         string `db:"token"`
 }
 
-const botSelect = "SELECT a.id,a.scope_kind,a.scope_id,a.corp_id,a.client_id,COALESCE(a.secret_ciphertext,'') secret,a.credentials_version,b.robot_code,COALESCE(b.agent_id,0) agent,b.binding_version,b.direct_version,b.image_input_mode,b.followup_timeout_minutes,(b.enabled AND (a.scope_kind='platform' OR EXISTS(SELECT 1 FROM project p WHERE p.id=a.scope_id AND p.archived_at IS NULL))) enabled,IF(b.lease_until>=UTC_TIMESTAMP(3),COALESCE(b.lease_token,''),'') token FROM dingtalk_app a JOIN dingtalk_app_bot b ON b.app_id=a.id"
+const botSelect = "SELECT a.id,a.scope_kind,a.scope_id,a.corp_id,a.client_id,COALESCE(a.secret_ciphertext,'') secret,a.credentials_version,b.robot_code,COALESCE(b.agent_id,0) agent,b.binding_version,b.direct_version,b.image_input_mode,b.reply_mode,b.followup_timeout_minutes,(b.enabled AND (a.scope_kind='platform' OR EXISTS(SELECT 1 FROM project p WHERE p.id=a.scope_id AND p.archived_at IS NULL))) enabled,IF(b.lease_until>=UTC_TIMESTAMP(3),COALESCE(b.lease_token,''),'') token FROM dingtalk_app a JOIN dingtalk_app_bot b ON b.app_id=a.id"
 
 func lockBot(ctx context.Context, q *sqlx.Tx, id uint64) (b bot, e error) {
 	e = q.GetContext(ctx, &b, botSelect+" WHERE a.id=? FOR UPDATE", id)
@@ -50,25 +51,27 @@ type route struct {
 	Idle       *time.Time `db:"idle_since_at"`
 }
 type incoming struct {
-	ChatUser     uint64 `db:"chat_user"`
-	Agent        uint64
-	ID           uint64
-	App          uint64 `db:"app_id"`
-	Chat         string `db:"chat_type"`
-	Conversation string `db:"conversation_id"`
-	Sender       string `db:"sender_staff_id"`
-	Binding      uint64 `db:"binding_version"`
-	RouteVersion uint64 `db:"route_version"`
-	Mapping      uint64 `db:"mapping"`
-	Generation   uint64 `db:"generation"`
-	Session      uint64 `db:"session"`
-	Input        uint64 `db:"input"`
-	Body         string `db:"body"`
-	Status       string
-	Mode         string `db:"image_input_mode"`
+	ReplyMode      string `db:"reply_mode"`
+	LastScannedSeq uint64 `db:"last_scanned_seq"`
+	ChatUser       uint64 `db:"chat_user"`
+	Agent          uint64
+	ID             uint64
+	App            uint64 `db:"app_id"`
+	Chat           string `db:"chat_type"`
+	Conversation   string `db:"conversation_id"`
+	Sender         string `db:"sender_staff_id"`
+	Binding        uint64 `db:"binding_version"`
+	RouteVersion   uint64 `db:"route_version"`
+	Mapping        uint64 `db:"mapping"`
+	Generation     uint64 `db:"generation"`
+	Session        uint64 `db:"session"`
+	Input          uint64 `db:"input"`
+	Body           string `db:"body"`
+	Status         string
+	Mode           string `db:"image_input_mode"`
 }
 
-const inboxSelect = "SELECT COALESCE((SELECT cs.user_id FROM dingtalk_app_session ds JOIN dingtalk_corp_staff cs ON cs.id=ds.staff_binding_id WHERE ds.id=dingtalk_app_inbox.session_mapping_id),0) chat_user,id,COALESCE(agent_id,0) agent,app_id,chat_type,conversation_id,sender_staff_id,binding_version,route_version,COALESCE(session_mapping_id,0) mapping,COALESCE(session_generation,0) generation,COALESCE(agent_session_id,0) session,COALESCE(agent_input_id,0) input,COALESCE(body_text,'') body,status,image_input_mode FROM dingtalk_app_inbox"
+const inboxSelect = "SELECT COALESCE((SELECT cs.user_id FROM dingtalk_app_session ds JOIN dingtalk_corp_staff cs ON cs.id=ds.staff_binding_id WHERE ds.id=dingtalk_app_inbox.session_mapping_id),0) chat_user,id,COALESCE(agent_id,0) agent,app_id,chat_type,conversation_id,sender_staff_id,binding_version,route_version,COALESCE(session_mapping_id,0) mapping,COALESCE(session_generation,0) generation,COALESCE(agent_session_id,0) session,COALESCE(agent_input_id,0) input,COALESCE(body_text,'') body,status,image_input_mode,reply_mode,last_scanned_seq FROM dingtalk_app_inbox"
 
 func verifyRoute(ctx context.Context, tx identity.Tx, q *sqlx.Tx, b bot, i incoming) error {
 	if !b.Enabled || b.Binding != i.Binding {
@@ -123,21 +126,22 @@ func verifyRoute(ctx context.Context, tx identity.Tx, q *sqlx.Tx, b bot, i incom
 func revoked() error { return httpx.E(409, "CHANNEL_REVOKED", "应用或会话授权已变更") }
 
 type conversationConfig struct {
-	Agent   uint64
-	Enabled bool
-	Mode    string
-	Timeout *uint32
-	Version uint64
+	ReplyMode string
+	Agent     uint64
+	Enabled   bool
+	Mode      string
+	Timeout   *uint32
+	Version   uint64
 }
 
 func conversationSettings(ctx context.Context, q *sqlx.Tx, b bot, chat, conversation string) (conversationConfig, error) {
 	if chat == "direct" {
-		return conversationConfig{Agent: b.Agent, Enabled: b.Agent != 0, Mode: b.Mode, Timeout: b.Timeout, Version: b.DirectVersion}, nil
+		return conversationConfig{Agent: b.Agent, Enabled: b.Agent != 0, Mode: b.Mode, ReplyMode: b.ReplyMode, Timeout: b.Timeout, Version: b.DirectVersion}, nil
 	}
 	var cfg conversationConfig
-	err := q.QueryRowxContext(ctx, `SELECT COALESCE(agent_id,0),enabled,image_input_mode,followup_timeout_minutes,route_version FROM dingtalk_app_group WHERE app_id=? AND conversation_id=?`, b.ID, conversation).Scan(&cfg.Agent, &cfg.Enabled, &cfg.Mode, &cfg.Timeout, &cfg.Version)
+	err := q.QueryRowxContext(ctx, `SELECT COALESCE(agent_id,0),enabled,image_input_mode,reply_mode,followup_timeout_minutes,route_version FROM dingtalk_app_group WHERE app_id=? AND conversation_id=?`, b.ID, conversation).Scan(&cfg.Agent, &cfg.Enabled, &cfg.Mode, &cfg.ReplyMode, &cfg.Timeout, &cfg.Version)
 	if errors.Is(err, sql.ErrNoRows) {
-		return conversationConfig{Mode: "workspace_upload"}, nil
+		return conversationConfig{Mode: "workspace_upload", ReplyMode: "final_only"}, nil
 	}
 	return cfg, err
 }
@@ -264,7 +268,7 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 			agent = &cfg.Agent
 			text = &action.Input
 		}
-		res, e := q.ExecContext(ctx, `INSERT INTO dingtalk_app_inbox(app_id,msg_id,chat_type,conversation_id,sender_staff_id,received_at,binding_version,route_version,agent_id,body_text,command_name,image_input_mode,status,session_mapping_id,session_generation,next_check_at) VALUES(?,?,?,?,?,UTC_TIMESTAMP(3),?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(3))`, b.ID, m.MsgID, chat, m.ConversationID, m.SenderStaffID, b.Binding, cfg.Version, agent, text, action.Name, cfg.Mode, status, mapping, generation)
+		res, e := q.ExecContext(ctx, `INSERT INTO dingtalk_app_inbox(app_id,msg_id,chat_type,conversation_id,sender_staff_id,received_at,binding_version,route_version,agent_id,body_text,command_name,image_input_mode,reply_mode,status,session_mapping_id,session_generation,next_check_at) VALUES(?,?,?,?,?,UTC_TIMESTAMP(3),?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(3))`, b.ID, m.MsgID, chat, m.ConversationID, m.SenderStaffID, b.Binding, cfg.Version, agent, text, action.Name, cfg.Mode, cfg.ReplyMode, status, mapping, generation)
 		if e != nil {
 			return e
 		}
@@ -316,6 +320,18 @@ func currentRoute(ctx context.Context, q *sqlx.Tx, b bot, chat string, m message
 	return r, e
 }
 func queueReply(ctx context.Context, tx identity.Tx, q *sqlx.Tx, id uint64, kind, body string, event *uint64) error {
+	if e := appendReply(ctx, tx, q, id, kind, body, event); e != nil {
+		return e
+	}
+	return closeReplies(ctx, q, id)
+}
+func closeReplies(ctx context.Context, q *sqlx.Tx, id uint64) error {
+	_, e := q.ExecContext(ctx, "UPDATE dingtalk_app_inbox SET status='replying',next_check_at=NULL WHERE id=?", id)
+	return e
+}
+
+// The caller holds the inbox lock or has just inserted it.
+func appendReply(ctx context.Context, tx identity.Tx, q *sqlx.Tx, id uint64, kind, body string, event *uint64) error {
 	if strings.Contains(body, "AntSpace") {
 		entries, err := tx.Settings(false)
 		if err != nil {
@@ -328,7 +344,11 @@ func queueReply(ctx context.Context, tx identity.Tx, q *sqlx.Tx, id uint64, kind
 		body = strings.ReplaceAll(body, "AntSpace", snapshot.Values.Name)
 	}
 	// Limit UTF-8 bytes per send and preserve rune boundaries.
-	start, n := 0, 1
+	start := 0
+	var n int
+	if err := q.GetContext(ctx, &n, "SELECT COALESCE(MAX(part_no),0)+1 FROM dingtalk_app_reply WHERE inbox_id=?", id); err != nil {
+		return err
+	}
 	insert := func(part string) error {
 		_, e := q.ExecContext(ctx, "INSERT INTO dingtalk_app_reply(inbox_id,part_no,reply_kind,agent_event_id,body_text,status,next_attempt_at) VALUES(?,?,?,?,?,'pending',UTC_TIMESTAMP(3))", id, n, kind, event, part)
 		n++
@@ -342,9 +362,5 @@ func queueReply(ctx context.Context, tx identity.Tx, q *sqlx.Tx, id uint64, kind
 			start = j
 		}
 	}
-	if e := insert(body[start:]); e != nil {
-		return e
-	}
-	_, e := q.ExecContext(ctx, "UPDATE dingtalk_app_inbox SET status='replying',next_check_at=NULL WHERE id=?", id)
-	return e
+	return insert(body[start:])
 }

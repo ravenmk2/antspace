@@ -44,6 +44,7 @@ type App struct {
 	Robot      string  `json:"robot_code" db:"robot_code"`
 	Agent      *uint64 `json:"agent_id,string" db:"agent_id"`
 	Enabled    bool    `json:"enabled"`
+	ReplyMode  string  `json:"reply_mode" db:"reply_mode"`
 	Mode       string  `json:"image_input_mode" db:"image_input_mode"`
 	Timeout    *uint32 `json:"followup_timeout_minutes" db:"followup_timeout_minutes"`
 	Version    uint64  `json:"version,string" db:"row_version"`
@@ -62,6 +63,7 @@ type Group struct {
 	Conversation string  `json:"conversation_id" db:"conversation_id"`
 	Enabled      bool    `json:"enabled"`
 	Agent        *uint64 `json:"agent_id,string" db:"agent_id"`
+	ReplyMode    string  `json:"reply_mode" db:"reply_mode"`
 	Mode         string  `json:"image_input_mode" db:"image_input_mode"`
 	Timeout      *uint32 `json:"followup_timeout_minutes" db:"followup_timeout_minutes"`
 	Version      uint64  `json:"version,string" db:"row_version"`
@@ -80,23 +82,25 @@ type AdminView struct {
 	Messages []Delivery    `json:"messages"`
 }
 type Write struct {
-	Name    string  `json:"name"`
-	Corp    string  `json:"corp_id"`
-	Client  string  `json:"client_id"`
-	Secret  string  `json:"client_secret"`
-	Robot   string  `json:"robot_code"`
-	Enabled bool    `json:"enabled"`
-	Agent   *uint64 `json:"agent_id,string"`
-	Mode    string  `json:"image_input_mode"`
-	Timeout *uint32 `json:"followup_timeout_minutes"`
-	Version uint64  `json:"version,string"`
+	Name      string  `json:"name"`
+	Corp      string  `json:"corp_id"`
+	Client    string  `json:"client_id"`
+	Secret    string  `json:"client_secret"`
+	Robot     string  `json:"robot_code"`
+	Enabled   bool    `json:"enabled"`
+	Agent     *uint64 `json:"agent_id,string"`
+	ReplyMode *string `json:"reply_mode"`
+	Mode      string  `json:"image_input_mode"`
+	Timeout   *uint32 `json:"followup_timeout_minutes"`
+	Version   uint64  `json:"version,string"`
 }
 type GroupWrite struct {
-	Enabled bool    `json:"enabled"`
-	Agent   *uint64 `json:"agent_id,string"`
-	Mode    string  `json:"image_input_mode"`
-	Timeout *uint32 `json:"followup_timeout_minutes"`
-	Version uint64  `json:"version,string"`
+	Enabled   bool    `json:"enabled"`
+	Agent     *uint64 `json:"agent_id,string"`
+	ReplyMode *string `json:"reply_mode"`
+	Mode      string  `json:"image_input_mode"`
+	Timeout   *uint32 `json:"followup_timeout_minutes"`
+	Version   uint64  `json:"version,string"`
 }
 
 func db(tx identity.Tx) (*sqlx.Tx, error) {
@@ -120,7 +124,7 @@ func (s *Service) work(ctx context.Context, fn func(identity.Tx, *sqlx.Tx) error
 	})
 }
 
-const appSelect = "SELECT a.id,a.name,a.corp_id,a.client_id,a.row_version,a.secret_ciphertext IS NOT NULL AS has_secret,b.robot_code,b.enabled,b.agent_id,b.image_input_mode,b.followup_timeout_minutes,IF(b.connection_status='online' AND (b.lease_until IS NULL OR b.lease_until<UTC_TIMESTAMP(3)),'offline',b.connection_status) AS connection_status,b.last_error_code FROM dingtalk_app a JOIN dingtalk_app_bot b ON b.app_id=a.id"
+const appSelect = "SELECT a.id,a.name,a.corp_id,a.client_id,a.row_version,a.secret_ciphertext IS NOT NULL AS has_secret,b.robot_code,b.enabled,b.agent_id,b.image_input_mode,b.reply_mode,b.followup_timeout_minutes,IF(b.connection_status='online' AND (b.lease_until IS NULL OR b.lease_until<UTC_TIMESTAMP(3)),'offline',b.connection_status) AS connection_status,b.last_error_code FROM dingtalk_app a JOIN dingtalk_app_bot b ON b.app_id=a.id"
 
 func notFound() error { return httpx.E(404, "NOT_FOUND", "资源不存在") }
 func conflict() error {
@@ -167,10 +171,10 @@ func (s *Service) Admin(ctx context.Context, raw string, scope Scope, id, group 
 			if d.Enabled && d.Agent == nil {
 				return httpx.Invalid("agent_id", "required")
 			}
-			if err := validateSettings(ctx, q, scope, d.Agent, d.Mode, d.Timeout, d.Enabled); err != nil {
+			if err := validateSettings(ctx, q, scope, d.Agent, d.Mode, d.ReplyMode, d.Timeout, d.Enabled); err != nil {
 				return err
 			}
-			res, e := q.ExecContext(ctx, `UPDATE dingtalk_app_group SET route_version=route_version+((NOT(agent_id<=>?)) OR enabled<>?), agent_id=?,enabled=?,image_input_mode=?,followup_timeout_minutes=?,row_version=row_version+1,decided_at=UTC_TIMESTAMP(3),decided_by_user_id=? WHERE id=? AND app_id=? AND row_version=?`, d.Agent, d.Enabled, d.Agent, d.Enabled, d.Mode, d.Timeout, a.User.ID, group, id, d.Version)
+			res, e := q.ExecContext(ctx, `UPDATE dingtalk_app_group SET route_version=route_version+((NOT(agent_id<=>?)) OR enabled<>?), agent_id=?,enabled=?,image_input_mode=?,reply_mode=COALESCE(?,reply_mode),followup_timeout_minutes=?,row_version=row_version+1,decided_at=UTC_TIMESTAMP(3),decided_by_user_id=? WHERE id=? AND app_id=? AND row_version=?`, d.Agent, d.Enabled, d.Agent, d.Enabled, d.Mode, d.ReplyMode, d.Timeout, a.User.ID, group, id, d.Version)
 			if e != nil {
 				return e
 			}
@@ -186,7 +190,7 @@ func (s *Service) Admin(ctx context.Context, raw string, scope Scope, id, group 
 			}
 		} else {
 			view.Apps = append(view.Apps, current)
-			if e = q.SelectContext(ctx, &view.Groups, "SELECT id,display_name,conversation_id,enabled,agent_id,image_input_mode,followup_timeout_minutes,row_version FROM dingtalk_app_group WHERE app_id=? ORDER BY last_seen_at DESC,id", id); e != nil {
+			if e = q.SelectContext(ctx, &view.Groups, "SELECT id,display_name,conversation_id,enabled,agent_id,image_input_mode,reply_mode,followup_timeout_minutes,row_version FROM dingtalk_app_group WHERE app_id=? ORDER BY last_seen_at DESC,id", id); e != nil {
 				return e
 			}
 			if e = q.SelectContext(ctx, &view.Messages, "SELECT i.id,i.received_at,i.status,COALESCE((SELECT r.status FROM dingtalk_app_reply r WHERE r.inbox_id=i.id ORDER BY part_no DESC LIMIT 1),'') reply_status,COALESCE(i.error_code,(SELECT r.error_code FROM dingtalk_app_reply r WHERE r.inbox_id=i.id AND r.error_code IS NOT NULL ORDER BY part_no DESC LIMIT 1),'') error_code FROM dingtalk_app_inbox i WHERE app_id=? ORDER BY id DESC LIMIT 30", id); e != nil {
@@ -221,7 +225,7 @@ func (s *Service) save(ctx context.Context, q *sqlx.Tx, scope Scope, old App, w 
 	if w.Enabled && (w.Robot == "" || !old.HasSecret && w.Secret == "") {
 		return httpx.Invalid("bot", "incomplete")
 	}
-	if err := validateSettings(ctx, q, scope, w.Agent, w.Mode, w.Timeout, w.Enabled); err != nil {
+	if err := validateSettings(ctx, q, scope, w.Agent, w.Mode, w.ReplyMode, w.Timeout, w.Enabled); err != nil {
 		return err
 	}
 	id := old.ID
@@ -258,11 +262,14 @@ func (s *Service) save(ctx context.Context, q *sqlx.Tx, scope Scope, old App, w 
 	if e != nil {
 		return e
 	}
-	_, e = q.ExecContext(ctx, "UPDATE dingtalk_app_bot SET direct_version=direct_version+(NOT(agent_id<=>?)),binding_version=binding_version+(robot_code<>? OR (enabled=1 AND ?=0)),row_version=row_version+1,agent_id=?,robot_code=?,enabled=?,followup_timeout_minutes=?,image_input_mode=? WHERE app_id=?", w.Agent, w.Robot, w.Enabled, w.Agent, w.Robot, w.Enabled, w.Timeout, w.Mode, id)
+	_, e = q.ExecContext(ctx, "UPDATE dingtalk_app_bot SET direct_version=direct_version+(NOT(agent_id<=>?)),binding_version=binding_version+(robot_code<>? OR (enabled=1 AND ?=0)),row_version=row_version+1,agent_id=?,robot_code=?,enabled=?,followup_timeout_minutes=?,image_input_mode=?,reply_mode=COALESCE(?,reply_mode) WHERE app_id=?", w.Agent, w.Robot, w.Enabled, w.Agent, w.Robot, w.Enabled, w.Timeout, w.Mode, w.ReplyMode, id)
 	return e
 }
 
-func validateSettings(ctx context.Context, q *sqlx.Tx, scope Scope, agent *uint64, mode string, timeout *uint32, enabled bool) error {
+func validateSettings(ctx context.Context, q *sqlx.Tx, scope Scope, agent *uint64, mode string, replyMode *string, timeout *uint32, enabled bool) error {
+	if replyMode != nil && *replyMode != "final_only" && *replyMode != "per_step" {
+		return httpx.Invalid("reply_mode", "invalid")
+	}
 	if mode != "workspace_upload" && mode != "image_attachment" || timeout != nil && *timeout == 0 {
 		return httpx.Invalid("bot", "invalid")
 	}

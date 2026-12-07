@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -188,7 +189,7 @@ func (s *Service) step(ctx context.Context, b bot, log *slog.Logger) (bool, erro
 			return revoked()
 		}
 		// An interrupted submission may already have reached the provider.
-		_, e = q.ExecContext(ctx, "UPDATE dingtalk_app_reply r JOIN dingtalk_app_inbox i ON i.id=r.inbox_id SET r.status='unknown',r.error_code='SEND_UNCONFIRMED' WHERE i.app_id=? AND r.status='sending' AND r.lease_until<UTC_TIMESTAMP(3)", b.ID)
+		_, e = q.ExecContext(ctx, "UPDATE dingtalk_app_reply r JOIN dingtalk_app_inbox i ON i.id=r.inbox_id SET r.status='unknown',r.error_code='SEND_UNCONFIRMED',i.status='replying',i.next_check_at=NULL WHERE i.app_id=? AND r.status='sending' AND r.lease_until<UTC_TIMESTAMP(3)", b.ID)
 		if e != nil {
 			return e
 		}
@@ -241,6 +242,9 @@ func (s *Service) step(ctx context.Context, b bot, log *slog.Logger) (bool, erro
 			return finish(ctx, q, i, "done")
 		}
 		if i.Status == "waiting" {
+			if i.ReplyMode == "per_step" {
+				return queueNextStep(ctx, tx, q, i)
+			}
 			body, event, e := agents.ChannelReply(tx, i.ID, i.Session, i.Input)
 			if e != nil {
 				return e
@@ -317,6 +321,25 @@ func (s *Service) step(ctx context.Context, b bot, log *slog.Logger) (bool, erro
 		return true, s.importImage(ctx, b, i, *img, log)
 	}
 	return i.ID != 0, nil
+}
+func queueNextStep(ctx context.Context, tx identity.Tx, q *sqlx.Tx, i incoming) error {
+	step, err := agents.NextChannelStep(tx, i.ID, i.Session, i.Input, i.LastScannedSeq)
+	if err != nil {
+		return err
+	}
+	if step.Done {
+		return closeReplies(ctx, q, i.ID)
+	}
+	if step.Seq == 0 {
+		return delay(ctx, q, i.ID, workqueue.AuditInterval)
+	}
+	if strings.TrimSpace(step.Text) != "" {
+		if err := appendReply(ctx, tx, q, i.ID, "answer", step.Text, &step.EventID); err != nil {
+			return err
+		}
+	}
+	_, err = q.ExecContext(ctx, "UPDATE dingtalk_app_inbox SET last_scanned_seq=? WHERE id=?", step.Seq, i.ID)
+	return err
 }
 func delay(ctx context.Context, q *sqlx.Tx, id uint64, wait time.Duration) error {
 	_, e := q.ExecContext(ctx, "UPDATE dingtalk_app_inbox SET next_check_at=TIMESTAMPADD(MICROSECOND,?,UTC_TIMESTAMP(3)) WHERE id=?", wait.Microseconds(), id)
@@ -551,7 +574,14 @@ func (s *Service) submit(ctx context.Context, b bot, i incoming, r outgoing) err
 		}
 	}
 	return s.work(ctx, func(_ identity.Tx, q *sqlx.Tx) error {
-		_, e := q.ExecContext(ctx, "UPDATE dingtalk_app_reply SET status=?,provider_receipt=?,error_code=?,accepted_at=IF(?='accepted',UTC_TIMESTAMP(3),NULL),lease_until=NULL,lease_token=NULL,next_attempt_at=TIMESTAMPADD(SECOND,?,UTC_TIMESTAMP(3)) WHERE id=? AND lease_token=? AND status='sending'", status, receipt, code, status, 1<<min(r.Attempts+1, 6), r.ID, r.Token)
-		return e
+		result, e := q.ExecContext(ctx, "UPDATE dingtalk_app_reply SET status=?,provider_receipt=?,error_code=?,accepted_at=IF(?='accepted',UTC_TIMESTAMP(3),NULL),lease_until=NULL,lease_token=NULL,next_attempt_at=TIMESTAMPADD(SECOND,?,UTC_TIMESTAMP(3)) WHERE id=? AND lease_token=? AND status='sending'", status, receipt, code, status, 1<<min(r.Attempts+1, 6), r.ID, r.Token)
+		if e != nil || status != "failed" && status != "unknown" {
+			return e
+		}
+		changed, e := result.RowsAffected()
+		if e != nil || changed == 0 {
+			return e
+		}
+		return closeReplies(ctx, q, i.ID)
 	})
 }

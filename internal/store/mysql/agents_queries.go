@@ -171,6 +171,14 @@ func (t *agentsTx) LastAssistantMessage(runID uint64) (*a.EventRow, error) {
 	}
 	return v, err
 }
+func (t *agentsTx) NextAssistantMessage(runID, after uint64) (*a.EventRow, error) {
+	v := &a.EventRow{}
+	err := t.tx.GetContext(t.ctx, v, "SELECT "+agentEventColumns+" FROM agent_event WHERE run_id=? AND event_type='assistant/message' AND seq>? ORDER BY seq LIMIT 1", runID, after)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return v, err
+}
 func (t *agentsTx) EventAt(id, seq uint64) (*a.EventRow, error) {
 	v := &a.EventRow{}
 	e := t.tx.GetContext(t.ctx, v, "SELECT "+agentEventColumns+" FROM agent_event WHERE session_id=? AND seq=?", id, seq)

@@ -101,6 +101,24 @@ func jobChatError(prefix, status string, reason *string) error {
 }
 
 func completedSourceRun(st StateRepository, receipt ChatReceipt, source string, sourceID uint64) (*RunRow, error) {
+	run, err := sourceRun(st, receipt, source, sourceID)
+	if err != nil || run == nil {
+		return nil, err
+	}
+	status := agentcore.RunStatus(run.Status)
+	if status.Active() {
+		return nil, nil
+	}
+	if !status.Terminal() || run.EndedSeq == nil {
+		return nil, integrity()
+	}
+	if status != agentcore.Succeeded {
+		return nil, jobChatError("AGENT_RUN_", run.Status, run.EndReason)
+	}
+	return run, nil
+}
+
+func sourceRun(st StateRepository, receipt ChatReceipt, source string, sourceID uint64) (*RunRow, error) {
 	input, err := st.Input(receipt.InputID, false)
 	if err != nil {
 		return nil, err
@@ -126,16 +144,6 @@ func completedSourceRun(st StateRepository, receipt ChatReceipt, source string, 
 	}
 	if run == nil || run.SessionID != receipt.SessionID || run.ParentRunID != nil || run.TriggerInputID == nil || *run.TriggerInputID != input.ID {
 		return nil, integrity()
-	}
-	status := agentcore.RunStatus(run.Status)
-	if status.Active() {
-		return nil, nil
-	}
-	if !status.Terminal() || run.EndedSeq == nil {
-		return nil, integrity()
-	}
-	if status != agentcore.Succeeded {
-		return nil, jobChatError("AGENT_RUN_", run.Status, run.EndReason)
 	}
 	return run, nil
 }

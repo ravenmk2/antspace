@@ -262,8 +262,11 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	if e != nil || len(v.Groups) != 1 || v.Groups[0].Enabled || v.Groups[0].Agent != nil {
 		t.Fatal("registration", e)
 	}
+	if v.Groups[0].ReplyMode != "final_only" || v.Apps[0].ReplyMode != "final_only" {
+		t.Fatal("unexpected default reply mode")
+	}
 	g := v.Groups[0]
-	settings := dingapps.GroupWrite{Agent: &agent.ID, Enabled: true, Mode: "workspace_upload", Timeout: new(uint32(120)), Version: g.Version}
+	settings := dingapps.GroupWrite{ReplyMode: new("per_step"), Agent: &agent.ID, Enabled: true, Mode: "workspace_upload", Timeout: new(uint32(120)), Version: g.Version}
 	if _, _, e = s.Admin(ctx, f.AdminToken, scope, id, g.ID, nil, &settings); e != nil {
 		t.Fatal(e)
 	}
@@ -309,8 +312,29 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	if e != nil || !claim.Claimed {
 		t.Fatal("claim", e, claim)
 	}
+	progress := runtimeAttempt(t, f, claim.Execution, 1, modelcore.Message{Role: "assistant", Content: "正在检查", Reasoning: "hidden"})
+	s.AgentCommitted(progress.Receipt)
+	expectNotice("正在检查")
+	// The committed step was delivered before the root ended. A quiet run sleeps until its audit deadline.
+	for {
+		var sleeping bool
+		err := f.Store.db.GetContext(ctx, &sleeping, `SELECT EXISTS(SELECT 1 FROM dingtalk_app_inbox WHERE msg_id='question' AND last_scanned_seq=? AND status='waiting' AND next_check_at>UTC_TIMESTAMP(3)+INTERVAL 4 MINUTE)`, uint64(progress.AssistantSeq))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sleeping {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	settings.ReplyMode = new("final_only")
+	if _, _, e = s.Admin(ctx, f.AdminToken, scope, id, g.ID, nil, &settings); e != nil {
+		t.Fatal(e)
+	}
+	settings.Version++
+	s.AgentCommitted(progress.Receipt)
 	const answer = "### 进展\n\n**已完成**"
-	runtimeAttempt(t, f, claim.Execution, 1, modelcore.Message{Role: "assistant", Content: answer, Reasoning: "private reasoning"})
+	runtimeAttempt(t, f, claim.Execution, 2, modelcore.Message{Role: "assistant", Content: answer, Reasoning: "private reasoning"})
 	// Publish the committed receipt exactly as the runtime does after a root ends.
 	receipt, err := f.Agents.EndRoot(ctx, claim.Execution.Ref, agentcore.RunEnd{Status: agentcore.Succeeded})
 	if err != nil {
@@ -339,6 +363,10 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+	var delivered int
+	if err := f.Store.db.GetContext(ctx, &delivered, `SELECT COUNT(*) FROM dingtalk_app_reply r JOIN dingtalk_app_inbox i ON i.id=r.inbox_id WHERE i.msg_id='question' AND r.status='accepted' AND i.reply_mode='per_step'`); err != nil || delivered != 2 {
+		t.Fatal("step delivery", delivered, err)
 	}
 	emit("follow", "<image>")
 	for {
