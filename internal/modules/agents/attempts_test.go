@@ -19,8 +19,7 @@ func TestAttemptValidationDistinguishesToolContracts(t *testing.T) {
 		{"echo", `{"text":"hello"}`, ""},
 		{"unknown-private-name", `{}`, "MODEL_TOOL_NAME_UNKNOWN"},
 		{"echo", `"private-value"`, "MODEL_TOOL_ARGUMENTS_NOT_OBJECT"},
-		{"echo", `{"wrong":"private-value"}`, "MODEL_TOOL_ARGUMENTS_SCHEMA_MISMATCH"},
-		{"echo", `{"text":1}`, "MODEL_TOOL_ARGUMENTS_SCHEMA_MISMATCH"},
+		{"echo", `{"text":`, "MODEL_TOOL_ARGUMENTS_NOT_OBJECT"},
 	} {
 		_, err := attemptValidation(attemptSnapshot{Tools: []agentcore.ToolSpec{tool}}, modelcore.Response{Message: modelcore.Message{Role: "assistant", ToolCalls: []modelcore.ToolCall{{ID: "call-1", Name: tc.name, Arguments: tc.arguments}}}})
 		if tc.code == "" {

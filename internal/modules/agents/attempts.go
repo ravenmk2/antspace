@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -196,40 +197,44 @@ func (s *Service) FreezeAttempt(ctx context.Context, ref agentcore.ExecutionRef,
 	return out, e
 }
 
-func validateToolArguments(spec agentcore.ToolSpec, call modelcore.ToolCall) error {
+// A complete tool declaration can carry a schema error back to the model.
+// An invalid declaration or tool definition cannot be replayed as a tool group.
+func validateToolArguments(spec agentcore.ToolSpec, call modelcore.ToolCall) (*diagnostic.Detail, error) {
 	if call.ID == "" || len(call.ID) > 255 || len(call.Arguments) > modelcore.MaxToolArgumentsBytes || call.Name != spec.Definition.Name {
-		return invalidToolResponse("MODEL_TOOL_CALL_INVALID")
+		return nil, invalidToolResponse("MODEL_TOOL_CALL_INVALID")
+	}
+	raw := bytes.TrimSpace([]byte(call.Arguments))
+	if len(raw) == 0 || raw[0] != '{' || !json.Valid(raw) {
+		return nil, invalidToolResponse("MODEL_TOOL_ARGUMENTS_NOT_OBJECT")
 	}
 	if spec.MCP == nil && papi.IsTool(spec.Key) {
 		err := papi.ValidateEnvelope(spec.Definition.InputSchema, call.Arguments)
 		if err == nil {
-			return nil
+			return nil, nil
 		}
 		var failure *papi.Failure
 		if errors.As(err, &failure) {
-			return diagnostic.With(modelcore.ErrInvalidResponse, diagnostic.Detail{Source: "model", Stage: "response_validation", Code: "MODEL_TOOL_ARGUMENTS_SCHEMA_MISMATCH", FieldPath: failure.Field, Constraint: failure.Constraint})
+			return &diagnostic.Detail{FieldPath: failure.Field, Constraint: failure.Constraint}, nil
 		}
-		return invalidToolResponse("MODEL_TOOL_SCHEMA_INVALID")
+		return nil, invalidToolResponse("MODEL_TOOL_SCHEMA_INVALID")
 	}
 	var object map[string]any
 	if json.Unmarshal([]byte(call.Arguments), &object) != nil || object == nil {
-		return invalidToolResponse("MODEL_TOOL_ARGUMENTS_NOT_OBJECT")
+		return nil, invalidToolResponse("MODEL_TOOL_ARGUMENTS_NOT_OBJECT")
 	}
 	var schema jsonschema.Schema
 	if json.Unmarshal(spec.Definition.InputSchema, &schema) != nil {
-		return invalidToolResponse("MODEL_TOOL_SCHEMA_INVALID")
+		return nil, invalidToolResponse("MODEL_TOOL_SCHEMA_INVALID")
 	}
 	resolved, e := schema.Resolve(nil)
 	if e != nil {
-		return invalidToolResponse("MODEL_TOOL_SCHEMA_INVALID")
+		return nil, invalidToolResponse("MODEL_TOOL_SCHEMA_INVALID")
 	}
 	if validationErr := resolved.Validate(object); validationErr != nil {
 		detail := jsonvalue.SchemaMismatch(&schema, object, validationErr, "")
-		detail.Source, detail.Stage, detail.Code = "model", "response_validation", "MODEL_TOOL_ARGUMENTS_SCHEMA_MISMATCH"
-		detail.ToolName = spec.Definition.Name
-		return diagnostic.Attach(modelcore.ErrInvalidResponse, &detail)
+		return &detail, nil
 	}
-	return nil
+	return nil, nil
 }
 
 func invalidToolResponse(code string) error {
@@ -320,11 +325,16 @@ func uiAssistant(message modelcore.Message, ids []agentcore.ID, duration ...*int
 	return blocks
 }
 
-func attemptValidation(snapshot attemptSnapshot, response modelcore.Response) ([]agentcore.ToolSpec, error) {
+type checkedTool struct {
+	spec          agentcore.ToolSpec
+	argumentError *diagnostic.Detail
+}
+
+func attemptValidation(snapshot attemptSnapshot, response modelcore.Response) ([]checkedTool, error) {
 	if response.Message.Role != "assistant" {
 		return nil, invalidToolResponse("MODEL_RESPONSE_ROLE_INVALID")
 	}
-	specs := make([]agentcore.ToolSpec, len(response.Message.ToolCalls))
+	checked := make([]checkedTool, len(response.Message.ToolCalls))
 	known := map[string]agentcore.ToolSpec{}
 	for _, t := range snapshot.Tools {
 		known[t.Definition.Name] = t
@@ -340,13 +350,18 @@ func attemptValidation(snapshot attemptSnapshot, response modelcore.Response) ([
 			return nil, invalidToolResponse("MODEL_TOOL_CALL_ID_DUPLICATE")
 		}
 		seen[call.ID] = true
-		if e := validateToolArguments(spec, call); e != nil {
+		mismatch, e := validateToolArguments(spec, call)
+		if e != nil {
 			detail := diagnostic.From(e)
 			detail.ToolName = spec.Definition.Name
 			detail.ToolIndex = i + 1
 			return nil, diagnostic.Attach(e, detail)
 		}
-		specs[i] = spec
+		if mismatch != nil {
+			mismatch.Source, mismatch.Stage, mismatch.Code = "model", "response_validation", "MODEL_TOOL_ARGUMENTS_SCHEMA_MISMATCH"
+			mismatch.ToolName, mismatch.ToolIndex = spec.Definition.Name, i+1
+		}
+		checked[i] = checkedTool{spec: spec, argumentError: diagnostic.Copy(mismatch)}
 		ids = append(ids, agentcore.ID(^uint64(0)))
 	}
 	public, _ := json.Marshal(map[string]any{"attempt_id": agentcore.ID(^uint64(0)), "model_call_id": agentcore.ID(^uint64(0)), "content": uiAssistant(response.Message, ids), "finish_reason": response.FinishReason})
@@ -361,7 +376,7 @@ func attemptValidation(snapshot attemptSnapshot, response modelcore.Response) ([
 	if group > agentcore.MaxHistoryBytes {
 		return nil, modelcore.ErrOutputLimit
 	}
-	return specs, nil
+	return checked, nil
 }
 
 func usageNumber(v *int64) *uint64 {
@@ -504,9 +519,9 @@ func (s *Service) CompleteAttempt(ctx context.Context, ref agentcore.ExecutionRe
 			return integrity()
 		}
 		outcome := result.Outcome
-		specs := []agentcore.ToolSpec{}
+		var checked []checkedTool
 		if outcome.Err == nil {
-			specs, e = attemptValidation(snapshot, outcome.Response)
+			checked, e = attemptValidation(snapshot, outcome.Response)
 			if e != nil {
 				outcome.Err = e
 				out.Failure = e
@@ -567,8 +582,8 @@ func (s *Service) CompleteAttempt(ctx context.Context, ref agentcore.ExecutionRe
 			rows := make([]*ToolCallRow, len(message.ToolCalls))
 			zero, _ := json.Marshal(agentcore.Reservation{})
 			for i, c := range message.ToolCalls {
-				spec := s.papiCallSpec(specs[i], c.Arguments, x.Execution.PAPIGrants)
-				specs[i] = spec
+				spec := s.papiCallSpec(checked[i].spec, c.Arguments, x.Execution.PAPIGrants)
+				checked[i].spec = spec
 				specJSON, e := json.Marshal(spec)
 				if e != nil {
 					return e
@@ -603,7 +618,7 @@ func (s *Service) CompleteAttempt(ctx context.Context, ref agentcore.ExecutionRe
 			out.Calls = []agentcore.PreparedToolCall{}
 			for i, row := range rows {
 				c := message.ToolCalls[i]
-				spec := specs[i]
+				spec := checked[i].spec
 				public := map[string]any{"tool_call_id": agentcore.ID(row.ID), "model_call_id": agentcore.ID(call.ID), "step_no": row.StepNo, "call_ordinal": row.CallOrdinal, "provider_call_id": row.ProviderCallID, "status": row.Status, "tool_key": row.ToolKey, "mcp_server_id": coreID(row.MCPServerID), "mcp_binding_id": coreID(row.MCPBindingID), "mcp_tool_name": row.MCPToolName, "arguments_hash": hexHash(row.ArgumentsHash), "execution_class": row.ExecutionClass, "policy": spec.Policy}
 				var facts *StoredEvent
 				if papi.IsTool(spec.Key) {
@@ -620,6 +635,24 @@ func (s *Service) CompleteAttempt(ctx context.Context, ref agentcore.ExecutionRe
 					return e
 				}
 				out.Calls = append(out.Calls, agentcore.PreparedToolCall{Ref: ref, ID: agentcore.ID(row.ID), ModelCallID: agentcore.ID(call.ID), Step: uint32(call.StepNo), Ordinal: uint32(i), Call: c, Spec: spec})
+			}
+			// Keep the declaration group contiguous. Commit rejected results before
+			// any call can acquire a dispatch permit, including on replay.
+			for i, tool := range checked {
+				if detail := tool.argumentError; detail != nil {
+					description, err := json.Marshal(detail)
+					if err != nil {
+						return err
+					}
+					content := "Tool was not executed. Correct its arguments using the tool schema and retry this call. " + string(description)
+					executed := false
+					if err = settleToolBudget(st, x.Run, rows[i], &executed); err != nil {
+						return err
+					}
+					if _, err = settleToolEvent(st, x.Session, rows[i], "blocked", &executed, content, detail.Code, map[string]any{"diagnostic": detail}, now); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		if out.Retry || out.RecoverContext {

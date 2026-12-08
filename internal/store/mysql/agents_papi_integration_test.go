@@ -3,6 +3,7 @@ package mysql
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/ravenmk2/antspace/internal/agentcore"
@@ -29,7 +30,11 @@ func agentPAPIIntegration(t *testing.T, f *agentIntegrationFixture) {
 	}
 	svc.PAPI, svc.Epoch = registry, "platform-api-integration"
 	svc.Catalog.Tool = func(_ context.Context, _ identity.Tx, key string) (*a.ToolDescriptor, error) {
-		return &a.ToolDescriptor{Key: key, Source: a.ToolSource{Kind: "builtin"}, ExecutionClass: "read_only", SupportedPolicies: []string{"allow", "deny", "confirm"}, Availability: a.Availability{Available: true}, Definition: modelcore.Tool{Name: key, InputSchema: json.RawMessage(`{"type":"object"}`)}}, nil
+		schema := json.RawMessage(`{"type":"object"}`)
+		if key == papi.CallTool {
+			schema = json.RawMessage(`{"type":"object","properties":{"api":{"type":"string"},"args":{"type":"object"}},"required":["api","args"],"additionalProperties":false}`)
+		}
+		return &a.ToolDescriptor{Key: key, Source: a.ToolSource{Kind: "builtin"}, ExecutionClass: "read_only", SupportedPolicies: []string{"allow", "deny", "confirm"}, Availability: a.Availability{Available: true}, Definition: modelcore.Tool{Name: key, InputSchema: schema}}, nil
 	}
 	agent := runtimeTestAgent(t, f)
 	setTool := func(key string) {
@@ -80,7 +85,15 @@ func agentPAPIIntegration(t *testing.T, f *agentIntegrationFixture) {
 	}
 	const echo = `{ "n":9007199254740993, "d":0.1234567890123456789, "nested":[null,true,{"locale":"你好"}] }`
 	const args = `{"api":"echo","args":` + echo + `}`
-	committed := runtimePreparedAttempt(t, f, x, step, modelcore.Message{Role: "assistant", ToolCalls: []modelcore.ToolCall{{ID: "papi-echo", Name: papi.CallTool, Arguments: args}}})
+	const invalid = `{"api":"echo","args":"invalid-value"}`
+	committed := runtimePreparedAttempt(t, f, x, step, modelcore.Message{Role: "assistant", ToolCalls: []modelcore.ToolCall{
+		{ID: "papi-echo", Name: papi.CallTool, Arguments: args},
+		{ID: "bad-args", Name: papi.CallTool, Arguments: invalid},
+	}})
+	blocked, err := svc.PrepareDispatch(f.Context, x.Ref, committed.Calls[1].ID)
+	if err != nil || blocked.Kind != "already_completed" || blocked.Completion == nil || blocked.Completion.Status != "blocked" || blocked.Completion.Executed == nil || *blocked.Completion.Executed {
+		t.Fatal("invalid call must already have a durable unexecuted result", blocked, err)
+	}
 	admission, err := svc.PrepareDispatch(f.Context, x.Ref, committed.Calls[0].ID)
 	if err != nil || admission.Kind != "execute" || admission.Permit.Call.Call.Arguments != args {
 		t.Fatalf("frozen arguments or grant changed: %v (%s)", err, admission.Kind)
@@ -112,13 +125,20 @@ func agentPAPIIntegration(t *testing.T, f *agentIntegrationFixture) {
 	for _, record := range history.Data.(a.HistoryPage).Records {
 		if record.Type == "tool/call" {
 			var call struct {
-				ArgumentsText string `json:"arguments_text"`
+				ProviderCallID string `json:"provider_call_id"`
+				ArgumentsText  string `json:"arguments_text"`
 			}
 			raw, err := json.Marshal(record.Data)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = json.Unmarshal(raw, &call); err != nil || call.ArgumentsText != args {
+			if err = json.Unmarshal(raw, &call); err != nil {
+				t.Fatal(err)
+			}
+			if call.ProviderCallID == "bad-args" && call.ArgumentsText == invalid {
+				continue
+			}
+			if call.ProviderCallID != "papi-echo" || call.ArgumentsText != args {
 				t.Fatal("history lost exact parameters", err)
 			}
 			seen = true
@@ -126,6 +146,27 @@ func agentPAPIIntegration(t *testing.T, f *agentIntegrationFixture) {
 	}
 	if !seen {
 		t.Fatal("missing tool intent in history")
+	}
+	correction, err := svc.PrepareStep(f.Context, x, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var feedback string
+	for _, message := range correction.Request.Messages {
+		if message.Role == "tool" && message.ToolCallID == "bad-args" {
+			feedback = message.Content
+		}
+	}
+	if !strings.Contains(feedback, "/args") || !strings.Contains(feedback, "retry") || strings.Contains(feedback, "invalid-value") {
+		t.Fatal("missing safe correction details", feedback)
+	}
+	repaired := runtimePreparedAttempt(t, f, x, correction, modelcore.Message{Role: "assistant", ToolCalls: []modelcore.ToolCall{{ID: "corrected", Name: papi.CallTool, Arguments: args}}})
+	fixed, err := svc.PrepareDispatch(f.Context, x.Ref, repaired.Calls[0].ID)
+	if err != nil || fixed.Kind != "execute" {
+		t.Fatal("corrected call did not pass admission", err, fixed.Kind)
+	}
+	if _, err = svc.CompleteTool(f.Context, x.Ref, agentcore.ToolResult{Call: fixed.Permit.Call, Observation: agentcore.DispatchObservation{Status: "succeeded", Executed: &yes, Content: "ok"}}); err != nil {
+		t.Fatal(err)
 	}
 	runtimeEnd(t, f, x)
 	setTool(papi.ListTool)
