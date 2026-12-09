@@ -1,8 +1,8 @@
 {
   "api_code": "dingtalk_robot.send",
   "title": "发送钉钉消息",
-  "summary": "通过助手所属项目内的机器人发送文本或 Markdown 消息。",
-  "description": "Only project-scoped assistants can call this operation. Use a robot_code from this project. Markdown requires a nonblank title. Body limit is 16 KiB in UTF-8. An unknown outcome may already have sent the message. Do not automatically resend.",
+  "summary": "通过助手所属平台或项目范围内的 Webhook 机器人发送文本或 Markdown 消息。",
+  "description": "Platform and project assistants can use Webhook robots in their own scope. Use a robot_code from this scope. Markdown requires a nonblank title. Body limit is 16 KiB in UTF-8. An unknown outcome may already have sent the message. Do not automatically resend.",
   "effect": "write",
   "input_schema": {
     "type": "object",

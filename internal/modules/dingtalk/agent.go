@@ -27,13 +27,39 @@ func ReadAuthentication(r Repository, id uint64, cipher func(string, string, boo
 	return auth, nil
 }
 
-func (s *Service) agentProject(ctx context.Context, auth agentcore.Authorization, work func(Repository, uint64) error) error {
-	return collaboration.WithAgentProject(ctx, s.Store, auth, func(tx identity.Tx, p *collaboration.Resource, _ *identity.User) error {
+func (s *Service) withAgentScope(ctx context.Context, auth agentcore.Authorization, work func(Repository, scope) error) error {
+	target := scope{Kind: auth.AgentScopeKind, ID: uint64(auth.AgentScopeID)}
+	use := func(tx identity.Tx) error {
 		r, err := repository(tx)
 		if err != nil {
 			return err
 		}
-		return work(r, p.ID)
+		return work(r, target)
+	}
+	if target.Kind == "project" {
+		return collaboration.WithAgentProject(ctx, s.Store, auth, func(tx identity.Tx, _ *collaboration.Resource, _ *identity.User) error {
+			return use(tx)
+		})
+	}
+	denied := httpx.E(403, "RESOURCE_ACCESS_DENIED", "运行账号或助手作用域无权访问机器人")
+	if target.Kind != "platform" || target.ID != 0 || auth.AccountID == 0 {
+		return denied
+	}
+	store, err := s.Store()
+	if err != nil {
+		return err
+	}
+	return store.Transact(ctx, func(tx identity.Tx) error {
+		uid := uint64(auth.AccountID)
+		users, err := tx.LockUsers([]uint64{uid})
+		if err != nil {
+			return err
+		}
+		user := users[uid]
+		if user == nil || user.DeletedAt != nil || user.Status != "active" || user.AuthVersion != uint64(auth.AccountVersion) {
+			return denied
+		}
+		return use(tx)
 	})
 }
 
@@ -51,8 +77,8 @@ type AgentRobotPage struct {
 }
 
 func (s *Service) AgentList(ctx context.Context, auth agentcore.Authorization, query string, page, size int) (out AgentRobotPage, err error) {
-	err = s.agentProject(ctx, auth, func(r Repository, pid uint64) error {
-		rows, total, err := r.List(Filter{ScopeKind: "project", ScopeID: pid, UsableOnly: true, Query: query, Page: page, PageSize: size})
+	err = s.withAgentScope(ctx, auth, func(r Repository, target scope) error {
+		rows, total, err := r.List(Filter{ScopeKind: target.Kind, ScopeID: target.ID, UsableOnly: true, Query: query, Page: page, PageSize: size})
 		if err != nil {
 			return err
 		}
@@ -70,8 +96,8 @@ func (s *Service) AgentSend(ctx context.Context, auth agentcore.Authorization, c
 		return Diagnostic{}, err
 	}
 	var credentials Authentication
-	err := s.agentProject(ctx, auth, func(r Repository, pid uint64) error {
-		robot, err := r.RobotByCode("project", pid, code)
+	err := s.withAgentScope(ctx, auth, func(r Repository, target scope) error {
+		robot, err := r.RobotByCode(target.Kind, target.ID, code)
 		if err != nil {
 			return err
 		}

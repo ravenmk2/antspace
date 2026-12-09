@@ -11,11 +11,21 @@ import (
 )
 
 const ProjectAgentRequired = "PAPI_PROJECT_AGENT_REQUIRED"
+const PlatformOrProjectAgentRequired = "PAPI_PLATFORM_OR_PROJECT_AGENT_REQUIRED"
 const GrantIncompatible = "PAPI_GRANT_INCOMPATIBLE"
 
 func (op *Operation) checkScope(auth agentcore.Authorization) error {
-	if op.binding.projectOnly && (auth.AgentScopeKind != "project" || auth.AgentScopeID == 0) {
-		return &Failure{Code: ProjectAgentRequired}
+	project := auth.AgentScopeKind == "project" && auth.AgentScopeID != 0
+	switch op.binding.scope {
+	case "project":
+		if !project {
+			return &Failure{Code: ProjectAgentRequired}
+		}
+	case "platform_or_project":
+		platform := auth.AgentScopeKind == "platform" && auth.AgentScopeID == 0
+		if !project && !platform {
+			return &Failure{Code: PlatformOrProjectAgentRequired}
+		}
 	}
 	return nil
 }
@@ -48,6 +58,8 @@ func (f *Failure) Content() string {
 	switch f.Code {
 	case ProjectAgentRequired:
 		message = "此操作仅支持项目范围的助手。"
+	case PlatformOrProjectAgentRequired:
+		message = "此操作仅支持平台或项目范围的助手。"
 	case InvalidArguments:
 		message = "The AntSpace Platform API arguments did not pass validation."
 	case "RESOURCE_ACCESS_DENIED":
@@ -57,9 +69,9 @@ func (f *Failure) Content() string {
 	case "CREDENTIAL_UNAVAILABLE":
 		message = "执行账号缺少可用的首选凭据。"
 	case DefinitionChanged:
-		message = "The AntSpace Platform API definition has changed. Start a new turn to use the updated definition."
+		message = "The AntSpace Platform API definition has changed. Inspect the current definition before preparing a new call."
 	case GrantIncompatible:
-		message = "此 GitLab API 的授权仍引用已移除的字段。请更新该操作的参数限制。"
+		message = "此 API 的授权与当前参数定义不兼容。请更新该操作的参数限制。"
 	}
 	data, _ := json.Marshal(struct {
 		Error   *Failure `json:"error"`
@@ -132,7 +144,7 @@ func (r *Registry) PrepareWithConnection(ctx context.Context, execution agentcor
 		if err := op.checkScope(execution.Authorization); err != nil {
 			return Authorization{}, err
 		}
-		_, restriction, err := grantSchema(grant)
+		_, restriction, err := op.grantSchema(grant)
 		if err != nil {
 			return Authorization{}, err
 		}
@@ -193,8 +205,8 @@ func (r *Registry) resolve(grants []agentcore.PAPIGrant, code string) (*Operatio
 	for _, grant := range grants {
 		if grant.Code == code {
 			op := r.Operation(code)
-			if op == nil || op.fingerprint != grant.Fingerprint {
-				return nil, grant, &Failure{Code: DefinitionChanged}
+			if op == nil {
+				return nil, grant, &Failure{Code: Unavailable}
 			}
 			return op, grant, nil
 		}
@@ -267,14 +279,14 @@ type listing struct {
 
 func (r *Registry) list(grants []agentcore.PAPIGrant, input toolInput) listing {
 	query := strings.ToLower(strings.TrimSpace(input.Query))
-	visible := make(map[string]string, len(grants))
+	visible := make(map[string]bool, len(grants))
 	for _, grant := range grants {
-		visible[grant.Code] = grant.Fingerprint
+		visible[grant.Code] = true
 	}
 	items := []Summary{}
 	for _, code := range r.codes {
 		op := r.operations[code]
-		if visible[code] == op.fingerprint && op.Matches(query) {
+		if visible[code] && op.Matches(query) {
 			items = append(items, op.summary())
 		}
 	}
@@ -293,7 +305,7 @@ func (r *Registry) list(grants []agentcore.PAPIGrant, input toolInput) listing {
 	return result
 }
 
-func grantSchema(grant agentcore.PAPIGrant) (json.RawMessage, *inputSchema, error) {
+func (op *Operation) grantSchema(grant agentcore.PAPIGrant) (json.RawMessage, *inputSchema, error) {
 	var constraints Constraints
 	if err := json.Unmarshal([]byte(grant.Constraints), &constraints); err != nil {
 		return nil, nil, err
@@ -305,20 +317,8 @@ func grantSchema(grant agentcore.PAPIGrant) (json.RawMessage, *inputSchema, erro
 	if err != nil {
 		return nil, nil, err
 	}
-	// An optional property restriction would otherwise silently stop applying
-	// when the operation no longer accepts that property.
-	references := func(field string) bool {
-		return restriction.props[field] != nil || slices.Contains(restriction.required, field)
-	}
-	if strings.HasPrefix(grant.Code, "gitlab.") {
-		for _, old := range []string{"project_repo_id", "repo"} {
-			if references(old) {
-				return nil, nil, &Failure{Code: GrantIncompatible, Field: "/" + old}
-			}
-		}
-	}
-	if grant.Code == "gitlab.mr.merge" && references("review_token") {
-		return nil, nil, &Failure{Code: GrantIncompatible, Field: "/review_token"}
+	if err := op.schema.checkGrantFields(restriction, ""); err != nil {
+		return nil, nil, err
 	}
 	// SHA used to be required by the operation. Keep SHA-scoped grants
 	// scoped to a commit even when GitLab allows merging without a SHA.
@@ -331,7 +331,7 @@ func grantSchema(grant agentcore.PAPIGrant) (json.RawMessage, *inputSchema, erro
 }
 
 func (op *Operation) describe(grant agentcore.PAPIGrant) (json.RawMessage, error) {
-	rawSchema, restriction, err := grantSchema(grant)
+	rawSchema, restriction, err := op.grantSchema(grant)
 	if err != nil {
 		return nil, err
 	}

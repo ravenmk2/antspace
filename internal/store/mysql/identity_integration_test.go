@@ -286,7 +286,7 @@ func TestHTTPIdentityLifecycle(t *testing.T) {
 	t.Run("Jobs", func(t *testing.T) { verifyJobs(t, backend, jobService, founder, member, visitor, founderID, userID) })
 	t.Run("DingTalkApps", func(t *testing.T) { verifyDingAppScopes(t, founder, visitor, founderID) })
 	t.Run("ProjectActivity", func(t *testing.T) { verifyProjectActivity(t, backend, founder, member, visitor, founderID, userID) })
-	t.Run("AgentDingTalk", func(t *testing.T) { verifyAgentDingTalk(t, backend, installer, founder, founderID) })
+	t.Run("AgentDingTalk", func(t *testing.T) { verifyAgentDingTalk(t, backend, installer, founder, founderID, userID) })
 	_, tag = founder.user(t, userID)
 	founder.call(t, "DELETE", "/admin/users/"+userID, nil, 204, map[string]string{"If-Match": tag, "X-Confirm-Username": "member"})
 	var personalCount int

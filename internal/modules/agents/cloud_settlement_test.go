@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/ravenmk2/antspace/internal/agentcore"
 	"github.com/ravenmk2/antspace/internal/papi"
 )
 
@@ -18,7 +19,11 @@ func TestUnresolvedToolLeaseRequirement(t *testing.T) {
 		if !ok {
 			t.Fatal("missing operation", code)
 		}
-		raw, err := json.Marshal(map[string]papi.Authorization{"resource": {Code: code, Fingerprint: grant.Fingerprint}})
+		permit, err := registry.Prepare(t.Context(), agentcore.ExecutionContext{PAPIGrants: []agentcore.PAPIGrant{grant}}, papi.DescTool, `{"api":"`+code+`"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(map[string]papi.Authorization{"resource": permit})
 		if err != nil {
 			t.Fatal(err)
 		}

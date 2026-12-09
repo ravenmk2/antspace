@@ -170,8 +170,13 @@ func TestDingTalkDiscoveryAndScope(t *testing.T) {
 			t.Fatal(code)
 		}
 		args := `{"api":"` + code + `","args":` + string(op.ExampleArgs) + `}`
-		for _, scope := range []string{"platform", "team", "", "project"} {
-			x := agentcore.ExecutionContext{PAPIGrants: []agentcore.PAPIGrant{grant}, Authorization: agentcore.Authorization{AgentScopeKind: scope, AgentScopeID: 7}}
+		for _, tc := range []struct {
+			scope   string
+			id      agentcore.ID
+			allowed bool
+		}{{"platform", 0, true}, {"platform", 7, false}, {"project", 7, true}, {"project", 0, false}, {"team", 7, false}, {"", 0, false}} {
+			scope := tc.scope
+			x := agentcore.ExecutionContext{PAPIGrants: []agentcore.PAPIGrant{grant}, Authorization: agentcore.Authorization{AgentScopeKind: scope, AgentScopeID: tc.id}}
 			list, err := r.Dispatch(t.Context(), x, ListTool, `{}`, Authorization{}, 1)
 			if err != nil || !strings.Contains(string(list), code) {
 				t.Fatalf("discovery %s: %s %v", scope, list, err)
@@ -183,19 +188,19 @@ func TestDingTalkDiscoveryAndScope(t *testing.T) {
 			if _, err = r.Dispatch(t.Context(), x, DescTool, args, permit, 1); err != nil {
 				t.Fatal(err)
 			}
-			if scope == "project" {
+			if tc.allowed {
 				if _, err = r.Prepare(t.Context(), x, CallTool, args); err != nil {
 					t.Fatal(err)
 				}
-				x.Authorization.AgentScopeID = 0
+				continue
 			}
 			bad := `{"api":"` + code + `","args":{"project_id":"7"}}`
 			_, err = r.Prepare(t.Context(), x, CallTool, bad)
 			var failure *Failure
-			if !errors.As(err, &failure) || failure.Code != ProjectAgentRequired {
+			if !errors.As(err, &failure) || failure.Code != PlatformOrProjectAgentRequired {
 				t.Fatalf("scope must precede argument validation: %s %v", scope, err)
 			}
-			if _, err = r.Dispatch(t.Context(), x, CallTool, args, permit, 1); !errors.As(err, &failure) || failure.Code != ProjectAgentRequired {
+			if _, err = r.Dispatch(t.Context(), x, CallTool, args, permit, 1); !errors.As(err, &failure) || failure.Code != PlatformOrProjectAgentRequired {
 				t.Fatalf("dispatch scope: %s %v", scope, err)
 			}
 		}
@@ -266,10 +271,53 @@ func TestDiscoveryAndExecutionShareFrozenAuthorization(t *testing.T) {
 			t.Fatalf("missing grant not enforced by %s: %v", key, err)
 		}
 	}
-	x.PAPIGrants[0].Fingerprint = "old"
-	_, err = r.Prepare(t.Context(), x, DescTool, `{"api":"echo"}`)
-	if !errors.As(err, &failure) || failure.Code != DefinitionChanged {
-		t.Fatalf("wrong error after definition change: %v", err)
+	// Old run snapshots carry a definition fingerprint alongside the frozen grant.
+	legacy, err := json.Marshal(map[string]string{"api_code": "echo", "fingerprint": "old", "parameter_constraints": constraints})
+	if err != nil || json.Unmarshal(legacy, &x.PAPIGrants[0]) != nil {
+		t.Fatal("could not read historical grant")
+	}
+	op := r.Operation("echo")
+	op.fingerprint = "updated"
+	if list := r.list(x.PAPIGrants, toolInput{}); len(list.Items) != 1 {
+		t.Fatal("updated operation hidden from existing run")
+	}
+	if _, err = r.Dispatch(t.Context(), x, DescTool, `{"api":"echo"}`, description, 1); !errors.As(err, &failure) || failure.Code != DefinitionChanged {
+		t.Fatalf("old permit after definition change: %v", err)
+	}
+	raw := `{"api":"echo","args":{"n":9007199254740993}}`
+	permit, err := r.Prepare(t.Context(), x, CallTool, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.Dispatch(t.Context(), x, CallTool, raw, permit, 1); err != nil {
+		t.Fatal(err)
+	}
+	op.fingerprint = "updated-again"
+	if _, err = r.Dispatch(t.Context(), x, CallTool, raw, permit, 1); !errors.As(err, &failure) || failure.Code != DefinitionChanged {
+		t.Fatalf("old call permit after definition change: %v", err)
+	}
+	if _, err = r.Prepare(t.Context(), x, CallTool, `{"api":"echo","args":{"n":1}}`); !errors.As(err, &failure) || failure.Code != InvalidArguments {
+		t.Fatalf("lost run parameter restriction: %v", err)
+	}
+}
+
+func TestGrantFieldsAcrossOperationAlternatives(t *testing.T) {
+	r, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := r.Operation("gitlab.uploads.get")
+	for _, tc := range []struct {
+		field string
+		valid bool
+	}{{"upload_id", true}, {"upload_path", true}, {"retired", false}} {
+		constraints := `{"args_schema":{"properties":{"items":{"items":{"properties":{"` + tc.field + `":{}}}}}}}`
+		grant, _ := r.Freeze(op.Code, json.RawMessage(constraints))
+		_, err := op.describe(grant)
+		var failure *Failure
+		if tc.valid && err != nil || !tc.valid && (!errors.As(err, &failure) || failure.Code != GrantIncompatible) {
+			t.Fatalf("field %s: %v", tc.field, err)
+		}
 	}
 }
 

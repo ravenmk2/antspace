@@ -405,6 +405,50 @@ func fieldPath(path, key string) string {
 	return path + "/" + strings.NewReplacer("~", "~0", "/", "~1").Replace(key)
 }
 
+// Reject stale field restrictions, including optional ones that would silently
+// pass when a newer operation drops the field.
+func (s *inputSchema) checkGrantFields(grant *inputSchema, path string) error {
+	if s == nil || grant == nil {
+		return nil
+	}
+	for _, key := range grant.keys {
+		if err := s.checkGrantField(key, grant.props[key], fieldPath(path, key)); err != nil {
+			return err
+		}
+	}
+	for _, key := range grant.required {
+		if err := s.checkGrantField(key, nil, fieldPath(path, key)); err != nil {
+			return err
+		}
+	}
+	for _, alternative := range grant.alternatives {
+		if err := s.checkGrantFields(alternative, path); err != nil {
+			return err
+		}
+	}
+	return s.items.checkGrantFields(grant.items, path+"/items")
+}
+
+// An operation's anyOf branches can expose different object fields.
+func (s *inputSchema) checkGrantField(key string, grant *inputSchema, path string) error {
+	child := s.props[key]
+	if child == nil {
+		if s.closed || s.typeName != "" && s.typeName != "object" {
+			return &Failure{Code: GrantIncompatible, Field: path}
+		}
+		child = s.extra
+	}
+	if err := child.checkGrantFields(grant, path); err != nil {
+		return err
+	}
+	if len(s.alternatives) > 0 && !slices.ContainsFunc(s.alternatives, func(branch *inputSchema) bool {
+		return branch.checkGrantField(key, grant, path) == nil
+	}) {
+		return &Failure{Code: GrantIncompatible, Field: path}
+	}
+	return nil
+}
+
 type Constraints struct {
 	ArgsSchema json.RawMessage `json:"args_schema,omitempty"`
 }

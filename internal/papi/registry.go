@@ -55,7 +55,7 @@ func (op *Operation) RequiresSandbox() bool { return op.binding.requiresSandbox 
 
 type binding struct {
 	requiresSandbox bool
-	projectOnly     bool
+	scope           string
 	revision        string
 	maxArgsBytes    int
 	authorize       func(context.Context, agentcore.ExecutionContext, json.RawMessage) error
@@ -121,9 +121,9 @@ func NewWithOperations(git GitOperations, ding DingTalkOperations, publishActivi
 		"operations/gitlab_issue_update.json":      {revision: "1", maxArgsBytes: 128 << 10, run: git.Issues.Update},
 		"operations/gitlab_issue_note_list.json":   {revision: "1", maxArgsBytes: 32 << 10, run: git.Issues.ListNotes},
 		"operations/gitlab_issue_note_create.json": {revision: "1", maxArgsBytes: 128 << 10, run: git.Issues.CreateNote},
-		"operations/activity_publish.json":         {revision: "1", maxArgsBytes: 128 << 10, projectOnly: true, run: publishActivity},
-		"operations/dingtalk_robot_list.json":      {revision: "1", maxArgsBytes: 1024, projectOnly: true, run: ding.List},
-		"operations/dingtalk_robot_send.json":      {revision: "1", maxArgsBytes: 128 << 10, projectOnly: true, run: ding.Send},
+		"operations/activity_publish.json":         {revision: "1", maxArgsBytes: 128 << 10, scope: "project", run: publishActivity},
+		"operations/dingtalk_robot_list.json":      {revision: "1", maxArgsBytes: 1024, scope: "platform_or_project", run: ding.List},
+		"operations/dingtalk_robot_send.json":      {revision: "1", maxArgsBytes: 128 << 10, scope: "platform_or_project", run: ding.Send},
 		"operations/git_repo_list.json":            {revision: "1", maxArgsBytes: 1024, run: git.List},
 		"operations/git_repo_init.json":            {revision: "2", maxArgsBytes: 32 << 10, requiresSandbox: true, run: git.Init},
 		"operations/svc_cred_ensure.json":          {revision: "1", maxArgsBytes: 128, requiresSandbox: true, run: git.Ensure},
@@ -225,7 +225,7 @@ func (r *Registry) Freeze(code string, constraints json.RawMessage) (agentcore.P
 	if op == nil {
 		return agentcore.PAPIGrant{}, false
 	}
-	return agentcore.PAPIGrant{Code: code, Fingerprint: op.fingerprint, Constraints: string(constraints)}, true
+	return agentcore.PAPIGrant{Code: code, Constraints: string(constraints)}, true
 }
 
 type Summary struct {

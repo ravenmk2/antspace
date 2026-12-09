@@ -1,8 +1,8 @@
 {
   "api_code": "dingtalk_robot.list",
-  "title": "列出项目钉钉机器人",
-  "summary": "列出助手所属项目内可发送消息的机器人。",
-  "description": "Only project-scoped assistants can call this operation. Page starts at 1 and page_size defaults to 20. Search by name or code.",
+  "title": "列出钉钉 Webhook 机器人",
+  "summary": "列出助手所属平台或项目范围内可发送消息的机器人。",
+  "description": "Platform and project assistants can use Webhook robots in their own scope. Page starts at 1 and page_size defaults to 20. Search by name or code.",
   "effect": "read",
   "input_schema": {
     "type": "object",

@@ -100,7 +100,6 @@ type ExecutionContext struct {
 
 type PAPIGrant struct {
 	Code        string `json:"api_code"`
-	Fingerprint string `json:"fingerprint"`
 	Constraints string `json:"parameter_constraints"`
 }
 type DispatchPermit struct {
