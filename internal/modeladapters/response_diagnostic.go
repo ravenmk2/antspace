@@ -9,3 +9,7 @@ import (
 func invalidResponse(code string) error {
 	return diagnostic.With(modelcore.ErrInvalidResponse, diagnostic.Detail{Source: "model", Stage: "response_decode", Code: code})
 }
+
+func invalidToolArguments() error {
+	return diagnostic.With(modelcore.ErrToolArguments, diagnostic.Detail{Source: "model", Stage: "response_decode", Code: "MODEL_TOOL_ARGUMENTS_NOT_OBJECT"})
+}

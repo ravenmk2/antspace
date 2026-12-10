@@ -57,6 +57,7 @@ type AttemptCommit struct {
 	Retry          bool
 	RetryAfter     time.Duration
 	RecoverContext bool
+	CorrectTools   bool // A correction notice was committed. Prepare a fresh step.
 	// Failure is a durable failed attempt (for example output-limit rejection),
 	// not a persistence failure. It forbids tool dispatch and another model step.
 	Failure error

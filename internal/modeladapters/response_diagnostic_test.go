@@ -29,3 +29,20 @@ func TestChatResponseDiagnosticsKeepContractFailureWithoutPayload(t *testing.T) 
 		})
 	}
 }
+
+func TestMessagesMalformedArgumentsRequireCompleteStream(t *testing.T) {
+	for _, arguments := range []string{`[]`, `\"x\"`, `{\"missing\":`} {
+		stream := strings.Replace(messagesToolStream, `{\"value\":\"OK\"}`, arguments, 1)
+		decode := func(body string) (modelcore.Response, error) {
+			return decodeMessages(t.Context(), strings.NewReader(body), func(modelcore.Delta) error { return nil })
+		}
+		response, err := decode(stream)
+		if !errors.Is(err, modelcore.ErrToolArguments) || response.Message.Role != "assistant" || len(response.Message.ToolCalls) != 1 || len(response.Message.Native) != 0 {
+			t.Fatal("complete invalid declaration lost", err, response)
+		}
+		partial, _, _ := strings.Cut(stream, `data: {"type":"message_stop"}`)
+		if _, err := decode(partial); !errors.Is(err, modelcore.ErrIncompleteStream) {
+			t.Fatal("incomplete stream admitted for correction", err)
+		}
+	}
+}

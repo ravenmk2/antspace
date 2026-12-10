@@ -35,6 +35,7 @@ type StoredEvent struct {
 	ExcludeFromContext bool        `json:"exclude_from_context,omitempty"`
 	Retry              *modelRetry `json:"retry,omitempty"`
 	ContextRecovery    bool        `json:"context_recovery,omitempty"`
+	CorrectTools       bool        `json:"correct_tools,omitempty"`
 }
 
 const skillResultEventMaxBytes = 4 << 20

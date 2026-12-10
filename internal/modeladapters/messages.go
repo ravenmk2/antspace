@@ -174,10 +174,12 @@ func decodeMessages(ctx context.Context, reader io.Reader, emit modelcore.Emit) 
 				id, _ := rawString(block.fields["id"])
 				name, _ := rawString(block.fields["name"])
 				call := modelcore.ToolCall{ID: id, Name: name, Arguments: args}
-				if err := validateCall(call); err != nil {
+				if err := validateCallHeader(call); err != nil {
 					return false, err
 				}
-				block.fields["input"] = json.RawMessage(args)
+				if call.HasObjectArguments() {
+					block.fields["input"] = json.RawMessage(args)
+				}
 				result.Message.ToolCalls = append(result.Message.ToolCalls, call)
 			}
 		case "message_delta":
@@ -242,6 +244,11 @@ func decodeMessages(ctx context.Context, reader io.Reader, emit modelcore.Emit) 
 		return result, modelcore.ErrOutputLimit
 	}
 	result.Message.Role = "assistant"
+	for _, call := range result.Message.ToolCalls {
+		if !call.HasObjectArguments() {
+			return result, invalidToolArguments()
+		}
+	}
 	result.Message.NativeProtocol = modelcore.AnthropicMessages
 	result.Message.Native = raw
 	return result, nil

@@ -370,7 +370,16 @@ func nativeEnvelopeKey(key string) bool {
 }
 
 func validateCall(call modelcore.ToolCall) error {
-	var object map[string]json.RawMessage
+	if err := validateCallHeader(call); err != nil {
+		return err
+	}
+	if !call.HasObjectArguments() {
+		return invalidResponse("MODEL_TOOL_ARGUMENTS_NOT_OBJECT")
+	}
+	return nil
+}
+
+func validateCallHeader(call modelcore.ToolCall) error {
 	if call.ID == "" || len(call.ID) > 255 {
 		return invalidResponse("MODEL_TOOL_CALL_ID_INVALID")
 	}
@@ -379,9 +388,6 @@ func validateCall(call modelcore.ToolCall) error {
 	}
 	if len(call.Arguments) > modelcore.MaxToolArgumentsBytes {
 		return invalidResponse("MODEL_TOOL_ARGUMENTS_TOO_LARGE")
-	}
-	if json.Unmarshal([]byte(call.Arguments), &object) != nil || object == nil {
-		return invalidResponse("MODEL_TOOL_ARGUMENTS_NOT_OBJECT")
 	}
 	return nil
 }

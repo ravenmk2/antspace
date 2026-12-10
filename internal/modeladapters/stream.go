@@ -357,7 +357,7 @@ func decodeChat(ctx context.Context, reader io.Reader, emit modelcore.Emit) (mod
 				return result, invalidResponse("MODEL_TOOL_CALL_ID_DUPLICATE")
 			}
 			seenIDs[id] = true
-			if e := validateCall(value); e != nil {
+			if e := validateCallHeader(value); e != nil {
 				return result, e
 			}
 			result.Message.ToolCalls = append(result.Message.ToolCalls, value)
@@ -379,6 +379,11 @@ func decodeChat(ctx context.Context, reader io.Reader, emit modelcore.Emit) (mod
 		return result, modelcore.ErrOutputLimit
 	}
 	result.Message.Role = "assistant"
+	for _, call := range result.Message.ToolCalls {
+		if !call.HasObjectArguments() {
+			return result, invalidToolArguments()
+		}
+	}
 	result.Message.NativeProtocol = modelcore.ChatCompletions
 	result.Message.Native = raw
 	return result, nil

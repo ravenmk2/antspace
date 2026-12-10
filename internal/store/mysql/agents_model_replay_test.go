@@ -24,6 +24,48 @@ import (
 // may interrupt, reject, or complete a stream; unused/extra requests fail loudly.
 type modelReplayStep func(http.ResponseWriter, []byte)
 
+func runtimeToolCorrection(t *testing.T, f *agentIntegrationFixture, agent uint64) {
+	session := runtimeSession(t, f, agent)
+	x := runtimeClaim(t, f, session.Configuration.ID, "correct tool declarations and continue")
+	server := modelReplayServer(t,
+		func(w http.ResponseWriter, _ []byte) {
+			_, _ = fmt.Fprint(w, `data: {"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"a","type":"function","function":{"name":"gitlab.issue.get","arguments":"{}"}},{"index":1,"id":"b","type":"function","function":{"name":"git_repo.list","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`+"\n\ndata: [DONE]\n\n")
+		},
+		func(w http.ResponseWriter, body []byte) {
+			if !bytes.Contains(body, []byte("Unknown tool name")) || !bytes.Contains(body, []byte("gitlab.issue.get")) || !bytes.Contains(body, []byte("git_repo.list")) {
+				t.Error("missing rejected batch in model feedback")
+			}
+			replayReply(w, "echo", `{"unterminated":`, "")
+		},
+		func(w http.ResponseWriter, body []byte) {
+			if !bytes.Contains(body, []byte("Invalid arguments")) || bytes.Contains(body, []byte("unterminated")) {
+				t.Error("malformed native call replayed or missing correction")
+			}
+			replayReply(w, "echo", "{}", "")
+		},
+		func(w http.ResponseWriter, body []byte) {
+			if !bytes.Contains(body, []byte("single durable effect")) {
+				t.Error("missing corrected tool result")
+			}
+			replayReply(w, "", "", "done")
+		})
+	client, err := modeladapters.NewClient(modeladapters.Config{Provider: modelcore.DeepSeek, Protocol: x.Model.Protocol, BaseURL: server.URL, APIKey: "synthetic-key"}, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks := &retryStoreHooks{PersistentHooks: &core.PersistentHooks{Execution: x, Prepare: f.Agents.PrepareStep, Models: retryClientFactory{client}, Store: f.Agents, Estimate: func(modelcore.Request) (core.Budget, error) {
+		return core.Budget{ModelCalls: 1, InputTokens: 100, OutputTokens: 100}, nil
+	}}, service: f.Agents}
+	if err := (eino.Engine{MaxSteps: 4}).Execute(f.Context, x.Ref, hooks); err != nil {
+		t.Fatal(err)
+	}
+	if hooks.dispatched != 1 {
+		t.Fatal("expected only the corrected call to execute", hooks.dispatched)
+	}
+	assertRetryBudget(t, f, x.Ref.RunID, core.Budget{ModelCalls: 4, ToolCalls: 1}, core.Budget{InputTokens: 400, OutputTokens: 400})
+	runtimeEnd(t, f, x)
+}
+
 func modelReplayServer(t *testing.T, steps ...modelReplayStep) *httptest.Server {
 	t.Helper()
 	var calls atomic.Int32

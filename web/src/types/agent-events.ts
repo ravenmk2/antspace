@@ -328,6 +328,12 @@ export interface EventPayloads {
           entries?: { name: string; description: string }[];
         }
       | {
+          kind: "tool-correction";
+          form: "notice";
+          source_event_seq: string;
+          summary: string;
+        }
+      | {
           kind: "tool-reconciliation";
           form: "notice";
           source_event_seq: string;

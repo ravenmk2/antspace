@@ -200,6 +200,21 @@ func (m *executionModel) Generate(ctx context.Context, _ []*schema.Message, _ ..
 		if commit.Failure != nil {
 			return nil, commit.Failure
 		}
+		if commit.CorrectTools {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if int(step.Step) >= m.maxSteps {
+				return nil, &agentcore.Error{Code: "STEP_LIMIT_EXCEEDED"}
+			}
+			step, err = m.hooks.PrepareStep(ctx, m.ref, step.Step+1)
+			if err != nil {
+				return nil, err
+			}
+			m.prepared = step
+			attempt = 0
+			continue
+		}
 		if callErr != nil {
 			if commit.RecoverContext && ctx.Err() == nil {
 				if recovery, ok := m.hooks.(interface {

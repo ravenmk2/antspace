@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 )
 
 type ProviderType string
@@ -29,9 +31,11 @@ const (
 )
 
 var (
-	ErrInvalidRequest   = errors.New("invalid model request")
-	ErrUnsupported      = errors.New("model capability unsupported")
-	ErrInvalidResponse  = errors.New("invalid model response")
+	ErrInvalidRequest  = errors.New("invalid model request")
+	ErrUnsupported     = errors.New("model capability unsupported")
+	ErrInvalidResponse = errors.New("invalid model response")
+	// A complete response with valid call identities but malformed argument objects.
+	ErrToolArguments    = fmt.Errorf("%w: tool arguments must be JSON objects", ErrInvalidResponse)
 	ErrIncompleteStream = errors.New("incomplete model stream")
 	ErrEmptyResponse    = errors.New("empty model response")
 	ErrGenerationLimit  = errors.New("model generation limit reached")
@@ -111,6 +115,11 @@ type ToolCall struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
+}
+
+func (c ToolCall) HasObjectArguments() bool {
+	raw := strings.TrimSpace(c.Arguments)
+	return strings.HasPrefix(raw, "{") && json.Valid([]byte(c.Arguments))
 }
 
 type Tool struct {

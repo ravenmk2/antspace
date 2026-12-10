@@ -2,6 +2,7 @@ package agents
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -9,6 +10,36 @@ import (
 	"github.com/ravenmk2/antspace/internal/modelcore"
 	"github.com/ravenmk2/antspace/internal/papi"
 )
+
+func TestDirectAPICallsGetGrantedWrapperExamples(t *testing.T) {
+	calls := []modelcore.ToolCall{
+		{ID: "issue", Name: "gitlab.issue.get", Arguments: `{"iid":30}`},
+		{ID: "repos", Name: "git_repo.list", Arguments: `{"project_code":"yide"}`},
+	}
+	tools := []agentcore.ToolSpec{{Key: papi.CallTool, Definition: modelcore.Tool{Name: papi.CallTool}}}
+	validate := func() error {
+		_, err := attemptValidation(attemptSnapshot{Tools: tools}, modelcore.Response{Message: modelcore.Message{Role: "assistant", ToolCalls: calls}})
+		return err
+	}
+	var rejected rejectedToolBatch
+	if !errors.As(validate(), &rejected) || len(rejected) != 2 {
+		t.Fatal("expected both declarations to be rejected")
+	}
+	grants := []agentcore.PAPIGrant{{Code: calls[0].Name}, {Code: calls[1].Name}}
+	feedback := rejected.feedback(calls, tools, grants)
+	for _, call := range calls {
+		if !strings.Contains(feedback, `papi_call with {"api":"`+call.Name+`","args":`+call.Arguments+`}`) {
+			t.Fatal("missing wrapper example", feedback)
+		}
+	}
+	if strings.Contains(rejected.feedback(calls, tools, nil), "papi_call") || strings.Contains(rejected.feedback(calls, nil, grants), "papi_call") {
+		t.Fatal("advertised unavailable API or wrapper")
+	}
+	calls[1].ID = calls[0].ID
+	if err := validate(); err == nil || errors.As(err, &rejected) {
+		t.Fatal("unknown tool masked invalid call identity")
+	}
+}
 
 func TestToolValidationReportsSafeFields(t *testing.T) {
 	tool := agentcore.ToolSpec{Definition: modelcore.Tool{Name: "exec", InputSchema: json.RawMessage(`{"type":"object","required":["command"],"properties":{"command":{"type":"string"},"wait_ms":{"type":"integer","maximum":600000}},"additionalProperties":false}`)}}

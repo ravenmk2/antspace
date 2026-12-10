@@ -1,7 +1,6 @@
 package agents
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -200,13 +199,6 @@ func (s *Service) FreezeAttempt(ctx context.Context, ref agentcore.ExecutionRef,
 // A complete tool declaration can carry a schema error back to the model.
 // An invalid declaration or tool definition cannot be replayed as a tool group.
 func validateToolArguments(spec agentcore.ToolSpec, call modelcore.ToolCall) (*diagnostic.Detail, error) {
-	if call.ID == "" || len(call.ID) > 255 || len(call.Arguments) > modelcore.MaxToolArgumentsBytes || call.Name != spec.Definition.Name {
-		return nil, invalidToolResponse("MODEL_TOOL_CALL_INVALID")
-	}
-	raw := bytes.TrimSpace([]byte(call.Arguments))
-	if len(raw) == 0 || raw[0] != '{' || !json.Valid(raw) {
-		return nil, invalidToolResponse("MODEL_TOOL_ARGUMENTS_NOT_OBJECT")
-	}
 	if spec.MCP == nil && papi.IsTool(spec.Key) {
 		err := papi.ValidateEnvelope(spec.Definition.InputSchema, call.Arguments)
 		if err == nil {
@@ -341,15 +333,25 @@ func attemptValidation(snapshot attemptSnapshot, response modelcore.Response) ([
 	}
 	seen := map[string]bool{}
 	ids := []agentcore.ID{}
+	var rejected rejectedToolBatch
 	for i, call := range response.Message.ToolCalls {
-		spec, ok := known[call.Name]
-		if !ok {
-			return nil, invalidToolResponse("MODEL_TOOL_NAME_UNKNOWN")
+		if call.ID == "" || len(call.ID) > 255 || call.Name == "" || len(call.Name) > 64 || len(call.Arguments) > modelcore.MaxToolArgumentsBytes {
+			return nil, invalidToolResponse("MODEL_TOOL_CALL_INVALID")
 		}
 		if seen[call.ID] {
 			return nil, invalidToolResponse("MODEL_TOOL_CALL_ID_DUPLICATE")
 		}
 		seen[call.ID] = true
+		ids = append(ids, agentcore.ID(^uint64(0)))
+		spec, ok := known[call.Name]
+		if !ok {
+			rejected = append(rejected, declarationIssue{i, "MODEL_TOOL_NAME_UNKNOWN"})
+			continue
+		}
+		if !call.HasObjectArguments() {
+			rejected = append(rejected, declarationIssue{i, "MODEL_TOOL_ARGUMENTS_NOT_OBJECT"})
+			continue
+		}
 		mismatch, e := validateToolArguments(spec, call)
 		if e != nil {
 			detail := diagnostic.From(e)
@@ -362,7 +364,6 @@ func attemptValidation(snapshot attemptSnapshot, response modelcore.Response) ([
 			mismatch.ToolName, mismatch.ToolIndex = spec.Definition.Name, i+1
 		}
 		checked[i] = checkedTool{spec: spec, argumentError: diagnostic.Copy(mismatch)}
-		ids = append(ids, agentcore.ID(^uint64(0)))
 	}
 	public, _ := json.Marshal(map[string]any{"attempt_id": agentcore.ID(^uint64(0)), "model_call_id": agentcore.ID(^uint64(0)), "content": uiAssistant(response.Message, ids), "finish_reason": response.FinishReason})
 	envelope, _ := json.Marshal(preservePAPINative(StoredEvent{Public: public, Message: &response.Message, ModelCallID: agentcore.ID(^uint64(0))}))
@@ -375,6 +376,9 @@ func attemptValidation(snapshot attemptSnapshot, response modelcore.Response) ([
 	}
 	if group > agentcore.MaxHistoryBytes {
 		return nil, modelcore.ErrOutputLimit
+	}
+	if len(rejected) != 0 {
+		return nil, rejected
 	}
 	return checked, nil
 }
@@ -520,11 +524,14 @@ func (s *Service) CompleteAttempt(ctx context.Context, ref agentcore.ExecutionRe
 		}
 		outcome := result.Outcome
 		var checked []checkedTool
-		if outcome.Err == nil {
+		var rejected rejectedToolBatch
+		if !outcome.Cancelled && (outcome.Err == nil || errors.Is(outcome.Err, modelcore.ErrToolArguments)) {
 			checked, e = attemptValidation(snapshot, outcome.Response)
 			if e != nil {
 				outcome.Err = e
-				out.Failure = e
+				if !errors.As(e, &rejected) {
+					out.Failure = e
+				}
 			}
 		}
 		now := time.Now().UTC().Truncate(time.Millisecond)
@@ -563,11 +570,18 @@ func (s *Service) CompleteAttempt(ctx context.Context, ref agentcore.ExecutionRe
 			// already shown to the user must remain available to "continue".
 			// Never replay its native thinking signatures or unfinished tool calls.
 			keepPartial := status == "interrupted" || reason == "MODEL_GENERATION_LIMIT" && message.Content != ""
-			seq, e := appendEvent(st, x.Session, &x.Run.ID, "assistant/attempt", "model-result:"+strconv.FormatUint(call.ID, 10), map[string]any{"attempt_id": agentcore.ID(call.ID), "model_call_id": agentcore.ID(call.ID), "step_no": call.StepNo, "attempt_no": call.AttemptNo, "status": status, "rejected_tools": rejectedTools(observed), "content": uiAssistant(message, nil, result.ReasoningDurationMS), "partial": partial, "reason_code": reason, "diagnostic": diagnostic.From(diagnostic.With(outcome.Err, diagnostic.Detail{Source: "model", Stage: "response", Code: reason})), "retry": retry}, &StoredEvent{Message: &message, ModelCallID: agentcore.ID(call.ID), Interrupted: partial, PartialReason: reason, ExcludeFromContext: !keepPartial, Retry: retry, ContextRecovery: recovery}, now)
+			out.CorrectTools = len(rejected) > 0
+			seq, e := appendEvent(st, x.Session, &x.Run.ID, "assistant/attempt", "model-result:"+strconv.FormatUint(call.ID, 10), map[string]any{"attempt_id": agentcore.ID(call.ID), "model_call_id": agentcore.ID(call.ID), "step_no": call.StepNo, "attempt_no": call.AttemptNo, "status": status, "rejected_tools": rejectedTools(observed), "content": uiAssistant(message, nil, result.ReasoningDurationMS), "partial": partial, "reason_code": reason, "diagnostic": diagnostic.From(diagnostic.With(outcome.Err, diagnostic.Detail{Source: "model", Stage: "response", Code: reason})), "retry": retry}, &StoredEvent{Message: &message, ModelCallID: agentcore.ID(call.ID), Interrupted: partial, PartialReason: reason, ExcludeFromContext: !keepPartial, Retry: retry, ContextRecovery: recovery, CorrectTools: out.CorrectTools}, now)
 			if e != nil {
 				return e
 			}
 			call.ResponseEventSeq = &seq
+			if out.CorrectTools {
+				fact := agentcore.ContextFact{Kind: "tool-correction", Form: "notice", SourceEventSeq: agentcore.Seq(seq), Summary: "Invalid tool declarations"}
+				if e := appendContextMessage(st, x.Session, x.Run.ID, "", fact, rejected.feedback(outcome.Response.Message.ToolCalls, snapshot.Tools, x.Execution.PAPIGrants), now); e != nil {
+					return e
+				}
+			}
 			call.Status = status
 			call.ErrorCode = &reason
 			out.AssistantSeq = agentcore.Seq(seq)
@@ -659,7 +673,7 @@ func (s *Service) CompleteAttempt(ctx context.Context, ref agentcore.ExecutionRe
 			if e = st.SaveRun(x.Run); e != nil {
 				return e
 			}
-		} else if e = settleModelReservation(st, x.Run, call, reason == ""); e != nil {
+		} else if e = settleModelReservation(st, x.Run, call, reason == "" || out.CorrectTools); e != nil {
 			return e
 		}
 		if outcome.Response.ReturnedModel != "" {
@@ -702,6 +716,11 @@ func (s *Service) replayAttempt(st StateRepository, ref agentcore.ExecutionRef, 
 	out.AssistantSeq = agentcore.Seq(*call.ResponseEventSeq)
 	out.Receipt = eventReceipt(call.SessionID, *call.ResponseEventSeq, *call.ResponseEventSeq)
 	if call.Status != "completed" {
+		if stored.CorrectTools {
+			out.CorrectTools = true
+			out.Receipt = eventReceipt(call.SessionID, *call.ResponseEventSeq, *call.ResponseEventSeq+1)
+			return nil
+		}
 		if stored.Retry != nil {
 			restoreRetry(out, stored.Retry)
 			return nil
