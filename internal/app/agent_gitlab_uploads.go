@@ -215,7 +215,7 @@ func (item *transferResult) fail(err error) {
 }
 
 func (t *gitLabTransfer) fileCommand(ctx context.Context, action, dir, name string, args ...string) (string, error) {
-	argv := []string{"/bin/sh", "-c", gitLabTransferScript, "gitlab-transfer", action, dir, t.stage, name, "/data"}
+	argv := []string{"/bin/sh", "-c", gitLabTransferScript, "gitlab-transfer", action, dir, t.stage, name}
 	status, out, err := gitProcess(ctx, t.gitSandbox, false, append(argv, args...)...)
 	if err != nil {
 		return "", err

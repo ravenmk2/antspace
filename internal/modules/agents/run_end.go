@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strconv"
 	"time"
@@ -23,6 +24,20 @@ func settleToolEvent(st StateRepository, session *SessionRow, call *ToolCallRow,
 	if status == "outcome_unknown" {
 		certainty = "unknown"
 	}
+	// Keep failure and execution certainty visible in model history even for
+	// dispatchers that returned only a provider payload or an empty body.
+	var modelNotice string
+	if status != "succeeded" {
+		activity := "Execution is unconfirmed; check effects before repeating."
+		if executed != nil {
+			if *executed {
+				activity = "The tool executed."
+			} else {
+				activity = "The tool did not execute."
+			}
+		}
+		modelNotice = fmt.Sprintf("%s %s. %s %s\n", call.ToolKey, status, reason, activity)
+	}
 	var why *string
 	if reason != "" {
 		why = &reason
@@ -37,7 +52,7 @@ func settleToolEvent(st StateRepository, session *SessionRow, call *ToolCallRow,
 	message := modelcore.Message{Role: "tool", ToolCallID: call.ProviderCallID, Content: content, Images: images}
 	truncated, _ := data["truncated"].(bool)
 	for {
-		message.Content = content
+		message.Content = modelNotice + content
 		if truncated {
 			message.Content += "\n\n[Platform notice: tool output was truncated. This is only a partial result; do not assume the omitted content is empty or successful. Request a smaller range or inspect the retained output if available.]"
 		}

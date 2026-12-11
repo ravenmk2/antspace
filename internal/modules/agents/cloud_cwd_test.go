@@ -57,10 +57,10 @@ func TestRootSessionPreparesWorkingDirectory(t *testing.T) {
 			}
 			for _, relative := range []string{"note.md", "reports/result.txt"} {
 				file, err := workspaceToolPath(cwd, relative)
-				if err != nil || "/data/"+file != cwd+"/"+relative {
+				if err != nil || file != cwd+"/"+relative {
 					t.Fatalf("relative file: %q %v", file, err)
 				}
-				artifact, err := fileCWDPath(cwd, relative)
+				artifact, err := ResolveWorkspaceFilePath(cwd, relative, false)
 				if err != nil || artifact != file {
 					t.Fatalf("artifact path: %q %v", artifact, err)
 				}

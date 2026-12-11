@@ -154,15 +154,25 @@ func (s *Service) PrepareDispatch(ctx context.Context, ref agentcore.ExecutionRe
 			out.Kind = "await_result"
 			return nil
 		}
+		// Only admission checks run here, before any physical dispatch.
+		rejectAdmission := func(cause error) error {
+			var failure *httpx.Error
+			if !errors.As(cause, &failure) || failure.Code == "EXECUTION_FENCED" || failure.Status >= 500 && failure.Code != "SERVICE_UNAVAILABLE" {
+				return cause
+			}
+			var err error
+			out, err = s.blockTool(st, x, row, failure.Code, call.Spec.Key+": "+failure.PublicDetail(), now)
+			return err
+		}
 		binding, descriptor, resourceAuthorization, blocked, e := s.resolveDispatchTool(ctx, tx, r, x, call)
 		if e != nil {
-			return e
+			return rejectAdmission(e)
 		}
 		var projectID agentcore.ID
 		if blocked == "" && descriptor.ProjectTarget != nil {
 			projectID, e = resolveToolProject(ctx, tx, r, x, descriptor, json.RawMessage(call.Call.Arguments))
 			if e != nil {
-				return e
+				return rejectAdmission(e)
 			}
 			if projectID == 0 {
 				blocked = "RESOURCE_ACCESS_DENIED"
@@ -170,6 +180,9 @@ func (s *Service) PrepareDispatch(ctx context.Context, ref agentcore.ExecutionRe
 		}
 		var blockedContent string
 		var papiRequiresSandbox bool
+		if papi.IsTool(call.Spec.Key) && call.Spec.MCP == nil && s.PAPI == nil && blocked == "" {
+			blocked = "PAPI_UNAVAILABLE"
+		}
 		if blocked == "" && papi.IsTool(call.Spec.Key) && call.Spec.MCP == nil {
 			var authorization papi.Authorization
 			authorization, e = s.PAPI.PrepareWithConnection(ctx, x.Execution, call.Spec.Key, call.Call.Arguments, func(id, path string) (string, string, error) {
@@ -181,7 +194,7 @@ func (s *Service) PrepareDispatch(ctx context.Context, ref agentcore.ExecutionRe
 				blocked = failure.Code
 				blockedContent = failure.Content()
 			case e != nil:
-				return e
+				return rejectAdmission(e)
 			default:
 				papiRequiresSandbox = call.Spec.Key == papi.CallTool && s.PAPI.Operation(authorization.Code).RequiresSandbox()
 				if papiRequiresSandbox && (x.Execution.Binding == nil || x.Execution.Binding.InstanceID == 0) {
@@ -199,7 +212,7 @@ func (s *Service) PrepareDispatch(ctx context.Context, ref agentcore.ExecutionRe
 			} else {
 				resourceAuthorization, e = s.Catalog.AuthorizeTool(ctx, tx, x.Execution, *descriptor, json.RawMessage(call.Call.Arguments), binding.Constraints)
 				if e != nil {
-					return e
+					return rejectAdmission(e)
 				}
 				if len(resourceAuthorization) == 0 || !json.Valid(resourceAuthorization) || len(resourceAuthorization) > 64<<10 {
 					return integrity()
@@ -219,7 +232,7 @@ func (s *Service) PrepareDispatch(ctx context.Context, ref agentcore.ExecutionRe
 		}
 		action, e := agentcore.CheckToolPolicy(x.Execution, call.Spec)
 		if e != nil {
-			return coreError(e)
+			return rejectAdmission(coreError(e))
 		}
 		if action == "blocked" || action == "root_intervention_required" {
 			out, e = s.blockTool(st, x, row, action, "", now)
@@ -270,7 +283,7 @@ func (s *Service) PrepareDispatch(ctx context.Context, ref agentcore.ExecutionRe
 		if call.Spec.ExecutionClass == "question" {
 			interaction, e := s.openInteraction(st, x, row, call, "question", now)
 			if e != nil {
-				return e
+				return rejectAdmission(e)
 			}
 			out = agentcore.DispatchAdmission{Kind: "await_interaction", InteractionID: &interaction}
 			receipt = eventReceipt(x.Session.ID, from, x.Session.LastSeq)
@@ -330,7 +343,7 @@ func (s *Service) openInteraction(st StateRepository, x executionRows, row *Tool
 			Questions []agentcore.Question `json:"questions"`
 		}
 		if json.Unmarshal([]byte(call.Call.Arguments), &q) != nil {
-			return 0, integrity()
+			return 0, httpx.Invalid("questions", "invalid_format")
 		}
 		if e := agentcore.ValidateQuestions(q.Questions); e != nil {
 			return 0, coreError(e)
@@ -375,7 +388,24 @@ func (s *Service) openInteraction(st StateRepository, x executionRows, row *Tool
 	return agentcore.ID(q.ID), nil
 }
 
+var errToolOutputInvalid = errors.New("invalid tool output")
+
 func (s *Service) CompleteTool(ctx context.Context, ref agentcore.ExecutionRef, result agentcore.ToolResult) (agentcore.ToolCommit, error) {
+	commit, err := s.completeTool(ctx, ref, result)
+	if !errors.Is(err, errToolOutputInvalid) {
+		return commit, err
+	}
+	// The transaction rolled back. Record a minimal result without publishing unverified output.
+	obs := agentcore.DispatchObservation{Status: "outcome_unknown", Reason: "TOOL_RESULT_INVALID", Content: result.Call.Spec.Key + ": the returned result could not be verified. Check its effects before retrying."}
+	if result.Observation.Executed != nil && result.Observation.Status != "outcome_unknown" {
+		obs.Status = "failed"
+		obs.Executed = result.Observation.Executed
+	}
+	result.Observation = obs
+	return s.completeTool(ctx, ref, result)
+}
+
+func (s *Service) completeTool(ctx context.Context, ref agentcore.ExecutionRef, result agentcore.ToolResult) (agentcore.ToolCommit, error) {
 	var out agentcore.ToolCommit
 	outputFile, storageErr := s.stageToolOutput(ctx, ref, result)
 	if storageErr != nil {
@@ -404,16 +434,16 @@ func (s *Service) CompleteTool(ctx context.Context, ref agentcore.ExecutionRef, 
 		switch obs.Status {
 		case "succeeded", "failed", "blocked", "cancelled", "outcome_unknown":
 		default:
-			return httpx.Invalid("status", "invalid_value")
+			return errToolOutputInvalid
 		}
 		if obs.Status == "outcome_unknown" {
 			obs.Executed = nil
 		}
 		if obs.Executed == nil && obs.Status != "outcome_unknown" {
-			return integrity()
+			return errToolOutputInvalid
 		}
 		if len(obs.ExecutionReference) > 32<<10 || len(obs.ExecutionReference) > 0 && !json.Valid(obs.ExecutionReference) {
-			return integrity()
+			return errToolOutputInvalid
 		}
 		row.ExecutionRef = obs.ExecutionReference
 		truncated := obs.Truncated
@@ -451,7 +481,7 @@ func (s *Service) CompleteTool(ctx context.Context, ref agentcore.ExecutionRef, 
 		if row.ToolKey == "todo_write" && obs.Status == "succeeded" && row.MCPBindingID == nil {
 			list, _, err := ParseTodos(obs.Metadata)
 			if err != nil {
-				return integrity()
+				return errToolOutputInvalid
 			}
 			event := struct {
 				TodoList
@@ -462,6 +492,10 @@ func (s *Service) CompleteTool(ctx context.Context, ref agentcore.ExecutionRef, 
 			}
 		} else if len(obs.Metadata) > 0 {
 			if e = validateToolMetadata(tx, x, row, obs.Metadata, extra); e != nil {
+				var bad *httpx.Error
+				if errors.As(e, &bad) && bad.Code == "DATA_INTEGRITY_ERROR" {
+					return errToolOutputInvalid
+				}
 				return e
 			}
 		}
@@ -470,6 +504,10 @@ func (s *Service) CompleteTool(ctx context.Context, ref agentcore.ExecutionRef, 
 		}
 		out, e = settleToolEvent(st, x.Session, row, obs.Status, obs.Executed, content, obs.Reason, extra, time.Now().UTC().Truncate(time.Millisecond))
 		if e != nil {
+			var failure *httpx.Error
+			if errors.As(e, &failure) && failure.Code == "OUTPUT_LIMIT_EXCEEDED" {
+				return errToolOutputInvalid
+			}
 			return e
 		}
 		out.Receipt.Ranges[0].From = agentcore.Seq(from)

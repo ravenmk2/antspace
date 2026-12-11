@@ -4,31 +4,19 @@ action=$1
 directory=$2
 stage=$3
 name=$4
-root=$5
-shift 5
+shift 4
 
-# Pin each parent by entering it before creating the next child. A physical
-# path mismatch means the workspace tree changed or traversed a symbolic link.
-cd -P -- "$root"
-[ "$(pwd -P)" = "$root" ] || exit 61
-remaining=${directory#"$root"}
-while [ -n "$remaining" ]; do
-    remaining=${remaining#/}
-    part=${remaining%%/*}
-    [ -n "$part" ] || exit 61
-    if [ "$action" = publish ] && [ ! -e "$part" ]; then
-        mkdir -- "$part" 2>/dev/null || [ -d "$part" ] || exit 61
-    fi
-    [ ! -L "$part" ] && cd -P -- "./$part" || exit 61
-    remaining=${remaining#"$part"}
-done
-[ "$(pwd -P)" = "$directory" ] || exit 61
+# Use the normal sandbox identity and pin the directory before publishing.
+if [ "$action" = publish ]; then
+    mkdir -p -- "$directory" || exit 61
+fi
+cd -P -- "$directory" || exit 61
 
 if [ "$action" = snapshot ]; then
-    [ -f "./$name" ] && [ ! -L "./$name" ] || exit 62
+    [ -f "./$name" ] || exit 62
     limit=$1
     exec 8<"./$name"
-    [ -f "/proc/$$/fd/8" ] && [ "$(readlink -f "/proc/$$/fd/8")" = "$directory/$name" ] || exit 62
+    [ -f "/proc/$$/fd/8" ] || exit 62
     head -c "$((limit + 1))" <&8 > "$stage/file" || exit 62
     size=$(wc -c < "$stage/file")
     [ "$size" -le "$limit" ] || exit 63

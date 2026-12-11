@@ -97,10 +97,7 @@ func (s *CloudService) copyWorkspaceSnapshot(ctx context.Context, access *Sandbo
 		if e != nil {
 			return workspace.Response{}, e
 		}
-		remote, e := nativePath(name)
-		if e != nil {
-			return workspace.Response{}, e
-		}
+		remote := storedSandboxPath(name)
 		before, e := f.StatFile(ctx, access.Resource, remote)
 		if e != nil {
 			return workspace.Response{}, e

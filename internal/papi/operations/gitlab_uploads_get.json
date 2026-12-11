@@ -2,7 +2,7 @@
   "api_code": "gitlab.uploads.get",
   "title": "下载 GitLab 项目附件",
   "summary": "通过 GitLab 官方 API 将一个或多个附件保存到目标目录，重名时自动编号。",
-  "description": "Download up to 20 files, each at most 32 MiB. Use an absolute /data directory or a directory relative to the current working directory. Missing directories are created. For each item supply either the Markdown upload_path (/uploads/<secret>/<filename>, GitLab 17.4+) or a decimal upload_id string (GitLab 17.2+, Maintainer or Owner).",
+  "description": "Download up to 20 files, each at most 32 MiB. Use an absolute sandbox directory or a directory relative to the current working directory. Missing directories are created. For each item supply either the Markdown upload_path (/uploads/<secret>/<filename>, GitLab 17.4+) or a decimal upload_id string (GitLab 17.2+, Maintainer or Owner).",
   "effect": "write",
   "input_schema": {
     "type": "object",

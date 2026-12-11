@@ -33,46 +33,44 @@ type workspaceToolInput struct {
 	CaseSensitive *bool  `json:"case_sensitive"`
 }
 
-// Both modes expose the same /data namespace. Relative names always start at
-// the current session CWD; callers cannot pass private platform state.
+// Tool paths use the bound sandbox's POSIX namespace. The workspace browser
+// continues to use PublicPath and its /data-relative representation.
 func workspaceToolPath(cwd, raw string) (string, error) {
-	if raw == "/data" || raw == "/data/" {
-		return ".", nil
+	if !path.IsAbs(cwd) {
+		return "", integrity()
 	}
-	if strings.HasPrefix(raw, "/data/") {
-		return workspacePath(strings.TrimPrefix(raw, "/data/"), true)
+	var name string
+	if strings.ContainsRune(raw, 0) {
+		return "", httpx.Invalid("path", "invalid_format")
 	}
-	if raw == "" || raw == "." {
-		base, ok := strings.CutPrefix(cwd, "/data/")
-		if !ok {
-			return "", integrity()
-		}
-		return workspacePath(base, false)
+	if path.IsAbs(raw) {
+		name = path.Clean(raw)
+	} else {
+		name = path.Join(cwd, raw)
 	}
-	return fileCWDPath(cwd, raw)
+	if !validSandboxPath(name) {
+		return "", httpx.Invalid("path", "invalid_format")
+	}
+	return name, nil
 }
 
-// ResolveWorkspaceFilePath returns a public absolute path for a file transfer.
+func validSandboxPath(name string) bool {
+	return path.IsAbs(name) && path.Clean(name) == name && len(name) <= 4096 && !strings.ContainsRune(name, 0)
+}
+
+// Older file-operation rows stored paths relative to /data.
+func storedSandboxPath(name string) string {
+	if path.IsAbs(name) {
+		return name
+	}
+	return path.Join("/data", name)
+}
+
 func ResolveWorkspaceFilePath(cwd, raw string, directory bool) (string, error) {
-	if raw == "" || raw == "/" {
-		return "", httpx.Invalid("path", "required")
+	if raw == "" || !directory && (path.Base(raw) == "." || path.Base(raw) == ".." || strings.HasSuffix(raw, "/")) {
+		return "", httpx.Invalid("path", "file_or_directory_required")
 	}
-	raw = strings.TrimPrefix(raw, "./")
-	if directory {
-		raw = strings.TrimSuffix(raw, "/")
-	}
-	name, err := workspaceToolPath(cwd, raw)
-	if err != nil {
-		return "", err
-	}
-	full := path.Join("/data", name)
-	if directory && full != "/data" && protectedNativePath(full) {
-		return "", httpx.Invalid("dest_dir", "protected")
-	}
-	if !directory && (name == "." || raw == "" || raw == ".") {
-		return "", httpx.Invalid("file_path", "file_required")
-	}
-	return full, nil
+	return workspaceToolPath(cwd, raw)
 }
 
 func workspaceToolRequest(key string, raw json.RawMessage) (workspaceToolInput, workspace.Request, error) {
@@ -82,7 +80,7 @@ func workspaceToolRequest(key string, raw json.RawMessage) (workspaceToolInput, 
 	if len(raw) > 46<<10 || d.Decode(&input) != nil || d.Decode(new(any)) != io.EOF {
 		return input, workspace.Request{}, httpx.Invalid("arguments", "invalid_format")
 	}
-	q := workspace.Request{Path: input.Path}
+	q := workspace.Request{Path: input.Path, SandboxPath: true}
 	switch key {
 	case "read", "write", "edit":
 		if input.FilePath == "" {
@@ -190,7 +188,7 @@ func (s *CloudService) FileTool(ctx context.Context, ref agentcore.ExecutionRef,
 	if err != nil {
 		if response.Version == workspace.Version && !workspaceUnknown(err) {
 			yes := true
-			observation = agentcore.DispatchObservation{Status: "failed", Executed: &yes, Reason: response.Code, Content: "The file operation completed with error: " + response.Code}
+			observation = agentcore.DispatchObservation{Status: "failed", Executed: &yes, Reason: response.Code, Content: fmt.Sprintf("%s %q: %s", key, q.Path, response.Code)}
 		}
 		return observation, err
 	}
@@ -243,10 +241,10 @@ func workspaceToolContent(key string, raw json.RawMessage) (string, error) {
 			return "", integrity()
 		}
 		for i := range result.Paths {
-			result.Paths[i] = "/data/" + result.Paths[i]
+			result.Paths[i] = storedSandboxPath(result.Paths[i])
 		}
 		for i := range result.Groups {
-			result.Groups[i].Path = "/data/" + result.Groups[i].Path
+			result.Groups[i].Path = storedSandboxPath(result.Groups[i].Path)
 		}
 		for {
 			out, err := json.Marshal(result)
@@ -286,7 +284,7 @@ func workspaceToolContent(key string, raw json.RawMessage) (string, error) {
 		if json.Unmarshal(value, &name) != nil {
 			return "", integrity()
 		}
-		result["path"], _ = json.Marshal("/data/" + name)
+		result["path"], _ = json.Marshal(storedSandboxPath(name))
 	}
 	encoded, err := json.Marshal(result)
 	return string(encoded), err

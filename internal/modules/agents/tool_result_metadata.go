@@ -263,7 +263,7 @@ func decodeWorkspaceWriteResult(raw []byte) (workspaceWriteResult, error) {
 	if err := decodeMetadata(raw, &write, "", "path", "operation", "diff"); err != nil {
 		return write, err
 	}
-	if _, ok := nativeRelative(write.Path); !ok || protectedNativePath(write.Path) {
+	if !validSandboxPath(write.Path) || write.Path == "/" {
 		return write, integrity()
 	}
 	if write.Operation != "update" && (write.Operation != "create" || write.Diff != "") {
@@ -273,7 +273,7 @@ func decodeWorkspaceWriteResult(raw []byte) (workspaceWriteResult, error) {
 }
 
 func validExecutionMetadata(meta SandboxExecutionMetadata) error {
-	if meta.ExecutionID == 0 || meta.ComputerID == 0 || len(meta.Command) == 0 || len(meta.Command) > 32<<10 || strings.ContainsRune(meta.Command, 0) || len(meta.CWD) > 4096 || !strings.HasPrefix(meta.CWD, "/data/") || strings.ContainsRune(meta.CWD, 0) || len(meta.Stdout)+len(meta.Stderr) > 64<<10 || !utf8.ValidString(meta.Command+meta.CWD+meta.Stdout+meta.Stderr) {
+	if meta.ExecutionID == 0 || meta.ComputerID == 0 || len(meta.Command) == 0 || len(meta.Command) > 32<<10 || strings.ContainsRune(meta.Command, 0) || !validSandboxPath(meta.CWD) || len(meta.Stdout)+len(meta.Stderr) > 64<<10 || !utf8.ValidString(meta.Command+meta.CWD+meta.Stdout+meta.Stderr) {
 		return integrity()
 	}
 	switch meta.State {

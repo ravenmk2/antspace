@@ -43,7 +43,7 @@ func (s *toolStoreStub) CompleteTool(_ context.Context, _ ExecutionRef, result T
 		return ToolCommit{}, s.completeErr
 	}
 	r := CommitReceipt{ToolCallID: result.Call.ID, ToolResultSessionID: result.Call.Ref.SessionID, ToolResultSeq: 5, Ranges: []EventRange{{SessionID: result.Call.Ref.SessionID, From: 5, Through: 5}}}
-	return ToolCommit{Receipt: r, Result: ToolCompletion{Status: result.Observation.Status, Executed: result.Observation.Executed, Content: result.Observation.Content, Receipt: r}}, nil
+	return ToolCommit{Receipt: r, Result: ToolCompletion{Status: result.Observation.Status, Executed: result.Observation.Executed, Reason: result.Observation.Reason, Content: result.Observation.Content, Receipt: r}}, nil
 }
 func (*toolStoreStub) LookupCompletion(context.Context, ID) (ToolCommit, error) {
 	return ToolCommit{}, errors.New("unexpected lookup")
@@ -163,8 +163,74 @@ func TestUnknownDispatchIsCommittedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	value, err := runner.Invoke(t.Context(), ExecutionContext{Ref: ref}, call)
-	if err != nil || value.Status != "outcome_unknown" || value.Executed != nil || dispatches != 1 || store.finished != 1 {
+	if err != nil || value.Status != "outcome_unknown" || value.Executed != nil || value.Content == "" || dispatches != 1 || store.finished != 1 {
 		t.Fatalf("unknown result was replayed or misrepresented: %+v %v", value, err)
+	}
+}
+
+type lostCommitAck struct {
+	*toolStoreStub
+	commit ToolCommit
+}
+
+func (s *lostCommitAck) CompleteTool(ctx context.Context, ref ExecutionRef, result ToolResult) (ToolCommit, error) {
+	c, err := s.toolStoreStub.CompleteTool(ctx, ref, result)
+	if err != nil {
+		return c, err
+	}
+	s.commit = c
+	return ToolCommit{}, errors.New("lost commit acknowledgement")
+}
+func (s *lostCommitAck) LookupCompletion(context.Context, ID) (ToolCommit, error) {
+	return s.commit, nil
+}
+func TestLostCompletionAckDoesNotRepeatTool(t *testing.T) {
+	ref := ExecutionRef{SessionID: 1, RunID: 2, RootRunID: 2}
+	call := PreparedToolCall{ID: 4, Ref: ref}
+	store := &lostCommitAck{toolStoreStub: &toolStoreStub{call: call}}
+	effects := 0
+	runner, err := NewToolRunner(store, toolDispatchFunc(func(context.Context, ExecutionContext, DispatchPermit) (DispatchObservation, error) {
+		effects++
+		return DispatchObservation{Status: "succeeded", Executed: new(true), Content: "written"}, nil
+	}), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := runner.Invoke(t.Context(), ExecutionContext{Ref: ref}, call)
+	if err != nil || result.Content != "written" || effects != 1 || store.finished != 1 {
+		t.Fatal(result, err, effects, store.finished)
+	}
+}
+
+func TestToolFailureReturnsToModelInChildRun(t *testing.T) {
+	ref := ExecutionRef{SessionID: 1, RunID: 3, RootRunID: 2}
+	call := PreparedToolCall{ID: 4, Ref: ref, Spec: ToolSpec{Key: "example"}}
+	for _, tc := range []struct {
+		name, status, reason string
+		dispatch             toolDispatchFunc
+	}{
+		{"panic", "outcome_unknown", "TOOL_DISPATCH_PANIC", func(context.Context, ExecutionContext, DispatchPermit) (DispatchObservation, error) {
+			panic("private implementation detail")
+		}},
+		{"timeout", "outcome_unknown", "TOOL_DEADLINE_EXCEEDED", func(context.Context, ExecutionContext, DispatchPermit) (DispatchObservation, error) {
+			return DispatchObservation{}, context.DeadlineExceeded
+		}},
+		{"budget", "blocked", "BUDGET_EXCEEDED", func(context.Context, ExecutionContext, DispatchPermit) (DispatchObservation, error) {
+			return DispatchObservation{Status: "blocked", Executed: new(false), Reason: "BUDGET_EXCEEDED", Content: "Tool call budget exhausted."}, nil
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &toolStoreStub{call: call}
+			runner, err := NewToolRunner(store, tc.dispatch, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hooks := PersistentHooks{Tools: runner, Execution: ExecutionContext{Ref: ref}}
+			result, err := hooks.InvokeTool(t.Context(), call)
+			if err != nil || result.Status != tc.status || store.observation.Reason != tc.reason || result.Content == "" || store.finished != 1 || len(runner.Workers) != 0 {
+				t.Fatalf("unexpected completion: %+v %v", result, err)
+			}
+		})
 	}
 }
 

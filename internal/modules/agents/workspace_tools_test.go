@@ -8,17 +8,16 @@ import (
 	"github.com/ravenmk2/antspace/internal/modules/agents/workspace"
 )
 
-func TestWorkspaceToolPathsStayWithinPublicData(t *testing.T) {
-	for raw, want := range map[string]string{"": "sessions/0/b", ".": "sessions/0/b", "note.txt": "sessions/0/b/note.txt", "/data/storage/note.txt": "storage/note.txt", "/data": "."} {
-		got, err := workspaceToolPath("/data/sessions/0/b", raw)
+func TestWorkspaceToolPathsUseSandboxNamespace(t *testing.T) {
+	const cwd = "/data/sessions/0/b"
+	for raw, want := range map[string]string{"": cwd, ".": cwd, "note.txt": cwd + "/note.txt", "../note.txt": "/data/sessions/0/note.txt", "/tmp/o2q.sh": "/tmp/o2q.sh", "/": "/", "/data/agents/a": "/data/agents/a", "/data/../tmp": "/tmp"} {
+		got, err := workspaceToolPath(cwd, raw)
 		if err != nil || got != want {
 			t.Fatalf("%q => %q %v", raw, got, err)
 		}
 	}
-	for _, raw := range []string{"../other", "/etc/passwd", "/data/../etc", "/data/.system/staging/a", "/data/.system/skills/1/a", "x\\y", "/data/workspace/../../x"} {
-		if _, err := workspaceToolPath("/data/sessions/0/b", raw); err == nil {
-			t.Fatalf("accepted %q", raw)
-		}
+	if _, err := workspaceToolPath(cwd, "bad\x00path"); err == nil {
+		t.Fatal("accepted NUL")
 	}
 }
 
@@ -66,7 +65,7 @@ func TestWorkspaceSearchPathsRoundTripThroughRead(t *testing.T) {
 		t.Fatal(result)
 	}
 	name, err := workspaceToolPath("/data/sessions/0/b/workspace", found.Paths[0])
-	if err != nil || name != "sessions/0/b/workspace/note.md" {
+	if err != nil || name != "/data/sessions/0/b/workspace/note.md" {
 		t.Fatalf("tool path did not round trip: %q %v", name, err)
 	}
 }

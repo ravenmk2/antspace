@@ -52,7 +52,7 @@ func (v *Version) UnmarshalJSON(b []byte) error {
 	return e
 }
 
-type Error struct{ Code, Field string }
+type Error struct{ Code, Field, Constraint string }
 
 func (e *Error) Error() string   { return e.Code }
 func reject(code string) error   { return &Error{Code: code} }

@@ -87,7 +87,7 @@ CREATE TABLE `sandbox_execution` (
     `remote_execution_id` VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NULL,
     `is_background` BOOLEAN NOT NULL,
     `status` VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    `cwd` VARCHAR(2048) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    `cwd` VARCHAR(2048) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL,
     `execution_spec_hash` BINARY(32) NOT NULL,
     `executor_epoch` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     `fence_version` BIGINT UNSIGNED NOT NULL,

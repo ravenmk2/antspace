@@ -118,13 +118,6 @@ func (c *agentToolCatalog) authorize(ctx context.Context, tx identity.Tx, execut
 	if err := c.validateConstraints(ctx, tx, descriptor, constraints); err != nil {
 		return nil, err
 	}
-	if descriptor.Key == "ask_question" {
-		var questions struct {
-			Questions []agentcore.Question `json:"questions"`
-		}
-		if json.Unmarshal(args, &questions) != nil || agentcore.ValidateQuestions(questions.Questions) != nil {
-			return nil, httpx.Invalid("questions", "invalid_value")
-		}
-	}
+
 	return json.Marshal(map[string]string{"tool_key": descriptor.Key})
 }

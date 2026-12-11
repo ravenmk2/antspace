@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
-	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ravenmk2/antspace/internal/agentcore"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
@@ -14,15 +14,11 @@ import (
 )
 
 func commandDirectory(cwd, workdir string) (string, error) {
-	name, err := workspaceToolPath(cwd, strings.TrimPrefix(workdir, "./"))
-	if err != nil {
+	name, err := workspaceToolPath(cwd, workdir)
+	if err != nil || utf8.RuneCountInString(name) > 2048 {
 		return "", httpx.Invalid("workdir", "invalid")
 	}
-	absolute, err := nativePath(name)
-	if err != nil || protectedNativePath(absolute) || len(absolute) > 1024 {
-		return "", httpx.Invalid("workdir", "invalid")
-	}
-	return absolute, nil
+	return name, nil
 }
 
 func (s *CloudService) markBackground(ctx context.Context, claim commandClaim, meta *SandboxExecutionMetadata) error {

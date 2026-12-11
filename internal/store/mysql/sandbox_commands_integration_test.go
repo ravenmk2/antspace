@@ -113,7 +113,7 @@ func sandboxCommandsIntegration(t *testing.T, f *agentIntegrationFixture) {
 		t.Fatal(e)
 	}
 	x.Binding = binding
-	request := a.CommandRequest{Description: "Print background message", Command: "printf background", WaitMS: new(25)}
+	request := a.CommandRequest{Description: "Print background message", Workdir: "/tmp/研发", Command: "printf background", WaitMS: new(25)}
 	args, _ := json.Marshal(request)
 	call := commandDeclare(t, f, x, 1, "exec", string(args))
 	remote.afterStarted = func(h sb.ExecutionHandle) {
@@ -123,7 +123,7 @@ func sandboxCommandsIntegration(t *testing.T, f *agentIntegrationFixture) {
 		}
 	}
 	launched, e := svc.ExecuteCommand(ctx, x.Ref, uint64(call.ID), request)
-	if e != nil || launched.Execution.State != "running" || !launched.Execution.Background || launched.Executed == nil || !*launched.Executed {
+	if e != nil || launched.Execution.State != "running" || launched.Execution.CWD != "/tmp/研发" || !launched.Execution.Background || launched.Executed == nil || !*launched.Executed {
 		t.Fatal("background launch", e)
 	}
 	remote.afterStarted = nil

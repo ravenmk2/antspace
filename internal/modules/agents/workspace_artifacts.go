@@ -63,7 +63,7 @@ func validateSaveArtifacts(w SaveArtifactsRequest) error {
 	}
 	seen := map[string]bool{}
 	for _, v := range w.Files {
-		if _, e := workspace.Normalize(strings.TrimPrefix(v.Path, "/data/"), false); e != nil || seen[v.Path] || !safeFilename(path.Base(v.Path)) {
+		if v.Path == "" || strings.ContainsRune(v.Path, 0) || seen[v.Path] || !safeFilename(path.Base(v.Path)) {
 			return httpx.Invalid("files.path", "invalid_format")
 		}
 		if len(v.Description) > 8000 || !utf8.ValidString(v.Description) || utf8.RuneCountInString(v.Description) > 2000 {
@@ -72,21 +72,6 @@ func validateSaveArtifacts(w SaveArtifactsRequest) error {
 		seen[v.Path] = true
 	}
 	return nil
-}
-func fileCWDPath(cwd, relative string) (string, error) {
-	relative = strings.TrimPrefix(relative, cwd+"/")
-	if _, e := workspace.Normalize(relative, false); e != nil {
-		return "", httpx.Invalid("path", "invalid_format")
-	}
-	base, ok := strings.CutPrefix(cwd, "/data/")
-	if !ok {
-		return "", integrity()
-	}
-	resolved, e := workspacePath(base+"/"+relative, false)
-	if e == nil && len("/data/"+resolved) > 1024 {
-		return "", httpx.Invalid("path", "too_long")
-	}
-	return resolved, e
 }
 func artifactSource(st StateRepository, x executionRows, id agentcore.ID) (*FileRow, string, error) {
 	v, e := st.Artifact(uint64(id), true)
@@ -268,12 +253,12 @@ func (s *CloudService) reserveFileTransfer(ctx context.Context, ref agentcore.Ex
 				item.ExpectedSHA256 = file.SHA256
 				out.Sources = append(out.Sources, file)
 			}
-			name, e := fileCWDPath(out.Access.CWD, relative)
-			if readImage != nil {
-				name, e = workspaceToolPath(out.Access.CWD, readImage.Path)
-			}
+			name, e := ResolveWorkspaceFilePath(out.Access.CWD, relative, false)
 			if e != nil {
 				return e
+			}
+			if utf8.RuneCountInString(name) > 1024 {
+				return httpx.Invalid("path", "too_long")
 			}
 			if paths[name] {
 				return httpx.Invalid("path", "duplicate")
@@ -374,7 +359,7 @@ func (s *CloudService) SaveArtifacts(ctx context.Context, ref agentcore.Executio
 // ReadImage stores a controlled, immutable model-history image. It does not
 // publish an artifact or grant access to an arbitrary file ID or URL.
 func (s *CloudService) ReadImage(ctx context.Context, ref agentcore.ExecutionRef, callID uint64, w ReadImageRequest) (agentcore.DispatchObservation, error) {
-	if w.Path == "" || len(w.Path) > 1024 {
+	if w.Path == "" || utf8.RuneCountInString(w.Path) > 1024 {
 		return agentcore.DispatchObservation{}, httpx.Invalid("path", "invalid_format")
 	}
 	save := SaveArtifactsRequest{Files: []SaveArtifactItem{{Path: w.Path}}}
@@ -513,14 +498,14 @@ func (s *CloudService) LoadArtifacts(ctx context.Context, ref agentcore.Executio
 		access.WorkspaceOperationFence = 1
 		e = s.copyArtifactToWorkspace(ctx, claim, &access, item, claim.Sources[i])
 		if e == nil {
-			loaded = append(loaded, "/data/"+*item.DestinationPath)
+			loaded = append(loaded, storedSandboxPath(*item.DestinationPath))
 		}
 		if finish := s.finishWorkspaceOperation(ctx, access.WorkspaceOperationID, &access, nil, e); e == nil {
 			e = finish
 		}
 		if e != nil {
 			obs, cause := s.failFileTransfer(ctx, claim, e)
-			details, _ := json.Marshal(map[string]any{"loaded": loaded, "stopped_at": "/data/" + *item.DestinationPath, "reason": obs.Reason})
+			details, _ := json.Marshal(map[string]any{"loaded": loaded, "stopped_at": storedSandboxPath(*item.DestinationPath), "reason": obs.Reason})
 			obs.Content = string(details)
 			return obs, cause
 		}
@@ -544,13 +529,7 @@ func (s *CloudService) copyArtifactToWorkspace(ctx context.Context, claim fileTr
 		if err != nil {
 			return workspace.Response{}, err
 		}
-		target, err := nativePath(*item.DestinationPath)
-		if err != nil {
-			return workspace.Response{}, err
-		}
-		if target == "/data/agents" || strings.HasPrefix(target, "/data/agents/") {
-			return workspace.Response{}, nativeError("WORKSPACE_PATH_PROTECTED")
-		}
+		target := storedSandboxPath(*item.DestinationPath)
 		if _, err = fs.StatFile(ctx, access.Resource, target); err == nil {
 			return workspace.Response{}, httpx.E(409, "DESTINATION_EXISTS", "目标文件已存在，未覆盖")
 		} else if !nativeMissing(err) {
@@ -731,10 +710,10 @@ func (s *CloudService) commitFileTransfer(ctx context.Context, claim fileTransfe
 						return integrity()
 					}
 					images = []modelcore.ImagePart{sourceImagePart(file, file.SHA256, "tool_image")}
-					imageMetadata = map[string]any{"path": "/data/" + *item.SourcePath, "media_type": file.MediaType, "width": dimensions.Width, "height": dimensions.Height, "size_bytes": strconv.FormatUint(*file.SizeBytes, 10), "sha256": hexHash(file.SHA256)}
+					imageMetadata = map[string]any{"path": storedSandboxPath(*item.SourcePath), "media_type": file.MediaType, "width": dimensions.Width, "height": dimensions.Height, "size_bytes": strconv.FormatUint(*file.SizeBytes, 10), "sha256": hexHash(file.SHA256)}
 				} else {
-					source, _ := json.Marshal(ArtifactSource{ComputerID: op.ComputerID, BindingID: op.BindingID, BackendGeneration: op.BackendGeneration, InstanceID: op.InstanceID, StorageGeneration: op.StorageGeneration, VolumeID: op.VolumeID, Path: "/data/" + *item.SourcePath})
-					artifact := &ArtifactRow{ContentSessionID: op.ContentSessionID, RunID: call.RunID, ToolCallID: call.ID, OutputOrdinal: item.Ordinal, FileID: file.ID, Filename: path.Base(*item.SourcePath), Description: claim.Intent.Save.Files[i].Description, SourcePath: "/data/" + *item.SourcePath, SourceSnapshot: source, RetainedEventSeq: rootFrom, RowVersion: 1, CreatedAt: now}
+					source, _ := json.Marshal(ArtifactSource{ComputerID: op.ComputerID, BindingID: op.BindingID, BackendGeneration: op.BackendGeneration, InstanceID: op.InstanceID, StorageGeneration: op.StorageGeneration, VolumeID: op.VolumeID, Path: storedSandboxPath(*item.SourcePath)})
+					artifact := &ArtifactRow{ContentSessionID: op.ContentSessionID, RunID: call.RunID, ToolCallID: call.ID, OutputOrdinal: item.Ordinal, FileID: file.ID, Filename: path.Base(*item.SourcePath), Description: claim.Intent.Save.Files[i].Description, SourcePath: storedSandboxPath(*item.SourcePath), SourceSnapshot: source, RetainedEventSeq: rootFrom, RowVersion: 1, CreatedAt: now}
 					if e = st.InsertArtifact(artifact); e != nil {
 						return e
 					}
@@ -777,7 +756,7 @@ func (s *CloudService) commitFileTransfer(ctx context.Context, claim fileTransfe
 		case "load_artifacts":
 			loaded := make([]map[string]any, 0, len(items))
 			for _, item := range items {
-				loaded = append(loaded, map[string]any{"artifact_id": idString(*item.SourceReferenceID), "path": "/data/" + *item.DestinationPath})
+				loaded = append(loaded, map[string]any{"artifact_id": idString(*item.SourceReferenceID), "path": storedSandboxPath(*item.DestinationPath)})
 			}
 			b, _ := json.Marshal(loaded)
 			content = string(b)
@@ -898,11 +877,11 @@ func (s *CloudService) failFileTransfer(ctx context.Context, claim fileTransferC
 		return *completed, nil
 	}
 	code := fileTransferError(cause)
-	if e == nil && (code == "DESTINATION_EXISTS" || code == "WORKSPACE_PATH_NOT_FOUND" || code == "FILE_INTEGRITY_FAILED" || code == "FILE_TOTAL_LIMIT_EXCEEDED" || code == "IMAGE_INVALID") {
+	if e == nil && (code == "DESTINATION_EXISTS" || code == "WORKSPACE_PATH_NOT_FOUND" || code == "SANDBOX_FILE_NOT_FOUND" || code == "FILE_INTEGRITY_FAILED" || code == "FILE_TOTAL_LIMIT_EXCEEDED" || code == "IMAGE_INVALID") {
 		yes := true
 		return agentcore.DispatchObservation{Status: "failed", Executed: &yes, Content: "文件操作失败：" + code, Reason: code}, cause
 	}
-	return agentcore.DispatchObservation{Status: "outcome_unknown", Content: "文件操作未提交可确认结果；已保留原操作用于核实，请勿重复执行。", Reason: "FILE_OPERATION_UNCONFIRMED"}, errors.Join(cause, e)
+	return agentcore.DispatchObservation{Status: "outcome_unknown", Content: "文件操作结果待核实（" + code + "）。重试前请核对已执行的操作。", Reason: "FILE_OPERATION_UNCONFIRMED"}, errors.Join(cause, e)
 }
 
 func fileTransferError(cause error) string {

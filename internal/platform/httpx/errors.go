@@ -3,6 +3,7 @@ package httpx
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/ravenmk2/antspace/internal/diagnostic"
@@ -22,6 +23,18 @@ type Error struct {
 
 func (e *Error) Diagnostic() *diagnostic.Detail {
 	return diagnostic.Copy(&diagnostic.Detail{Code: e.Code})
+}
+
+// PublicDetail includes field-level validation facts without copying raw inputs.
+func (e *Error) PublicDetail() string {
+	var b strings.Builder
+	b.WriteString(e.Message)
+	for _, detail := range e.Details {
+		if detail.Field != "" {
+			b.WriteString("\n" + detail.Field + ": " + detail.Code)
+		}
+	}
+	return b.String()
 }
 
 func (e *Error) Error() string                  { return e.Code }

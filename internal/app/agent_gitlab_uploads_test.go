@@ -49,7 +49,7 @@ func TestGitLabTransferFiles(t *testing.T) {
 	}
 	data, staging := physicalPath(root), physicalPath(stage)
 	run := func(action, dir, name string, args ...string) (string, error) {
-		argv := []string{"-c", gitLabTransferScript, "transfer", action, dir, staging, name, data}
+		argv := []string{"-c", gitLabTransferScript, "transfer", action, dir, staging, name}
 		out, err := exec.CommandContext(t.Context(), sh, append(argv, args...)...).CombinedOutput()
 		return strings.TrimSpace(string(out)), err
 	}

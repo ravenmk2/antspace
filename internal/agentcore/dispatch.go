@@ -61,7 +61,7 @@ func (r *ToolRunner) Invoke(ctx context.Context, execution ExecutionContext, cal
 				return ToolCompletion{}, reject("DISPATCH_PERMIT_INVALID")
 			}
 			dispatchCtx, cancel := context.WithDeadline(ctx, admission.Permit.Deadline)
-			observation, dispatchErr := r.Dispatcher.Dispatch(dispatchCtx, execution, admission.Permit)
+			observation, dispatchErr := r.dispatch(dispatchCtx, execution, admission.Permit)
 			cancel()
 			if observation.Diagnostic == nil {
 				observation.Diagnostic = diagnostic.From(diagnostic.With(dispatchErr, diagnostic.Detail{Source: "tool", Stage: "execute", Code: observation.Reason}))
@@ -73,11 +73,18 @@ func (r *ToolRunner) Invoke(ctx context.Context, execution ExecutionContext, cal
 				observation.Status = "outcome_unknown"
 				observation.Executed = nil
 				observation.Reason = "TOOL_RESULT_UNCONFIRMED"
+				if errors.Is(dispatchErr, context.DeadlineExceeded) {
+					observation.Reason = "TOOL_DEADLINE_EXCEEDED"
+				}
+			}
+			if observation.Status == "outcome_unknown" && observation.Content == "" {
+				observation.Content = call.Spec.Key + ": " + observation.Reason + ". Execution could not be confirmed. Check its effects before repeating the operation."
+			}
+			if observation.Committed != nil && observation.Committed.ValidateTool(call.ID, call.Ref.SessionID) != nil {
+				// Ignore an unusable receipt. CompleteTool resolves by the original call ID.
+				observation = DispatchObservation{Status: "outcome_unknown", Reason: "TOOL_RECEIPT_INVALID", Content: "The tool returned an invalid receipt. Verify its effects before repeating the operation."}
 			}
 			if observation.Committed != nil {
-				if err := observation.Committed.ValidateTool(call.ID, call.Ref.SessionID); err != nil {
-					return ToolCompletion{}, err
-				}
 				if r.Hub != nil {
 					r.Hub.Committed(ctx, *observation.Committed)
 				}
@@ -85,6 +92,9 @@ func (r *ToolRunner) Invoke(ctx context.Context, execution ExecutionContext, cal
 				// dispatcher's ad-hoc string after a transactional operation.
 				lookupCtx, lookupCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 				commit, err := r.Store.LookupCompletion(lookupCtx, call.ID)
+				if err != nil && lookupCtx.Err() == nil {
+					commit, err = r.Store.LookupCompletion(lookupCtx, call.ID)
+				}
 				lookupCancel()
 				if err != nil {
 					return ToolCompletion{}, err
@@ -93,6 +103,17 @@ func (r *ToolRunner) Invoke(ctx context.Context, execution ExecutionContext, cal
 			}
 			finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			commit, err := r.Store.CompleteTool(finishCtx, call.Ref, ToolResult{Call: call, Observation: observation})
+			if err != nil && finishCtx.Err() == nil {
+				// A lost commit acknowledgement can hide an already durable result.
+				// CompleteTool is idempotent by call ID; never dispatch a second time.
+				if existing, lookupErr := r.Store.LookupCompletion(finishCtx, call.ID); lookupErr == nil {
+					if existing.Result.Status != "outcome_unknown" || observation.Executed == nil {
+						commit, err = existing, nil
+					}
+				} else {
+					commit, err = r.Store.CompleteTool(finishCtx, call.Ref, ToolResult{Call: call, Observation: observation})
+				}
+			}
 			if err != nil {
 				// A stopped turn may already contain an immutable unknown result.
 				// Preserve it and append the late, verified observation instead of
@@ -141,6 +162,18 @@ func (r *ToolRunner) Invoke(ctx context.Context, execution ExecutionContext, cal
 		}
 	}
 }
+
+// A tool implementation can panic after dispatch. Its physical outcome is unknown.
+func (r *ToolRunner) dispatch(ctx context.Context, execution ExecutionContext, permit DispatchPermit) (obs DispatchObservation, err error) {
+	defer func() {
+		if recover() != nil {
+			obs = DispatchObservation{Status: "outcome_unknown", Reason: "TOOL_DISPATCH_PANIC"}
+			err = errors.New("tool dispatcher panicked")
+		}
+	}()
+	return r.Dispatcher.Dispatch(ctx, execution, permit)
+}
+
 func checkedCompletion(call PreparedToolCall, result ToolCompletion) (ToolCompletion, error) {
 	if err := result.Receipt.ValidateTool(call.ID, call.Ref.SessionID); err != nil {
 		return ToolCompletion{}, err

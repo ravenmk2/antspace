@@ -29,11 +29,10 @@ func toolObservation(status, reason, content string, executed *bool) agentcore.D
 }
 
 func toolFailure(reason string, executed *bool) agentcore.DispatchObservation {
-	status := "failed"
 	if executed == nil {
-		status = "outcome_unknown"
+		return toolObservation("outcome_unknown", reason, "Execution could not be confirmed: "+reason+". Check its effects before repeating the operation.", nil)
 	}
-	return toolObservation(status, reason, "Tool did not produce a confirmed successful result: "+reason, executed)
+	return toolObservation("failed", reason, "Tool did not produce a confirmed successful result: "+reason, executed)
 }
 
 func toolJSON(value any) (agentcore.DispatchObservation, error) {
@@ -79,7 +78,7 @@ func (d *agentToolDispatcher) Dispatch(ctx context.Context, execution agentcore.
 	case "read_tool_output":
 		content, err := d.service.ReadToolOutput(ctx, execution.Ref, args)
 		if err != nil {
-			return toolFailure("TOOL_OUTPUT_UNAVAILABLE", &no), nil
+			return sandboxToolFailure(err), nil
 		}
 		yes := true
 		return toolObservation("succeeded", "", content, &yes), nil

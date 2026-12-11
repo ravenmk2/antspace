@@ -159,11 +159,7 @@ func (h *PersistentHooks) InvokeTool(ctx context.Context, call PreparedToolCall)
 	if h.Tools == nil {
 		return ToolCompletion{}, invalid("tool_runner")
 	}
-	result, err := h.Tools.Invoke(ctx, h.Execution, call)
-	if err == nil && call.Ref.RunID != call.Ref.RootRunID && result.Reason == "BUDGET_EXCEEDED" {
-		return result, reject(result.Reason)
-	}
-	return result, err
+	return h.Tools.Invoke(ctx, h.Execution, call)
 }
 func (h *PersistentHooks) Emit(ctx context.Context, permit AttemptPermit, delta modelcore.Delta) error {
 	if h.Hub != nil {

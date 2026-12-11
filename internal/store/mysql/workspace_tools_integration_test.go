@@ -128,6 +128,13 @@ func workspaceToolsIntegration(t *testing.T, f *agentIntegrationFixture) {
 	if _, err = host.CompleteTool(ctx, x.Ref, core.ToolResult{Call: readCall, Observation: read}); err != nil {
 		t.Fatal(err)
 	}
+	tmpArgs := json.RawMessage(`{"file_path":"/tmp/o2q.sh","content":"echo ok"}`)
+	tmpCall := commandDeclare(t, f, x, 4, "write", string(tmpArgs))
+	tmpResult, err := svc.FileTool(ctx, x.Ref, uint64(tmpCall.ID), "write", tmpArgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertWorkspaceWriteResult(t, f, x, tmpCall, tmpResult, "/tmp/o2q.sh", "create", "Created", "")
 	listing, err := svc.ListWorkspaceEntries(ctx, f.AdminToken, uint64(binding.ComputerID), a.WorkspaceEntryQuery{Path: strings.TrimPrefix(binding.CWD, "/data/"), Page: 1, PageSize: 20})
 	if err != nil {
 		t.Fatal("list working files", err)

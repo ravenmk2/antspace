@@ -2,7 +2,7 @@
   "api_code": "gitlab.uploads.post",
   "title": "上传 GitLab 项目附件",
   "summary": "将一个或多个工作文件上传到 GitLab 项目。",
-  "description": "Upload up to 20 files, each at most 32 MiB. Use absolute /data paths or paths relative to the current working directory. Each file creates a project Markdown upload. Use the returned markdown in an issue or note. Do not automatically retry an outcome_unknown item.",
+  "description": "Upload up to 20 files, each at most 32 MiB. Use absolute sandbox paths or paths relative to the current working directory. Each file creates a project Markdown upload. Use the returned markdown in an issue or note. Do not automatically retry an outcome_unknown item.",
   "effect": "write",
   "input_schema": {
     "type": "object",

@@ -18,16 +18,24 @@ func sandboxToolFailure(err error) (out agentcore.DispatchObservation) {
 		out.Diagnostic = diagnostic.From(diagnostic.With(err, diagnostic.Detail{Source: "sandbox", Stage: "execute"}))
 	}()
 	var remote *sandboxcore.Error
-	if errors.As(err, &remote) && remote.Unknown {
-		return toolFailure(remote.Code, nil)
+	if errors.As(err, &remote) {
+		if remote.Unknown {
+			return toolFailure(remote.Code, nil)
+		}
+		return toolFailure(remote.Code, new(false))
 	}
 	var failure *httpx.Error
 	if errors.As(err, &failure) {
-		if strings.Contains(failure.Code, "UNKNOWN") || failure.Code == "WORKSPACE_RECONCILING" || failure.Code == "WORKSPACE_OPERATION_EXISTS" {
+		if failure.Status >= 500 || strings.Contains(failure.Code, "UNKNOWN") || failure.Code == "WORKSPACE_RECONCILING" || failure.Code == "WORKSPACE_OPERATION_EXISTS" || failure.Code == "FILE_OPERATION_EXISTS" || failure.Code == "SANDBOX_EXECUTION_ALREADY_EXISTS" {
 			return toolFailure(failure.Code, nil)
 		}
 		no := false
-		return toolFailure(failure.Code, &no)
+		out := toolFailure(failure.Code, &no)
+		out.Content += "\n" + failure.PublicDetail()
+		return out
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return toolFailure("SANDBOX_DEADLINE_EXCEEDED", nil)
 	}
 	// A transport/database failure may follow dispatch; no replay claim is made.
 	return toolFailure("SANDBOX_TOOL_OUTCOME_UNKNOWN", nil)
@@ -99,8 +107,9 @@ func (d *agentToolDispatcher) dispatchSandbox(ctx context.Context, execution age
 		}
 		if err == nil || result.Execution.ExecutionID != 0 {
 			var encodeErr error
-			output, encodeErr = sandboxCommandObservation(result)
+			output, encodeErr = sandboxCommandObservation(key, result)
 			if encodeErr != nil {
+				output = toolFailure("SANDBOX_RESULT_INVALID", result.Executed)
 				err = encodeErr
 			}
 		}
@@ -131,12 +140,15 @@ func (d *agentToolDispatcher) dispatchSandbox(ctx context.Context, execution age
 	return output, nil
 }
 
-func sandboxCommandObservation(result agents.CommandResult) (agentcore.DispatchObservation, error) {
+func sandboxCommandObservation(key string, result agents.CommandResult) (agentcore.DispatchObservation, error) {
 	metadata, err := agents.EncodeSandboxExecutionMetadata(result.Execution)
 	if err != nil {
 		return agentcore.DispatchObservation{}, err
 	}
 	status := "succeeded"
+	if key == "exec" && result.Reason == "" && result.Execution.ExitCode != nil && *result.Execution.ExitCode != 0 {
+		result.Reason = "COMMAND_EXIT_NONZERO"
+	}
 	if result.Executed == nil {
 		status = "outcome_unknown"
 	} else if result.Reason != "" {

@@ -105,8 +105,8 @@ func workspaceArtifactTransfers(t *testing.T, f *agentIntegrationFixture) {
 	}
 	name := strings.TrimPrefix(binding.CWD, "/data/") + "/source.txt"
 	remote.files[name] = []byte("immutable source")
-	remote.files[strings.TrimPrefix(binding.CWD, "/data/")+"/report.md"] = []byte("retained report")
-	present := a.SaveArtifactsRequest{Files: []a.SaveArtifactItem{{Path: binding.CWD + "/report.md", Description: "持久制品"}, {Path: "source.txt"}}}
+	remote.files["/tmp/report.md"] = []byte("retained report")
+	present := a.SaveArtifactsRequest{Files: []a.SaveArtifactItem{{Path: "/tmp/report.md", Description: "持久制品"}, {Path: "source.txt"}}}
 	args, _ := json.Marshal(present)
 	presentCall := commandDeclare(t, f, x, 1, "save_artifacts", string(args))
 	saved, e := svc.SaveArtifacts(ctx, x.Ref, uint64(presentCall.ID), present)
@@ -129,7 +129,7 @@ func workspaceArtifactTransfers(t *testing.T, f *agentIntegrationFixture) {
 		t.Fatal(e)
 	}
 	artifact := artifactResult.Data.(a.ArtifactView)
-	delete(remote.files, strings.TrimPrefix(binding.CWD, "/data/")+"/report.md")
+	delete(remote.files, "/tmp/report.md")
 	content, e := host.GetFileContent(ctx, f.AdminToken, artifact.FileID)
 	if e != nil {
 		t.Fatal(e)
@@ -141,11 +141,11 @@ func workspaceArtifactTransfers(t *testing.T, f *agentIntegrationFixture) {
 		t.Fatal("artifact depended on mutable workspace", e, closeErr)
 	}
 
-	w := a.LoadArtifactsRequest{Items: []a.LoadArtifactItem{{ArtifactID: core.ID(artifact.ID), Destination: "restored.md"}, {ArtifactID: saved.Committed.ArtifactIDs[1], Destination: "copy.txt"}}}
+	w := a.LoadArtifactsRequest{Items: []a.LoadArtifactItem{{ArtifactID: core.ID(artifact.ID), Destination: "/tmp/restored.md"}, {ArtifactID: saved.Committed.ArtifactIDs[1], Destination: "copy.txt"}}}
 	args, _ = json.Marshal(w)
 	loadCall := commandDeclare(t, f, x, 2, "load_artifacts", string(args))
 	loaded, e := svc.LoadArtifacts(ctx, x.Ref, uint64(loadCall.ID), w)
-	if e != nil || loaded.Committed == nil || string(remote.files[strings.TrimPrefix(binding.CWD, "/data/")+"/restored.md"]) != "retained report" {
+	if e != nil || loaded.Committed == nil || string(remote.files["/tmp/restored.md"]) != "retained report" {
 		t.Fatal("load session artifacts", e, loaded)
 	}
 	before = remote.requests
@@ -345,9 +345,9 @@ func workspaceToolImage(t *testing.T, f *agentIntegrationFixture, svc *a.CloudSe
 	if e = png.Encode(&content, image.NewNRGBA(image.Rect(0, 0, 2, 1))); e != nil {
 		t.Fatal(e)
 	}
-	name := "storage/fixture-image.png"
+	name := "/tmp/fixture-image.png"
 	remote.files[name] = content.Bytes()
-	w := a.ReadImageRequest{Path: "/data/" + name}
+	w := a.ReadImageRequest{Path: name}
 	args, _ := json.Marshal(w)
 	call := commandDeclare(t, f, x, 1, "read_image", string(args))
 	result, e := svc.ReadImage(ctx, x.Ref, uint64(call.ID), w)

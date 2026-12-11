@@ -66,6 +66,64 @@ func runtimeToolCorrection(t *testing.T, f *agentIntegrationFixture, agent uint6
 	runtimeEnd(t, f, x)
 }
 
+type mixedBatchDispatcher struct{ core.ToolDispatcher }
+
+func (mixedBatchDispatcher) Dispatch(_ context.Context, _ core.ExecutionContext, p core.DispatchPermit) (core.DispatchObservation, error) {
+	switch p.Call.Spec.Key {
+	case "echo":
+		return core.DispatchObservation{Status: "succeeded", Executed: new(true), Content: "sibling succeeded"}, nil
+	case "read_tool_output":
+		return core.DispatchObservation{Status: "succeeded", Executed: new(true), Metadata: json.RawMessage("{}")}, nil
+	default:
+		return core.DispatchObservation{}, fmt.Errorf("unexpected dispatch")
+	}
+}
+
+// Exercise the same tool runner and model wire request as a live turn.
+func runtimeMixedToolFailures(t *testing.T, f *agentIntegrationFixture, agent uint64) {
+	session := runtimeSession(t, f, agent)
+	x := runtimeClaim(t, f, session.Configuration.ID, "continue after tool failures")
+	server := modelReplayServer(t, func(w http.ResponseWriter, _ []byte) {
+		args := []string{`{"questions":[{"id":"q","question":"one"},{"id":"q","question":"two"}]}`, "{}", "{}"}
+		var calls []any
+		for i, name := range []string{"ask_question", "echo", "read_tool_output"} {
+			calls = append(calls, map[string]any{"index": i, "id": name, "type": "function", "function": map[string]string{"name": name, "arguments": args[i]}})
+		}
+		raw, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": calls}, "finish_reason": "tool_calls"}}})
+		_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", raw)
+	}, func(w http.ResponseWriter, body []byte) {
+		var request struct{ Messages []modelcore.Message }
+		if err := json.Unmarshal(body, &request); err != nil {
+			t.Error(err)
+		}
+		results := map[string]string{}
+		for _, msg := range request.Messages {
+			if msg.Role == "tool" {
+				results[msg.ToolCallID] = msg.Content
+			}
+		}
+		if len(results) != 3 || !strings.Contains(results["ask_question"], "duplicate") || !strings.Contains(results["echo"], "sibling succeeded") || !strings.Contains(results["read_tool_output"], "could not be verified") {
+			t.Errorf("model tool results: %v", results)
+		}
+		replayReply(w, "", "", "done")
+	})
+	client, err := modeladapters.NewClient(modeladapters.Config{Provider: modelcore.DeepSeek, Protocol: x.Model.Protocol, BaseURL: server.URL, APIKey: "replay"}, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := core.NewToolRunner(f.Agents, mixedBatchDispatcher{}, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks := &core.PersistentHooks{Execution: x, Tools: runner, Prepare: f.Agents.PrepareStep, Models: retryClientFactory{client}, Store: f.Agents, Estimate: func(modelcore.Request) (core.Budget, error) {
+		return core.Budget{ModelCalls: 1, InputTokens: 100, OutputTokens: 100}, nil
+	}}
+	if err = (eino.Engine{}).Execute(f.Context, x.Ref, hooks); err != nil {
+		t.Fatal(err)
+	}
+	runtimeEnd(t, f, x)
+}
+
 func modelReplayServer(t *testing.T, steps ...modelReplayStep) *httptest.Server {
 	t.Helper()
 	var calls atomic.Int32

@@ -1,6 +1,7 @@
 package agentcore
 
 import (
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -57,15 +58,21 @@ func ValidateQuestions(questions []Question) error {
 		return invalid("questions")
 	}
 	seen := map[string]bool{}
-	for _, q := range questions {
-		if !asciiID(q.ID, 64) || seen[q.ID] || strings.TrimSpace(q.Prompt) == "" || utf8.RuneCountInString(q.Prompt) > 2000 || len(q.Options) > 8 {
+	for i, q := range questions {
+		if seen[q.ID] {
+			return &Error{Code: "VALIDATION_FAILED", Field: fmt.Sprintf("questions[%d].id", i), Constraint: "duplicate"}
+		}
+		if !asciiID(q.ID, 64) || strings.TrimSpace(q.Prompt) == "" || utf8.RuneCountInString(q.Prompt) > 2000 || len(q.Options) > 8 {
 			return invalid("questions")
 		}
 		seen[q.ID] = true
 		options := map[string]bool{}
 		recommended := 0
-		for _, o := range q.Options {
-			if !asciiID(o.ID, 64) || options[o.ID] || strings.TrimSpace(o.Label) == "" || utf8.RuneCountInString(o.Label) > 80 || utf8.RuneCountInString(o.Description) > 200 {
+		for j, o := range q.Options {
+			if options[o.ID] {
+				return &Error{Code: "VALIDATION_FAILED", Field: fmt.Sprintf("questions[%d].options[%d].id", i, j), Constraint: "duplicate"}
+			}
+			if !asciiID(o.ID, 64) || strings.TrimSpace(o.Label) == "" || utf8.RuneCountInString(o.Label) > 80 || utf8.RuneCountInString(o.Description) > 200 {
 				return invalid("options")
 			}
 			options[o.ID] = true

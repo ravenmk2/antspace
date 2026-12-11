@@ -239,6 +239,9 @@ func coreError(err error) error {
 		return err
 	}
 	if v.Code == "VALIDATION_FAILED" {
+		if v.Constraint != "" {
+			return httpx.Invalid(v.Field, v.Constraint)
+		}
 		return httpx.Invalid(v.Field, "invalid_value")
 	}
 	status := 409

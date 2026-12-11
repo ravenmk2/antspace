@@ -12,18 +12,11 @@ import (
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
 )
 
-func TestFilePublicationPathsStayInsideCurrentSession(t *testing.T) {
-	got, e := fileCWDPath("/data/sessions/0/2a", "reports/result.txt")
-	if e != nil || got != "sessions/0/2a/reports/result.txt" {
-		t.Fatal(got, e)
-	}
-	for _, name := range []string{"/data/storage/a", "../other/a", "a/../b", "a\\b", "agents/../../x", "a\x00b"} {
-		if _, e = fileCWDPath("/data/sessions/0/2a", name); e == nil {
-			t.Fatalf("unsafe import path accepted %q", name)
+func TestStoredFilePathsIncludeLegacyRelativeRows(t *testing.T) {
+	for raw, want := range map[string]string{"sessions/0/2a/out": "/data/sessions/0/2a/out", "/tmp/result": "/tmp/result"} {
+		if got := storedSandboxPath(raw); got != want {
+			t.Fatalf("%q => %q", raw, got)
 		}
-	}
-	if _, e = fileCWDPath("/host/tmp", "a"); e == nil {
-		t.Fatal("host CWD accepted")
 	}
 }
 
@@ -68,7 +61,7 @@ func TestPresentValidationDoesNotTruncateOrDuplicateFiles(t *testing.T) {
 	if e := validateSaveArtifacts(SaveArtifactsRequest{Files: []SaveArtifactItem{{Path: "report.md", Description: "测试结果"}}}); e != nil {
 		t.Fatal(e)
 	}
-	for _, w := range []SaveArtifactsRequest{{}, {Files: make([]SaveArtifactItem, 21)}, {Files: []SaveArtifactItem{{Path: "a"}, {Path: "a"}}}, {Files: []SaveArtifactItem{{Path: "../a"}}}, {Files: []SaveArtifactItem{{Path: "a", Description: strings.Repeat("字", 2001)}}}} {
+	for _, w := range []SaveArtifactsRequest{{}, {Files: make([]SaveArtifactItem, 21)}, {Files: []SaveArtifactItem{{Path: "a"}, {Path: "a"}}}, {Files: []SaveArtifactItem{{Path: ""}}}, {Files: []SaveArtifactItem{{Path: "a", Description: strings.Repeat("字", 2001)}}}} {
 		if e := validateSaveArtifacts(w); e == nil {
 			t.Fatal("invalid present request accepted")
 		}

@@ -162,12 +162,20 @@ func runNativeRequest(ctx context.Context, a *SandboxAccess, q workspace.Request
 	if err != nil {
 		return workspace.Response{}, err
 	}
-	name, err := nativePath(q.Path)
+	var name string
+	if q.SandboxPath {
+		name = q.Path
+		if !validSandboxPath(name) {
+			return workspace.Response{}, nativeError("WORKSPACE_PATH_INVALID")
+		}
+	} else {
+		name, err = nativePath(q.Path)
+	}
 	if err != nil && q.Operation != "initialize" && q.Operation != "verify_native" {
 		return workspace.Response{}, err
 	}
 	if q.Operation == "write" || q.Operation == "edit" || q.Operation == "mkdir" || q.Operation == "remove" {
-		if protectedNativePath(name) {
+		if !q.SandboxPath && protectedNativePath(name) {
 			return workspace.Response{}, nativeError("WORKSPACE_PATH_PROTECTED")
 		}
 	}
@@ -371,7 +379,10 @@ search:
 		}
 		visited++
 		relative, ok := nativeRelative(entry.Path)
-		if !ok || (entry.Path != name && !strings.HasPrefix(entry.Path, name+"/")) || !nativeFile(entry) {
+		if q.SandboxPath {
+			relative, ok = entry.Path, validSandboxPath(entry.Path)
+		}
+		if !ok || (entry.Path != name && !strings.HasPrefix(entry.Path, strings.TrimRight(name, "/")+"/")) || !nativeFile(entry) {
 			continue
 		}
 		if q.Operation == "glob" {
@@ -413,7 +424,11 @@ search:
 		}
 	}
 	if len(paths) > limit {
-		paths = sampleGlobPaths(paths, strings.TrimPrefix(name, "/data/"), limit)
+		root := name
+		if !q.SandboxPath {
+			root = strings.TrimPrefix(strings.TrimPrefix(name, "/data"), "/")
+		}
+		paths = sampleGlobPaths(paths, root, limit)
 		if stop == "" {
 			stop = "result_limit"
 		}
@@ -424,10 +439,8 @@ search:
 // Keep the newest result from each top-level entry before filling remaining
 // slots in modification-time order. The returned page retains that order.
 func sampleGlobPaths(paths []string, root string, limit int) []string {
-	if root == "/data" {
-		root = ""
-	} else {
-		root += "/"
+	if root != "" {
+		root = strings.TrimRight(root, "/") + "/"
 	}
 	groups := map[string]bool{}
 	selected := make([]bool, len(paths))

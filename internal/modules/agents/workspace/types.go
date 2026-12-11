@@ -52,6 +52,7 @@ func ValidCWD(cwd string) bool {
 
 // Paths are relative to the Agent workspace mount. Provider APIs govern IO semantics.
 type Request struct {
+	SandboxPath  bool   `json:"sandbox_path,omitempty"`
 	Version      int    `json:"version"`
 	Operation    string `json:"operation"`
 	Token        string `json:"token,omitempty"`

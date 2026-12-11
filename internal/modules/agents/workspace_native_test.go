@@ -136,6 +136,29 @@ func TestNativeWriteDistinguishesMissingAndEmptyFiles(t *testing.T) {
 	}
 }
 
+func TestSandboxFileToolsRoundTripOutsideData(t *testing.T) {
+	const name = "/tmp/o2q.sh"
+	p := &nativeTestProvider{searches: []sandboxcore.FileInfo{{Path: name, Kind: "file", Size: 4}}}
+	access := &SandboxAccess{Provider: p}
+	for _, q := range []workspace.Request{
+		{Operation: "write", Path: name, Data: "b25lCg=="},
+		{Operation: "edit", Path: name, Pattern: "one", Data: "dHdv"},
+		{Operation: "read", Path: name, Offset: 1, Limit: 10},
+		{Operation: "glob", Path: "/", Pattern: "**"},
+		{Operation: "grep", Path: "/tmp", Pattern: "two"},
+	} {
+		q.SandboxPath = true
+		r, err := runNativeRequest(t.Context(), access, q)
+		if err != nil {
+			t.Fatal(q.Operation, err)
+		}
+		obs, err := workspaceToolObservation(q.Operation, r.Result)
+		if err != nil || !strings.Contains(obs.Content, name) {
+			t.Fatalf("%s: %+v %v", q.Operation, obs, err)
+		}
+	}
+}
+
 func TestNativeUnknownWritesAreNeverReplayed(t *testing.T) {
 	s, m, a := workspaceWorkerFixture()
 	m.op.DeadlineAt = time.Now().Add(time.Minute)
