@@ -2237,12 +2237,6 @@
     border-radius: var(--panel-radius);
     background: var(--surface);
   }
-  .scope :global(.console-overview-grid) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) clamp(288px, 24cqw, 400px);
-    align-items: start;
-    gap: 20px;
-  }
   .scope :global(.console-overview .page-title) {
     margin-bottom: 0;
     font-size: 30px;
@@ -2250,78 +2244,6 @@
   .scope :global(.console-audit-page .page-title) {
     font-size: 28px;
   }
-  .scope :global(.console-overview .summary-item) {
-    padding: 16px 24px;
-  }
-  .scope :global(.console-overview .summary-item-label) {
-    font-size: 13px;
-  }
-  .scope :global(.console-overview .summary-item-value) {
-    font-size: 28px;
-  }
-  .scope :global(.console-policy) {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-  }
-  .scope :global(.console-policy > div) {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 12px;
-  }
-  .scope :global(.console-policy dd) {
-    margin-top: 0;
-    text-align: end;
-  }
-  .scope :global(.console-activity-row) {
-    display: flex;
-    width: 100%;
-    align-items: center;
-    gap: 14px;
-    padding: 13px 20px;
-    text-align: left;
-  }
-  .scope :global(.console-activity-row:hover) {
-    background: var(--table-row-hover);
-  }
-  .scope :global(.console-activity-row:focus-visible) {
-    outline-offset: -2px;
-  }
-  .scope :global(.console-activity-icon) {
-    display: grid;
-    width: 34px;
-    height: 34px;
-    flex-shrink: 0;
-    place-items: center;
-    border-radius: var(--control-radius);
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-  .scope :global(.console-activity-time) {
-    flex-shrink: 0;
-    color: var(--muted);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-  @container (max-width: 760px) {
-    .scope :global(.console-overview-grid) {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-  @container (max-width: 480px) {
-    .scope :global(.console-overview .summary-item) {
-      padding: 14px;
-    }
-    .scope :global(.console-activity-row) {
-      display: grid;
-      grid-template-columns: 34px minmax(0, 1fr) auto;
-    }
-    .scope :global(.console-activity-time) {
-      grid-column: 2;
-    }
-  }
-
   .scope :global(.console-audit-page) {
     display: flex;
     min-height: calc(100dvh - var(--console-topbar-height));

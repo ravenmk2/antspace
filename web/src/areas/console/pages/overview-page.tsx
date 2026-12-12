@@ -1,173 +1,217 @@
-import { OverlayPresence } from "@/components/overlay-presence";
 import { useState } from "react";
-import { Link } from "react-router";
-import {
-  Activity,
-  ArrowRight,
-  ChevronRight,
-  Folder,
-  Plus,
-  Settings,
-} from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { RefreshCw } from "lucide-react";
 import { useAuth } from "@/app/auth";
-import { AsyncBoundary } from "@/components/feedback";
+import { Button } from "@/components/button";
+import { AsyncBoundary, ErrorNotice, StatusBadge } from "@/components/feedback";
+import { PageHeader, Panel } from "@/components/layout";
 import {
-  DescriptionList,
-  PageHeader,
-  Panel,
-  SummaryStrip,
-} from "@/components/layout";
-import { useApiQuery } from "@/hooks/use-api";
+  agentAdminRequest,
+  agentQuery,
+} from "@/features/agents/data/agent-api";
 import { formatDate } from "@/lib/utils";
-import { auditActionLabels, type AuditEvent } from "@/types/audit";
-import { AuditDetail } from "@/areas/console/pages/audit-page";
+import { SessionPanel, type SessionOverview } from "./overview-sessions";
+import styles from "./overview.module.css";
 
-interface Overview {
-  users_total: number;
-  users_active: number;
-  users_disabled: number;
-  admins_total: number;
-  registration_enabled: boolean;
-  session_ttl_days: number;
-  recent_events: AuditEvent[];
+interface Period {
+  start: string;
+  end: string;
+  input_tokens: string | null;
+  output_tokens: string | null;
+  model_call_count: number;
+  incomplete_call_count: number;
+  new_sessions: number;
 }
-export function OverviewPage() {
-  const query = useApiQuery<Overview>(["admin-overview"], "/admin/overview");
-  const auth = useAuth();
-  const [selected, setSelected] = useState("");
-  const stats = query.data
-    ? [
-        { label: "用户总数", value: query.data.data.users_total },
-        {
-          label: "正常账号",
-          value: query.data.data.users_active,
-        },
-        {
-          label: "已禁用",
-          value: query.data.data.users_disabled,
-        },
-        {
-          label: "系统管理员",
-          value: query.data.data.admins_total,
-        },
-      ]
-    : [];
-  const shortcuts = [
-    { to: "/admin/users?create=1", label: "添加用户", icon: Plus },
-    { to: "/admin/projects", label: "项目管理", icon: Folder },
-    { to: "/admin/settings?tab=access", label: "注册与会话", icon: Settings },
-  ];
+interface Stats {
+  generated_at: string;
+  timezone: string;
+  today: Period;
+  week: Period;
+  month: Period;
+}
+function PeriodCard({
+  title,
+  date,
+  period,
+}: {
+  title: string;
+  date: string;
+  period: Period;
+}) {
+  function tokens(value: string | null) {
+    if (!period.model_call_count) return "0";
+    return value === null ? "—" : BigInt(value).toLocaleString("zh-CN");
+  }
   return (
-    <div className="page page-wide console-overview">
-      <PageHeader title="系统概览" />
-      <AsyncBoundary
-        loading={query.isPending}
-        error={query.error}
-        onRetry={() => void query.refetch()}
-      >
-        {query.data && (
-          <div className="grid gap-5">
-            <SummaryStrip label="账号统计" items={stats} />
-            <div className="console-overview-grid">
-              <Panel
-                title="最近操作"
-                action={
-                  <Link className="link text-xs" to="/admin/audit">
-                    查看全部 <ArrowRight className="inline size-3" />
-                  </Link>
-                }
-                bodyClassName="p-0"
-              >
-                {query.data.data.recent_events.length ? (
-                  <ul className="divide-y divide-border-subtle">
-                    {query.data.data.recent_events.map((event) => (
-                      <li key={event.id}>
-                        <button
-                          type="button"
-                          className="console-activity-row"
-                          aria-haspopup="dialog"
-                          onClick={() => setSelected(event.id)}
-                        >
-                          <span className="console-activity-icon">
-                            <Activity className="size-4" aria-hidden />
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <strong className="block text-sm wrap-anywhere">
-                              {auditActionLabels[event.action] ?? event.action}
-                            </strong>
-                            <small className="mt-0.5 block text-xs text-muted wrap-anywhere">
-                              {event.actor.display_name}
-                              {event.target.label && ` · ${event.target.label}`}
-                            </small>
-                          </span>
-                          <time
-                            dateTime={event.occurred_at}
-                            className="console-activity-time"
-                          >
-                            {formatDate(
-                              event.occurred_at,
-                              auth.settings.timezone,
-                            )}
-                          </time>
-                          <ChevronRight
-                            className="size-4 shrink-0 text-faint"
-                            aria-hidden
-                          />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="p-6 text-sm text-muted">暂无操作记录。</p>
-                )}
-              </Panel>
-              <div className="grid gap-5">
-                <Panel title="常用入口" bodyClassName="p-0">
-                  <nav
-                    aria-label="常用入口"
-                    className="divide-y divide-border-subtle"
-                  >
-                    {shortcuts.map(({ to, label, icon: Icon }) => (
-                      <Link
-                        key={to}
-                        to={to}
-                        className="flex items-center gap-3 px-5 py-3 text-sm hover:bg-table-row-hover focus-visible:-outline-offset-2"
-                      >
-                        <Icon className="size-4 text-primary" />
-                        {label}
-                        <ArrowRight className="ml-auto size-4 text-faint" />
-                      </Link>
-                    ))}
-                  </nav>
-                </Panel>
-                <Panel title="访问策略">
-                  <DescriptionList
-                    className="console-policy"
-                    items={[
-                      {
-                        label: "自主注册",
-                        value: query.data.data.registration_enabled
-                          ? "开放"
-                          : "关闭",
-                      },
-                      {
-                        label: "会话闲置有效期",
-                        value: `${query.data.data.session_ttl_days} 天`,
-                      },
-                      { label: "系统时区", value: auth.settings.timezone },
-                    ]}
-                  />
-                </Panel>
-              </div>
-            </div>
+    <Panel aria-label={title} bodyClassName="px-6 py-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold">{title}</h2>
+        {period.incomplete_call_count > 0 && (
+          <StatusBadge tone="warning">
+            {period.input_tokens === null && period.output_tokens === null
+              ? "用量未知"
+              : "部分用量未知"}
+          </StatusBadge>
+        )}
+        <span className="text-sm tabular-nums text-muted">{date}</span>
+      </div>
+      <dl className={styles.metrics}>
+        {[
+          ["输入 Token", tokens(period.input_tokens)],
+          ["输出 Token", tokens(period.output_tokens)],
+          ["新会话数", period.new_sessions.toLocaleString("zh-CN")],
+        ].map(([label, value]) => (
+          <div key={label}>
+            <dt className="text-sm text-muted">{label}</dt>
+            <dd className="mt-1 font-semibold tabular-nums">{value}</dd>
           </div>
-        )}
-      </AsyncBoundary>
-      <OverlayPresence>
-        {selected && (
-          <AuditDetail id={selected} onClose={() => setSelected("")} />
-        )}
-      </OverlayPresence>
+        ))}
+      </dl>
+    </Panel>
+  );
+}
+
+export function OverviewPage() {
+  const { session, settings } = useAuth();
+  const [activePage, setActivePage] = useState(1);
+  const [recentPage, setRecentPage] = useState(1);
+  const [failed, setFailed] = useState(false);
+  const key = ["agents", "overview", session?.user.id, settings.timezone];
+  const stats = useQuery({
+    queryKey: [...key, "stats"],
+    queryFn: ({ signal }) =>
+      agentAdminRequest<Stats>("/overview/stats", { signal }),
+    refetchInterval: 60_000,
+    retry: 1,
+  });
+  const params = agentQuery({
+    active_page: activePage,
+    recent_page: recentPage,
+    status: failed ? "failed" : undefined,
+  });
+  const sessions = useQuery({
+    queryKey: [...key, "sessions", params],
+    queryFn: ({ signal }) =>
+      agentAdminRequest<SessionOverview>("/overview/sessions?" + params, {
+        signal,
+      }),
+    refetchInterval: 10_000,
+    retry: 1,
+  });
+  const data = stats.data?.data;
+  const lists = sessions.data?.data;
+  const timezone = data?.timezone ?? settings.timezone;
+  return (
+    <div className={`page page-wide console-overview ${styles.scope}`}>
+      <PageHeader
+        title="系统概览"
+        actions={
+          <>
+            <span className="mr-2 text-sm text-muted tabular-nums">
+              {timezone}
+              {data &&
+                " · 统计至 " +
+                  formatDate(data.generated_at, timezone, "medium")}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                void stats.refetch();
+                void sessions.refetch();
+              }}
+            >
+              <RefreshCw
+                aria-hidden
+                className={
+                  stats.isFetching || sessions.isFetching
+                    ? "animate-spin"
+                    : undefined
+                }
+              />
+              刷新
+            </Button>
+          </>
+        }
+      />
+      <div className="grid gap-5">
+        <AsyncBoundary
+          loading={stats.isPending}
+          error={!data && stats.error}
+          onRetry={() => void stats.refetch()}
+        >
+          {data && (
+            <>
+              {stats.error && (
+                <ErrorNotice error="统计刷新失败，正在显示上次更新的数据。" />
+              )}
+              <div className={styles.periods}>
+                <PeriodCard
+                  title="今日"
+                  date={data.today.start}
+                  period={data.today}
+                />
+                <PeriodCard
+                  title="本周"
+                  date={data.week.start + " 至 " + data.week.end}
+                  period={data.week}
+                />
+                <PeriodCard
+                  title="本月"
+                  date={data.month.start.slice(0, 7)}
+                  period={data.month}
+                />
+              </div>
+            </>
+          )}
+        </AsyncBoundary>
+        <AsyncBoundary
+          loading={sessions.isPending}
+          error={!lists && sessions.error}
+          onRetry={() => void sessions.refetch()}
+        >
+          {lists && (
+            <>
+              {sessions.error && (
+                <ErrorNotice error="会话刷新失败，正在显示上次更新的数据。" />
+              )}
+              <div className={styles.lists}>
+                <SessionPanel
+                  active
+                  total={lists.active_total}
+                  rows={lists.active}
+                  page={activePage}
+                  more={lists.more_active}
+                  onPage={setActivePage}
+                  timezone={timezone}
+                  now={lists.generated_at}
+                />
+                <SessionPanel
+                  rows={lists.recent}
+                  page={recentPage}
+                  more={lists.more_recent}
+                  onPage={setRecentPage}
+                  timezone={timezone}
+                  now={lists.generated_at}
+                  action={
+                    <Button
+                      variant={failed ? "dangerSoft" : "outline"}
+                      size="sm"
+                      aria-pressed={failed}
+                      onClick={() => {
+                        setFailed(!failed);
+                        setRecentPage(1);
+                      }}
+                    >
+                      {failed ? "查看全部结果" : "只看失败"}
+                    </Button>
+                  }
+                />
+              </div>
+            </>
+          )}
+        </AsyncBoundary>
+      </div>
     </div>
   );
 }

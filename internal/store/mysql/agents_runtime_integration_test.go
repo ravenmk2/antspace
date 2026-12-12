@@ -52,6 +52,7 @@ func agentRuntimeTransactions(t *testing.T, f *agentIntegrationFixture) {
 	svc.Epoch = "runtime-integration-epoch"
 	svc.Catalog = runtimeTestCatalog()
 	agent := runtimeTestAgent(t, f)
+	t.Run("console_overview", func(t *testing.T) { runtimeOverview(t, f, agent.ID) })
 	t.Run("thinking_selection", func(t *testing.T) { runtimeThinkingSelection(t, f) })
 	t.Run("execution_lookup_race", func(t *testing.T) { runtimeExecutionRace(t, f, agent.ID) })
 	t.Run("session_titles", func(t *testing.T) { runtimeSessionTitles(t, f, agent.ID) })

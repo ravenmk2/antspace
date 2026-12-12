@@ -1,6 +1,7 @@
 package server
 
 import (
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -46,6 +47,35 @@ func agentUsageQuery(c *gin.Context, fields ...string) (agents.UsageQuery, bool)
 }
 func registerAgentUsage(u, a *gin.RouterGroup, o Options) {
 	s := o.Agents
+	a.GET("/overview/stats", agentRead(o, func(c *gin.Context) (*agents.Result, error) {
+		if !modelNoQuery(c) {
+			return nil, nil
+		}
+		return s.OverviewStats(c.Request.Context(), rawSession(c))
+	}))
+	a.GET("/overview/sessions", agentRead(o, func(c *gin.Context) (*agents.Result, error) {
+		values, ok := modelQuery(c, "active_page", "recent_page", "status")
+		if !ok {
+			return nil, nil
+		}
+		q := agents.OverviewQuery{ActivePage: 1, RecentPage: 1}
+		for key, target := range map[string]*int{"active_page": &q.ActivePage, "recent_page": &q.RecentPage} {
+			if values.Has(key) {
+				page, err := strconv.Atoi(values.Get(key))
+				if err != nil {
+					return nil, httpx.Invalid(key, "invalid_format")
+				}
+				*target = page
+			}
+		}
+		if values.Has("status") {
+			if values.Get("status") != "failed" {
+				return nil, httpx.Invalid("status", "unsupported")
+			}
+			q.FailedOnly = true
+		}
+		return s.OverviewSessions(c.Request.Context(), rawSession(c), q)
+	}))
 	a.GET("/usage", agentRead(o, func(c *gin.Context) (*agents.Result, error) {
 		q, ok := agentUsageQuery(c, "from", "to", "group_by", "agent_id", "model_definition_id", "provider_id", "agent_type", "owner_user_id")
 		if !ok {

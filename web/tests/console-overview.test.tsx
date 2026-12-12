@@ -1,0 +1,157 @@
+import { render, screen, within, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router";
+import { it, expect, vi } from "vitest";
+import { OverviewPage } from "@/areas/console/pages/overview-page";
+
+vi.mock("@/app/auth", () => ({
+  useAuth: () => ({
+    session: { user: { id: "1" } },
+    settings: { timezone: "Asia/Shanghai" },
+  }),
+}));
+
+const generated_at = "2026-12-12T03:00:00Z";
+const today = {
+  start: "2026-12-12",
+  end: "2026-12-12",
+  input_tokens: null,
+  output_tokens: null,
+  model_call_count: 0,
+  incomplete_call_count: 0,
+  new_sessions: 0,
+};
+const week = {
+  ...today,
+  start: "2026-12-07",
+  end: "2026-12-13",
+  input_tokens: "9007199254740993",
+  output_tokens: "1012",
+  model_call_count: 2,
+  new_sessions: 1,
+};
+const month = {
+  ...week,
+  start: "2026-12-01",
+  end: "2026-12-31",
+  incomplete_call_count: 1,
+  output_tokens: null,
+};
+const active = {
+  session_id: "22",
+  run_id: "120",
+  title: "核对清单",
+  status: "running",
+  agent_name: "产品助手",
+  agent_id: "4",
+  agent_type: "chat",
+  started_at: "2026-12-12T02:58:23Z",
+  finished_at: null,
+  reason_code: null,
+};
+const failure = {
+  ...active,
+  session_id: "23",
+  title: null,
+  status: "failed",
+  run_id: "121",
+  finished_at: "2026-12-12T02:59:20Z",
+  reason_code: "MODEL_REQUEST_TIMEOUT",
+};
+function mount() {
+  const urls: string[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = String(input);
+    urls.push(url);
+    const result = url.endsWith("/stats")
+      ? { today, week, month, timezone: "Asia/Shanghai", generated_at }
+      : {
+          active: [active],
+          active_total: 1,
+          more_active: false,
+          recent: url.includes("status=failed")
+            ? [failure]
+            : [
+                failure,
+                {
+                  ...failure,
+                  session_id: "24",
+                  run_id: "123",
+                  title: "汇总回访",
+                  agent_type: "service",
+                  status: "waiting_input",
+                  reason_code: "human_input_required",
+                },
+              ],
+          more_recent: !url.includes("recent_page=2"),
+          generated_at,
+        };
+    return new Response(JSON.stringify({ data: result }));
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <OverviewPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return urls;
+}
+it("keeps calendar dates and exact token counts visible, distinguishing absent usage from zero", async () => {
+  const urls = mount();
+  const current = within(await screen.findByRole("region", { name: "今日" }));
+  expect(current.getByText("2026-12-12")).toBeVisible();
+  expect(screen.getAllByText("新会话数")).toHaveLength(3);
+  expect(current.getAllByText("0")).toHaveLength(3);
+  const weekly = within(screen.getByRole("region", { name: "本周" }));
+  expect(weekly.getByText("2026-12-07 至 2026-12-13")).toBeVisible();
+  expect(weekly.getByText("9,007,199,254,740,993")).toBeVisible();
+  expect(weekly.getByText("1,012")).toBeVisible();
+  const monthly = within(screen.getByRole("region", { name: "本月" }));
+  expect(monthly.getByText("2026-12")).toBeVisible();
+  expect(monthly.getByText("—")).toBeVisible();
+  expect(monthly.getByText("部分用量未知")).toBeVisible();
+  await userEvent.setup().click(screen.getByRole("button", { name: "刷新" }));
+  await waitFor(() =>
+    expect(urls.filter((x) => x.includes("/overview/"))).toHaveLength(4),
+  );
+});
+it("shows safe links, elapsed time and a pinnable failure popover, and filters on the server", async () => {
+  const urls = mount();
+  const user = userEvent.setup();
+  const running = within(
+    await screen.findByRole("table", { name: "运行中会话" }),
+  );
+  expect(running.getByRole("link", { name: "核对清单" })).toHaveAttribute(
+    "href",
+    "/chats/22",
+  );
+  expect(running.getByText("1 分 37 秒")).toBeVisible();
+  expect(screen.getByRole("link", { name: "汇总回访" })).toHaveAttribute(
+    "href",
+    "/admin/agents/4/debug/24",
+  );
+  expect(
+    screen.queryByRole("link", { name: "个人会话" }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByText("等待补充")).toBeVisible();
+  const info = screen.getByRole("button", { name: "会话 #23 详情" });
+  await user.hover(info);
+  expect(await screen.findByText("MODEL_REQUEST_TIMEOUT")).toBeVisible();
+  await user.click(info);
+  await user.unhover(info);
+  expect(screen.getByText("#121")).toBeVisible();
+  await user.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(screen.queryByText("#121")).not.toBeInTheDocument(),
+  );
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  await screen.findByText("第 2 页");
+  await user.click(screen.getByRole("button", { name: "只看失败" }));
+  await waitFor(() =>
+    expect(screen.queryByText("汇总回访")).not.toBeInTheDocument(),
+  );
+  expect(urls.at(-1)).toContain("recent_page=1&status=failed");
+  expect(await screen.findByText("失败")).toBeVisible();
+});
