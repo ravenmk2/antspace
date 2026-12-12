@@ -51,7 +51,7 @@ func loadSurfaceHistory(st StateRepository, v *SessionRow) (agentcore.SurfaceMan
 			seq := agentcore.Seq(row.Seq)
 			m.ImageOffloads = append(m.ImageOffloads, f.ImageOffloads...)
 			m.ToolOutputPrunes = append(m.ToolOutputPrunes, f.ToolOutputPrunes...)
-			fact := agentcore.HistoryFact{WorkspaceFiles: f.WorkspaceFiles, Seq: seq, Kind: row.EventType, SchemaVersion: 1, Message: f.Message, ToolCallID: f.ToolCallID, Ordinal: f.Ordinal, ModelCallID: f.ModelCallID, Interrupted: f.Interrupted, PartialReason: f.PartialReason}
+			fact := agentcore.HistoryFact{InputContext: f.InputContext, WorkspaceFiles: f.WorkspaceFiles, Seq: seq, Kind: row.EventType, SchemaVersion: 1, Message: f.Message, ToolCallID: f.ToolCallID, Ordinal: f.Ordinal, ModelCallID: f.ModelCallID, Interrupted: f.Interrupted, PartialReason: f.PartialReason}
 			if row.EventType == "context/message" {
 				var msg agentcore.ContextMessage
 				if json.Unmarshal(f.Public, &msg) != nil || msg.Source.Kind == "" || len(msg.Content) != 1 || msg.Content[0].Type != "text" || msg.Content[0].Text == "" {

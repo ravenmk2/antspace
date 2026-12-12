@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -174,10 +175,10 @@ func safeCode(e error) string {
 func (s *Service) step(ctx context.Context, b bot, log *slog.Logger) (bool, error) {
 	var i incoming
 	var commits []agentcore.CommitReceipt
-	var img *imagePart
+	var pending *attachmentPart
 	var send *outgoing
 	err := s.work(ctx, func(tx identity.Tx, q *sqlx.Tx) error {
-		img = nil
+		pending = nil
 		send = nil
 		commits = nil
 		i = incoming{}
@@ -269,32 +270,39 @@ func (s *Service) step(ctx context.Context, b bot, log *slog.Logger) (bool, erro
 				return e
 			}
 		}
-		parts := []imagePart{}
-		e = q.SelectContext(ctx, &parts, "SELECT id,ordinal,COALESCE(download_code_ciphertext,'') code,status,COALESCE(agent_attachment_id,0) attachment FROM dingtalk_app_inbox_attachment WHERE inbox_id=? ORDER BY ordinal", i.ID)
+		parts := []attachmentPart{}
+		e = q.SelectContext(ctx, &parts, "SELECT id,ordinal,attachment_meta,COALESCE(download_code_ciphertext,'') code,status,COALESCE(agent_attachment_id,0) attachment FROM dingtalk_app_inbox_attachment WHERE inbox_id=? ORDER BY ordinal", i.ID)
 		if e != nil {
 			return e
 		}
 		var refs []agentcore.FileRef
 		var keys []string
 		for _, p := range parts {
+			if err := p.resolveMeta(i.Mode); err != nil {
+				return httpx.E(500, "INVALID_ATTACHMENT_META", "附件信息无效")
+			}
 			if p.Status == "pending" {
-				attachment, operation, err := agents.ChannelUploadReceipt(tx, v, p.ID, i.Mode == "workspace_upload")
+				attachment, operation, err := agents.ChannelUploadReceipt(tx, v, p.ID, p.meta.Mode == "workspace_upload")
 				if err != nil {
 					return err
 				}
 				if attachment != nil || operation != nil {
-					return markImageReady(ctx, q, p.ID, attachment, operation)
+					return markAttachmentReady(ctx, q, p.ID, attachment, operation)
 				}
-				img = &p
+				pending = &p
 				return delay(ctx, q, i.ID, time.Second)
 			}
-			if i.Mode == "workspace_upload" {
+			if p.meta.Mode == "workspace_upload" {
 				keys = append(keys, (agents.ChannelUpload{PartID: p.ID}).Key())
 			} else {
 				refs = append(refs, agentcore.FileRef{Kind: "attachment", ID: agentcore.ID(p.Attachment)})
 			}
 		}
-		input, c, e := s.Agents.ChannelInput(tx, v, b.ID, i.ID, i.Body, refs, keys)
+		var fields []agentcore.ContextField
+		if len(i.MessageContext) > 0 && json.Unmarshal(i.MessageContext, &fields) != nil {
+			return httpx.E(500, "INVALID_MESSAGE_CONTEXT", "消息上下文无效")
+		}
+		input, c, e := s.Agents.ChannelInput(tx, v, b.ID, i.ID, i.Body, fields, refs, keys)
 		if e != nil {
 			return e
 		}
@@ -317,8 +325,8 @@ func (s *Service) step(ctx context.Context, b bot, log *slog.Logger) (bool, erro
 	if send != nil {
 		return true, s.submit(ctx, b, i, *send)
 	}
-	if img != nil {
-		return true, s.importImage(ctx, b, i, *img, log)
+	if pending != nil {
+		return true, s.importAttachment(ctx, b, i, *pending, log)
 	}
 	return i.ID != 0, nil
 }
@@ -393,6 +401,8 @@ func (s *Service) failure(ctx context.Context, b bot, i incoming, code, noticeCo
 		}
 		body := "助手未能完成本次请求，请联系应用管理员。"
 		switch noticeCode {
+		case "UPLOAD_TOO_LARGE":
+			body = agents.WorkspaceUploadTooLarge().Message
 		case "MODEL_CAPABILITY_UNSUPPORTED":
 			body = "当前助手的模型不支持图片。"
 		case "SANDBOX_NOT_CONFIGURED", "CLOUD_SPEC_NOT_CONFIGURED", "CLOUD_COMPUTER_BUSY":
@@ -400,23 +410,31 @@ func (s *Service) failure(ctx context.Context, b bot, i incoming, code, noticeCo
 		default:
 			if partID != 0 {
 				body = "图片导入失败，请重新发送。"
+				if strings.HasPrefix(code, "FILE_") {
+					body = "文件导入失败，请重新发送。"
+				}
 			}
 		}
 		return queueReply(ctx, tx, q, i.ID, "notice", body, nil)
 	})
 }
 
-type imagePart struct {
+type attachmentPart struct {
+	RawMeta                 []byte `db:"attachment_meta"`
+	meta                    attachmentMeta
 	ID, Ordinal, Attachment uint64
 	Code, Status            string
 }
 
-func (s *Service) importImage(ctx context.Context, b bot, i incoming, p imagePart, log *slog.Logger) error {
+func (s *Service) importAttachment(ctx context.Context, b bot, i incoming, p attachmentPart, log *slog.Logger) error {
 	start := time.Now()
-	var trace imageTrace
+	var trace attachmentTrace
 	fail := func(stage string, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if p.meta.Kind != "picture" {
+			stage = "FILE_" + strings.TrimPrefix(stage, "IMAGE_")
 		}
 		trace.stage = stage
 		trace.warn(log, b, i, p, start, err)
@@ -437,7 +455,7 @@ func (s *Service) importImage(ctx context.Context, b bot, i incoming, p imagePar
 		return verifyRoute(ctx, tx, q, fresh, i)
 	}
 	w := agents.ChannelUpload{ChatUserID: i.ChatUser, AppID: b.ID, AgentID: i.Agent, SessionID: i.Session, PartID: p.ID, Guard: guard}
-	if i.Mode == "workspace_upload" {
+	if p.meta.Mode == "workspace_upload" {
 		if s.Cloud == nil {
 			return fail("IMAGE_WORKSPACE_PREPARE_FAILED", httpx.E(503, "SANDBOX_NOT_CONFIGURED", "沙箱不可用"))
 		}
@@ -462,21 +480,24 @@ func (s *Service) importImage(ctx context.Context, b bot, i incoming, p imagePar
 		return fail(trace.stage, e)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body := &imageBodyReader{Reader: resp.Body}
+	if p.meta.Mode == "workspace_upload" && resp.ContentLength > agents.WorkspaceUploadMaxBytes {
+		return fail("IMAGE_TOO_LARGE", agents.WorkspaceUploadTooLarge())
+	}
+	body := &attachmentBodyReader{Reader: resp.Body}
 	src := bufio.NewReader(body)
 	head, e := src.Peek(512)
 	if e != nil && (!errors.Is(e, io.EOF) || len(head) == 0) {
 		return fail("IMAGE_READ_FAILED", e)
 	}
 	trace.detected = mediaTypeForLog(http.DetectContentType(head))
-	ext := map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}[trace.detected]
-	if ext == "" {
+	name := p.filename(i.ID, head, resp.Header.Get("Content-Type"))
+	if name == "" {
 		return fail("IMAGE_FORMAT_UNSUPPORTED", nil)
 	}
-	name := fmt.Sprintf("dingtalk-%d-%d%s", i.ID, p.Ordinal+1, ext)
+
 	var attachment, operation *uint64
 	trace.stage = "IMAGE_ATTACHMENT_WRITE_FAILED"
-	if i.Mode == "workspace_upload" {
+	if p.meta.Mode == "workspace_upload" {
 		trace.stage = "IMAGE_WORKSPACE_WRITE_FAILED"
 		f, err := s.Cloud.ChannelWorkspace(ctx, w, name, src)
 		e = err
@@ -498,7 +519,7 @@ func (s *Service) importImage(ctx context.Context, b bot, i incoming, p imagePar
 		if e := guard(tx); e != nil {
 			return e
 		}
-		return markImageReady(ctx, q, p.ID, attachment, operation)
+		return markAttachmentReady(ctx, q, p.ID, attachment, operation)
 	})
 	if e != nil && ctx.Err() == nil {
 		trace.stage = "IMAGE_RECEIPT_FAILED"
@@ -507,7 +528,7 @@ func (s *Service) importImage(ctx context.Context, b bot, i incoming, p imagePar
 	return e
 }
 
-func markImageReady(ctx context.Context, q *sqlx.Tx, id uint64, attachment, operation *uint64) error {
+func markAttachmentReady(ctx context.Context, q *sqlx.Tx, id uint64, attachment, operation *uint64) error {
 	_, e := q.ExecContext(ctx, `UPDATE dingtalk_app_inbox_attachment
     SET status='ready',download_code_ciphertext=NULL,agent_attachment_id=?,workspace_operation_id=?
     WHERE id=? AND status='pending'`, attachment, operation, id)

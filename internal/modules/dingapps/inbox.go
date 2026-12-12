@@ -3,6 +3,7 @@ package dingapps
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -51,6 +52,7 @@ type route struct {
 	Idle       *time.Time `db:"idle_since_at"`
 }
 type incoming struct {
+	MessageContext []byte `db:"message_context"`
 	ReplyMode      string `db:"reply_mode"`
 	LastScannedSeq uint64 `db:"last_scanned_seq"`
 	ChatUser       uint64 `db:"chat_user"`
@@ -71,7 +73,7 @@ type incoming struct {
 	Mode           string `db:"image_input_mode"`
 }
 
-const inboxSelect = "SELECT COALESCE((SELECT cs.user_id FROM dingtalk_app_session ds JOIN dingtalk_corp_staff cs ON cs.id=ds.staff_binding_id WHERE ds.id=dingtalk_app_inbox.session_mapping_id),0) chat_user,id,COALESCE(agent_id,0) agent,app_id,chat_type,conversation_id,sender_staff_id,binding_version,route_version,COALESCE(session_mapping_id,0) mapping,COALESCE(session_generation,0) generation,COALESCE(agent_session_id,0) session,COALESCE(agent_input_id,0) input,COALESCE(body_text,'') body,status,image_input_mode,reply_mode,last_scanned_seq FROM dingtalk_app_inbox"
+const inboxSelect = "SELECT message_context,COALESCE((SELECT cs.user_id FROM dingtalk_app_session ds JOIN dingtalk_corp_staff cs ON cs.id=ds.staff_binding_id WHERE ds.id=dingtalk_app_inbox.session_mapping_id),0) chat_user,id,COALESCE(agent_id,0) agent,app_id,chat_type,conversation_id,sender_staff_id,binding_version,route_version,COALESCE(session_mapping_id,0) mapping,COALESCE(session_generation,0) generation,COALESCE(agent_session_id,0) session,COALESCE(agent_input_id,0) input,COALESCE(body_text,'') body,status,image_input_mode,reply_mode,last_scanned_seq FROM dingtalk_app_inbox"
 
 func verifyRoute(ctx context.Context, tx identity.Tx, q *sqlx.Tx, b bot, i incoming) error {
 	if !b.Enabled || b.Binding != i.Binding {
@@ -183,11 +185,14 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 		if e != nil {
 			return e
 		}
-		body, pics, supported := m.content()
-		action := parseCommand(body, len(pics) > 0)
+		body, codes, supported := m.content()
+		action := commandAction{Input: body}
+		if m.MsgType == "text" || m.MsgType == "richText" {
+			action = parseCommand(body, len(codes) > 0)
+		}
 		if !supported {
-			action = commandAction{Notice: "请发送文字或最多 10 张图片。"}
-			pics = nil
+			action = commandAction{Notice: "请发送文字或最多 10 张图片。文件、语音和视频请单聊发送。"}
+			codes = nil
 		}
 		status := "received"
 		var mapping, generation *uint64
@@ -268,7 +273,14 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 			agent = &cfg.Agent
 			text = &action.Input
 		}
-		res, e := q.ExecContext(ctx, `INSERT INTO dingtalk_app_inbox(app_id,msg_id,chat_type,conversation_id,sender_staff_id,received_at,binding_version,route_version,agent_id,body_text,command_name,image_input_mode,reply_mode,status,session_mapping_id,session_generation,next_check_at) VALUES(?,?,?,?,?,UTC_TIMESTAMP(3),?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(3))`, b.ID, m.MsgID, chat, m.ConversationID, m.SenderStaffID, b.Binding, cfg.Version, agent, text, action.Name, cfg.Mode, cfg.ReplyMode, status, mapping, generation)
+		var snapshot []byte
+		if text != nil && action.Notice == "" {
+			snapshot, e = json.Marshal(m.inputContext(chat))
+			if e != nil {
+				return e
+			}
+		}
+		res, e := q.ExecContext(ctx, `INSERT INTO dingtalk_app_inbox(message_context,app_id,msg_id,chat_type,conversation_id,sender_staff_id,received_at,binding_version,route_version,agent_id,body_text,command_name,image_input_mode,reply_mode,status,session_mapping_id,session_generation,next_check_at) VALUES(?,?,?,?,?,?,UTC_TIMESTAMP(3),?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(3))`, snapshot, b.ID, m.MsgID, chat, m.ConversationID, m.SenderStaffID, b.Binding, cfg.Version, agent, text, action.Name, cfg.Mode, cfg.ReplyMode, status, mapping, generation)
 		if e != nil {
 			return e
 		}
@@ -280,12 +292,16 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 		if action.Notice != "" {
 			return queueReply(ctx, tx, q, uint64(id), "notice", action.Notice, nil)
 		}
-		for n, code := range pics {
+		for n, code := range codes {
+			meta, err := json.Marshal(m.attachmentMeta(cfg.Mode))
+			if err != nil {
+				return err
+			}
 			sealed, e := s.Cipher(fmt.Sprintf("dingtalk/app/%d/message/%d/%d", b.ID, id, n), code, true)
 			if e != nil {
 				return e
 			}
-			_, e = q.ExecContext(ctx, "INSERT INTO dingtalk_app_inbox_attachment(inbox_id,ordinal,download_code_ciphertext,status) VALUES(?,?,?,'pending')", id, n, sealed)
+			_, e = q.ExecContext(ctx, "INSERT INTO dingtalk_app_inbox_attachment(inbox_id,ordinal,download_code_ciphertext,attachment_meta,status) VALUES(?,?,?,?,'pending')", id, n, sealed, meta)
 			if e != nil {
 				return e
 			}

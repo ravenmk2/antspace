@@ -109,7 +109,7 @@ func (s *Service) EditInput(ctx context.Context, raw string, session, id uint64,
 			uid := agentcore.ID(a.User.ID)
 			modifier := agentcore.ActorRef{Kind: "user", ID: &uid}
 			view.ModifiedBy = &modifier
-			seq, e := appendEvent(st, v, nil, "input/updated", "", map[string]any{"input": view, "previous_revision": agentcore.Version(previous), "actor_ref": modifier}, nil, now)
+			seq, e := appendEvent(st, v, nil, "input/updated", "", map[string]any{"input": view, "previous_revision": agentcore.Version(previous), "actor_ref": modifier}, &StoredEvent{InputContext: view.inputContext}, now)
 			if e != nil {
 				return e
 			}

@@ -51,7 +51,15 @@ type ImageOffload struct {
 	Index  int    `json:"index"`
 	SHA256 string `json:"sha256"`
 }
+
+// ContextField is a host-supplied label and an untrusted value captured with one input.
+type ContextField struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+}
+
 type HistoryFact struct {
+	InputContext   []ContextField
 	ContextText    string
 	WorkspaceFiles []WorkspaceFile
 	Seq            Seq
@@ -143,16 +151,12 @@ func BuildSurface(manifest SurfaceManifest, facts map[Seq]HistoryFact) ([]modelc
 				}
 				message = modelcore.Message{Role: "assistant", Content: label + message.Content}
 			}
-			if len(f.WorkspaceFiles) > 0 {
-				paths := make([]string, 0, len(f.WorkspaceFiles))
-				for _, file := range f.WorkspaceFiles {
-					paths = append(paths, file.Path)
-				}
-				data, err := json.Marshal(paths)
+			if len(f.InputContext) > 0 || len(f.WorkspaceFiles) > 0 {
+				reminder, err := inputReminder(f)
 				if err != nil {
 					return nil, err
 				}
-				messages = append(messages, modelcore.Message{Role: "user", Content: ReminderText("Workspace files uploaded with this input:\n" + string(data))})
+				messages = append(messages, modelcore.Message{Role: "user", Content: reminder})
 				if message.Content == "" && len(message.Images) == 0 {
 					continue
 				}
@@ -178,6 +182,30 @@ func BuildSurface(manifest SurfaceManifest, facts map[Seq]HistoryFact) ([]modelc
 	}
 	return messages, nil
 }
+func inputReminder(f HistoryFact) (string, error) {
+	lines := make([]string, 0, len(f.InputContext)+1)
+	for _, field := range f.InputContext {
+		// JSON quoting keeps line breaks and tag delimiters inside the value.
+		value, err := json.Marshal(field.Value)
+		if err != nil {
+			return "", err
+		}
+		lines = append(lines, field.Label+": "+string(value))
+	}
+	if len(f.WorkspaceFiles) > 0 {
+		paths := make([]string, 0, len(f.WorkspaceFiles))
+		for _, file := range f.WorkspaceFiles {
+			paths = append(paths, file.Path)
+		}
+		data, err := json.Marshal(paths)
+		if err != nil {
+			return "", err
+		}
+		lines = append(lines, "Workspace files uploaded with this input:\n"+string(data))
+	}
+	return ReminderText(strings.Join(lines, "\n")), nil
+}
+
 func projectToolGroup(group []HistoryFact) ([]modelcore.Message, error) {
 	first := group[0]
 	if first.Kind != "assistant/message" || first.Message == nil || len(first.Message.ToolCalls) == 0 || len(group) != 1+len(first.Message.ToolCalls) {

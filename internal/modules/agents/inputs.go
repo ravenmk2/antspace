@@ -154,6 +154,7 @@ func (s *Service) inputView(st StateRepository, row *InputRow) (InputView, error
 		return InputView{}, integrity()
 	}
 	out := payload.Input
+	out.inputContext = facts.InputContext
 	if out.Content == nil {
 		out.Content = []agentcore.TextBlock{}
 	}
@@ -360,7 +361,7 @@ func (s *Service) admitInput(st StateRepository, out *Result, rec *Receipt, v *S
 		return e
 	}
 	view := inputFromPlan(plan.Input, row, strings.Trim(s.tag("input", row.ID, row.RowVersion), `"`))
-	if _, e = appendEvent(st, v, nil, "input/accepted", "", map[string]any{"input": view}, nil, now); e != nil {
+	if _, e = appendEvent(st, v, nil, "input/accepted", "", map[string]any{"input": view}, &StoredEvent{InputContext: w.inputContext}, now); e != nil {
 		return e
 	}
 	if e = st.SaveInput(row); e != nil {

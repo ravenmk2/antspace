@@ -150,7 +150,7 @@ func (t *Transport) send(ctx context.Context, c credential, token, chat, target 
 	}
 	return "accepted", v.ProcessQueryKey
 }
-func (t *Transport) download(ctx context.Context, c credential, code string, trace *imageTrace) (*http.Response, error) {
+func (t *Transport) download(ctx context.Context, c credential, code string, trace *attachmentTrace) (*http.Response, error) {
 	trace.stage = "IMAGE_TOKEN_FAILED"
 	token, meta, err := t.token(ctx, c)
 	trace.api = meta
@@ -185,7 +185,9 @@ func (t *Transport) download(ctx context.Context, c credential, code string, tra
 		return nil, err
 	}
 	trace.stage = "IMAGE_DOWNLOAD_FAILED"
-	res, err := t.HTTP.Do(r)
+	client := *t.HTTP
+	client.Timeout = 2 * time.Minute
+	res, err := client.Do(r)
 	if err != nil {
 		return nil, err
 	}
@@ -205,28 +207,31 @@ func (t *Transport) download(ctx context.Context, c credential, code string, tra
 
 type part struct{ Text, Type, PictureDownloadCode, DownloadCode string }
 type message struct {
-	MsgID             string `json:"msgId"`
-	MsgType           string `json:"msgtype"`
-	RobotCode         string `json:"robotCode"`
-	ConversationID    string `json:"conversationId"`
-	ConversationType  string `json:"conversationType"`
-	ConversationTitle string `json:"conversationTitle"`
-	SenderStaffID     string `json:"senderStaffId"`
-	SenderCorpID      string `json:"senderCorpId"`
-	ChatbotCorpID     string `json:"chatbotCorpId"`
-	ChatbotUserID     string `json:"chatbotUserId"`
+	SenderNick        string      `json:"senderNick"`
+	CreateAt          json.Number `json:"createAt"`
+	MsgID             string      `json:"msgId"`
+	MsgType           string      `json:"msgtype"`
+	RobotCode         string      `json:"robotCode"`
+	ConversationID    string      `json:"conversationId"`
+	ConversationType  string      `json:"conversationType"`
+	ConversationTitle string      `json:"conversationTitle"`
+	SenderStaffID     string      `json:"senderStaffId"`
+	SenderCorpID      string      `json:"senderCorpId"`
+	ChatbotCorpID     string      `json:"chatbotCorpId"`
+	ChatbotUserID     string      `json:"chatbotUserId"`
 	AtUsers           []struct {
 		DingtalkID string `json:"dingtalkId"`
 	} `json:"atUsers"`
 	Text    struct{ Content string } `json:"text"`
 	Content struct {
 		PictureDownloadCode, DownloadCode string
+		FileName, VideoType, Recognition  string
 		RichText                          []part
 	} `json:"content"`
 }
 
 func (m message) content() (string, []string, bool) {
-	pics := []string{}
+	codes := []string{}
 	var body strings.Builder
 	// DingTalk may include a leading text segment for the group mention.
 	// Remove it only when the callback identifies the bot as the sole mentioned user.
@@ -234,15 +239,23 @@ func (m message) content() (string, []string, bool) {
 	switch m.MsgType {
 	case "text":
 		body.WriteString(m.Text.Content)
+	case "file", "audio", "video":
+		if m.ConversationType != "1" {
+			return "", nil, false
+		}
+		codes = append(codes, m.Content.DownloadCode)
+		if m.MsgType == "audio" {
+			body.WriteString(m.Content.Recognition)
+		}
 	case "picture":
-		pics = append(pics, firstCode(m.Content.DownloadCode, m.Content.PictureDownloadCode))
+		codes = append(codes, firstCode(m.Content.DownloadCode, m.Content.PictureDownloadCode))
 	case "richText":
 		for n, p := range m.Content.RichText {
 			if n == 0 && addressed && len(m.Content.RichText) > 1 && strings.HasPrefix(strings.TrimSpace(p.Text), "@") && !strings.ContainsFunc(strings.TrimSpace(p.Text), unicode.IsSpace) {
 				continue
 			}
 			if p.Type == "picture" {
-				pics = append(pics, firstCode(p.DownloadCode, p.PictureDownloadCode))
+				codes = append(codes, firstCode(p.DownloadCode, p.PictureDownloadCode))
 			} else {
 				body.WriteString(p.Text)
 			}
@@ -250,7 +263,7 @@ func (m message) content() (string, []string, bool) {
 	default:
 		return "", nil, false
 	}
-	for _, p := range pics {
+	for _, p := range codes {
 		if p == "" || len(p) > 8192 {
 			return "", nil, false
 		}
@@ -268,7 +281,7 @@ func (m message) content() (string, []string, bool) {
 	if !strings.HasPrefix(text, "/") {
 		text = strings.TrimRightFunc(text, unicode.IsSpace)
 	}
-	return text, pics, len(pics) <= 10 && body.Len() <= 32<<10 && (len(text) > 0 || len(pics) > 0)
+	return text, codes, len(codes) <= 10 && body.Len() <= 32<<10 && (len(text) > 0 || len(codes) > 0)
 }
 func firstCode(code, alt string) string {
 	if code != "" {

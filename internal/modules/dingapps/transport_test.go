@@ -179,13 +179,13 @@ func TestImageDownloadDiagnostics(t *testing.T) {
 			tr := NewTransport()
 			tr.Base = api.URL
 			tr.HTTP.Transport = cdn.Client().Transport
-			var d imageTrace
+			var d attachmentTrace
 			_, err := tr.download(t.Context(), credential{Secret: "private-credential"}, "private-code", &d)
 			if err == nil || d.stage != tc.stage {
 				t.Fatalf("stage %s", d.stage)
 			}
 			var out bytes.Buffer
-			d.warn(slog.New(slog.NewJSONHandler(&out, nil)), bot{ID: 4}, incoming{ID: 5, Mode: "workspace_upload"}, imagePart{ID: 6, Code: "private-code"}, time.Now(), err)
+			d.warn(slog.New(slog.NewJSONHandler(&out, nil)), bot{ID: 4}, incoming{ID: 5, Mode: "workspace_upload"}, attachmentPart{ID: 6, Code: "private-code"}, time.Now(), err)
 			var entry map[string]any
 			if err := json.Unmarshal(out.Bytes(), &entry); err != nil {
 				t.Fatal(err)
@@ -211,7 +211,7 @@ func TestImageDownloadDiagnostics(t *testing.T) {
 }
 
 func TestImageReadDiagnostics(t *testing.T) {
-	r := &imageBodyReader{Reader: io.MultiReader(strings.NewReader("1234"), iotest.ErrReader(io.ErrUnexpectedEOF))}
+	r := &attachmentBodyReader{Reader: io.MultiReader(strings.NewReader("1234"), iotest.ErrReader(io.ErrUnexpectedEOF))}
 	if _, err := io.ReadAll(r); !errors.Is(err, io.ErrUnexpectedEOF) || r.failure.Load() == nil || !errors.Is(*r.failure.Load(), io.ErrUnexpectedEOF) {
 		t.Fatal("lost image read failure")
 	}

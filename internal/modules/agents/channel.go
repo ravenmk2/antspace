@@ -76,7 +76,7 @@ func authorizeChannelSession(tx identity.Tx, r Repository, a *Definition, v *Ses
 	return requireSessionAgent(r, a, user)
 }
 
-func (s *Service) ChannelInput(tx identity.Tx, v *SessionRow, appID, inboxID uint64, body string, refs []agentcore.FileRef, uploadKeys []string) (uint64, []agentcore.CommitReceipt, error) {
+func (s *Service) ChannelInput(tx identity.Tx, v *SessionRow, appID, inboxID uint64, body string, fields []agentcore.ContextField, refs []agentcore.FileRef, uploadKeys []string) (uint64, []agentcore.CommitReceipt, error) {
 	r, e := RepositoryFor(tx)
 	if e != nil {
 		return 0, nil, e
@@ -115,7 +115,7 @@ func (s *Service) ChannelInput(tx identity.Tx, v *SessionRow, appID, inboxID uin
 		blocks = []agentcore.TextBlock{{Type: "text", Text: body}}
 	}
 	out := &Result{}
-	e = s.admitInput(st, out, rec, v, a, model, selection, v.RunAsUserID, "trigger", &agentcore.SourceRef{Kind: "dingtalk_app_message", ID: agentcore.ID(inboxID)}, uploads, InputCreate{Content: blocks, Files: refs, ExpectedHash: model.SelectionHash})
+	e = s.admitInput(st, out, rec, v, a, model, selection, v.RunAsUserID, "trigger", &agentcore.SourceRef{Kind: "dingtalk_app_message", ID: agentcore.ID(inboxID)}, uploads, InputCreate{inputContext: fields, Content: blocks, Files: refs, ExpectedHash: model.SelectionHash})
 	if e != nil {
 		return 0, nil, e
 	}
@@ -331,6 +331,9 @@ func (s *CloudService) PrepareChannelWorkspace(ctx context.Context, w ChannelUpl
 
 func (s *CloudService) ChannelWorkspace(ctx context.Context, w ChannelUpload, name string, src io.Reader) (agentcore.WorkspaceFile, error) {
 	var file agentcore.WorkspaceFile
+	if !validWorkspaceUploadName(name) {
+		return file, httpx.Invalid("file", "invalid_filename")
+	}
 	var claim *workspaceClaim
 	e := s.cloudBackground(ctx, func(tx identity.Tx, _ Repository, st StateRepository, cr CloudRepository) error {
 		claim = nil

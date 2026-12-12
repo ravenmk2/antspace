@@ -17,6 +17,7 @@ import (
 // StoredEvent separates public projection from request-compatible native facts.
 // Neither HTTP nor WS serializes this envelope directly.
 type StoredEvent struct {
+	InputContext       []agentcore.ContextField    `json:"input_context,omitempty"`
 	WorkspaceFiles     []agentcore.WorkspaceFile   `json:"workspace_files,omitempty"`
 	Public             json.RawMessage             `json:"public"`
 	Message            *modelcore.Message          `json:"model,omitempty"`

@@ -273,7 +273,7 @@ func (s *Service) ClaimRoot(ctx context.Context, request agentcore.ClaimRequest)
 				message.Images = append(message.Images, sourceImagePart(file, ref.SourceSHA256, ""))
 			}
 		}
-		facts := &StoredEvent{Message: &message, WorkspaceFiles: view.WorkspaceFiles}
+		facts := &StoredEvent{Message: &message, WorkspaceFiles: view.WorkspaceFiles, InputContext: view.inputContext}
 		if input.InputKind == "continue" {
 			// Persist the retry control without adding a task or an empty wire
 			// message. The existing session surface remains the model's input.

@@ -65,6 +65,11 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	const signedTarget = "/media/a%2Fb%2b.file?b=2&Signature=a%2Bb%2f%3D&b=1&part=+"
 	var downloads atomic.Int32
 	cdn := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.RequestURI == "/report" {
+			w.Header().Set("Content-Type", "application/pdf")
+			_, _ = io.WriteString(w, "%PDF-1.7")
+			return
+		}
 		if r.TLS == nil || r.RequestURI != signedTarget || r.Header.Get("x-acs-dingtalk-access-token") != "" {
 			t.Error("signed HTTPS request changed or included API credentials")
 		}
@@ -113,6 +118,10 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 			_, _ = io.WriteString(w, `{"code":"invalidParameter.robotCode.downloadCode"}`)
 			return
 		}
+		if args["downloadCode"] == "report-code" {
+			_ = json.NewEncoder(w).Encode(map[string]string{"downloadUrl": cdn.URL + "/report"})
+			return
+		}
 		if args["downloadCode"] != "media-code" {
 			t.Error("unexpected download code")
 		}
@@ -145,6 +154,13 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	emit := func(key, body string) {
 		t.Helper()
 		payload := map[string]any{"msgId": key, "msgtype": "text", "robotCode": "robot", "chatbotCorpId": "corp", "senderCorpId": "corp", "senderStaffId": "employee", "conversationId": conversation, "conversationType": chat, "conversationTitle": "测试群", "text": map[string]string{"content": body}}
+		payload["senderNick"] = "张三"
+		payload["createAt"] = 1708327204136
+		if body == "<file>" {
+			delete(payload, "text")
+			payload["msgtype"] = "file"
+			payload["content"] = map[string]string{"downloadCode": "report-code", "fileName": "报告.pdf"}
+		}
 		if body == "<image>" {
 			payload["msgtype"] = "picture"
 			payload["content"] = map[string]string{"downloadCode": "media-code"}
@@ -312,7 +328,21 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	if e != nil || !claim.Claimed {
 		t.Fatal("claim", e, claim)
 	}
-	progress := runtimeAttempt(t, f, claim.Execution, 1, modelcore.Message{Role: "assistant", Content: "正在检查", Reasoning: "hidden"})
+	prepared, err := f.Agents.PrepareStep(ctx, claim.Execution, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for i, msg := range prepared.Request.Messages {
+		if msg.Role == "user" && msg.Content == question && i > 0 {
+			prior := prepared.Request.Messages[i-1]
+			found = prior.Role == "user" && strings.Contains(prior.Content, `Sender name: "张三"`) && strings.Contains(prior.Content, `Group name: "测试群"`) && strings.Contains(prior.Content, `Channel: "DingTalk"`)
+		}
+	}
+	if !found {
+		t.Fatal("missing channel context before unmodified user message")
+	}
+	progress := runtimePreparedAttempt(t, f, claim.Execution, prepared, modelcore.Message{Role: "assistant", Content: "正在检查", Reasoning: "hidden"})
 	s.AgentCommitted(progress.Receipt)
 	expectNotice("正在检查")
 	// The committed step was delivered before the root ended. A quiet run sleeps until its audit deadline.
@@ -536,6 +566,33 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 		t.Fatal("image attachment", downloads.Load(), e)
 	}
 
+	// A non-image goes to the session directory even in attachment mode.
+	emit("direct-file", "<file>")
+	for {
+		if err := cloud.ProcessPending(ctx, 50); err != nil {
+			t.Fatal(err)
+		}
+		var fileReady bool
+		err := f.Store.db.GetContext(ctx, &fileReady, `SELECT EXISTS(
+ SELECT 1 FROM dingtalk_app_inbox i JOIN dingtalk_app_inbox_attachment p ON p.inbox_id=i.id
+ JOIN agent_input x ON x.id=i.agent_input_id JOIN agent_event e ON e.session_id=x.session_id AND e.seq=x.accepted_seq
+ WHERE i.msg_id='direct-file' AND p.status='ready' AND p.download_code_ciphertext IS NULL
+ AND p.workspace_operation_id IS NOT NULL AND p.agent_attachment_id IS NULL
+ AND e.payload->>'$.public.input.workspace_files[0].filename'='报告.pdf'
+ AND e.payload->>'$.input_context[1].value'='direct'
+ AND JSON_EXTRACT(e.payload,'$.public.input.input_context') IS NULL)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fileReady {
+			break
+		}
+		var failure string
+		if err := f.Store.db.GetContext(ctx, &failure, "SELECT COALESCE(error_code,'') FROM dingtalk_app_inbox WHERE msg_id='direct-file'"); err != nil || failure != "" {
+			t.Fatal("workspace file", failure, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	var providerID, previousID string
 	if e = f.Store.db.QueryRowContext(ctx, "SELECT provider_id,id FROM model_definition WHERE model_id='agent-test' LIMIT 1").Scan(&providerID, &previousID); e != nil {
 		t.Fatal(e)
