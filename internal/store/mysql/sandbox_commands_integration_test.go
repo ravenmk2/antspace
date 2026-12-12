@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,7 +34,7 @@ type commandMemoryProvider struct {
 
 func (p *commandMemoryProvider) Exec(ctx context.Context, ref sb.ResourceRef, spec sb.ExecSpec, callbacks sb.ExecCallbacks) (sb.ExecResult, error) {
 	p.launches++
-	if spec.Timeout != 0 {
+	if spec.Timeout != 0 && len(spec.Env) == 0 {
 		return sb.ExecResult{}, fmt.Errorf("unexpected command runtime limit %s", spec.Timeout)
 	}
 	if p.unknownNext {
@@ -49,6 +50,21 @@ func (p *commandMemoryProvider) Exec(ctx context.Context, ref sb.ResourceRef, sp
 	}
 	if p.afterStarted != nil {
 		p.afterStarted(h)
+	}
+	if len(spec.Env) > 0 {
+		if spec.Background || spec.Timeout <= 0 || spec.Env["REPO_TOKEN"] != "fixture-credential" || spec.Command != "repo-cli list" {
+			return sb.ExecResult{}, fmt.Errorf("invalid credential command")
+		}
+		if callbacks.Output != nil {
+			for _, frame := range []string{"token: fixture-", "credential\nready"} {
+				if err := callbacks.Output(ctx, sb.Output{Stream: "stdout", Text: frame}); err != nil {
+					return sb.ExecResult{}, err
+				}
+			}
+		}
+		result := sb.ExecResult{Handle: &h, ExitCode: new(int32)}
+		p.executions[h.ID] = result
+		return result, nil
 	}
 	result := sb.ExecResult{Handle: &h, Running: true}
 	p.executions[h.ID] = result
@@ -202,7 +218,8 @@ func sandboxCommandsIntegration(t *testing.T, f *agentIntegrationFixture) {
 	commandAssertHeld(t, f, executionID, false)
 	// Stop can win the race with a foreground command's result. Its immutable
 	// unknown result must be reconciled before releasing the root lease.
-	stoppedCall := commandDeclare(t, f, x, 6, "exec", string(args))
+	credentialCommandIntegration(t, f, x, svc, remote)
+	stoppedCall := commandDeclare(t, f, x, 9, "exec", string(args))
 	stopped, e := svc.ExecuteCommand(ctx, x.Ref, uint64(stoppedCall.ID), request)
 	if e != nil {
 		t.Fatal(e)
@@ -301,6 +318,59 @@ func sandboxCommandsIntegration(t *testing.T, f *agentIntegrationFixture) {
 	}
 }
 
+func credentialCommandIntegration(t *testing.T, f *agentIntegrationFixture, x core.ExecutionContext, svc *a.CloudService, remote *commandMemoryProvider) {
+	t.Helper()
+	svc.CredentialCipher = f.Models.Cipher
+	db, ctx := f.Store.db, f.Context
+	res, err := db.ExecContext(ctx, "INSERT INTO credential(scope_kind,scope_id,code,name,kind,ciphertext,created_by_user_id,created_at,updated_at) VALUES('user',?,'repo','Test','secret','',?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))", x.Principal.ID, x.Principal.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := svc.CredentialCipher(fmt.Sprintf("credential/%d/secret/v1", id), `{"value":"fixture-credential"}`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(ctx, "UPDATE credential SET ciphertext=? WHERE id=?", sealed, id); err != nil {
+		t.Fatal(err)
+	}
+	request := a.CommandRequest{Description: "Read repositories", Command: "repo-cli list", Output: "redacted", Credentials: []a.CommandCredential{{Code: "repo", Env: map[string]string{"REPO_TOKEN": "value"}}}}
+	args, _ := json.Marshal(request)
+	call := commandDeclare(t, f, x, 6, "exec_cred", string(args))
+	before := remote.launches
+	result, err := svc.ExecuteCredentialCommand(ctx, x.Ref, uint64(call.ID), request)
+	if err != nil || result.Execution.State != "completed" || result.Execution.Stdout != "token: [REDACTED]\nready" || remote.launches != before+1 {
+		t.Fatal("credential dispatch or redaction failed", err)
+	}
+	commandComplete(t, f, x, call, result)
+	commandAssertHeld(t, f, result.Execution.ExecutionID, false)
+	var snapshot string
+	if err = db.GetContext(ctx, &snapshot, "SELECT authorization_snapshot FROM agent_tool_call WHERE id=?", call.ID); err != nil || strings.Contains(snapshot, "fixture-credential") || !strings.Contains(snapshot, "material_version") {
+		t.Fatal("invalid grant snapshot", err)
+	}
+	output := commandDeclare(t, f, x, 7, "task_output", fmt.Sprintf(`{"task_id":"%d"}`, result.Execution.ExecutionID))
+	_, err = svc.TaskOutput(ctx, x.Ref, uint64(output.ID), result.Execution.ExecutionID, "", 0)
+	modelsExpectCode(t, err, "COMMAND_OUTPUT_UNAVAILABLE")
+	if _, err = f.Agents.CompleteTool(ctx, x.Ref, core.ToolResult{Call: output, Observation: core.DispatchObservation{Status: "failed", Executed: new(false), Content: "no journal"}}); err != nil {
+		t.Fatal(err)
+	}
+	rotated := commandDeclare(t, f, x, 8, "exec_cred", string(args))
+	if _, err = db.ExecContext(ctx, "UPDATE credential SET material_version=material_version+1 WHERE id=?", id); err != nil {
+		t.Fatal(err)
+	}
+	result, err = svc.ExecuteCredentialCommand(ctx, x.Ref, uint64(rotated.ID), request)
+	modelsExpectCode(t, err, "CREDENTIAL_CHANGED")
+	if remote.launches != before+1 || result.Executed == nil || *result.Executed {
+		t.Fatal("rotated material reached command")
+	}
+	if _, err = f.Agents.CompleteTool(ctx, x.Ref, core.ToolResult{Call: rotated, Observation: core.DispatchObservation{Status: "failed", Executed: new(false), Content: "changed"}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func commandSetPolicies(t *testing.T, f *agentIntegrationFixture, agentID uint64, policy string) {
 	t.Helper()
 	current, e := f.Agents.GetToolBindings(f.Context, f.AdminToken, agentID)
@@ -308,7 +378,7 @@ func commandSetPolicies(t *testing.T, f *agentIntegrationFixture, agentID uint64
 		t.Fatal(e)
 	}
 	items := []a.ToolBindingWrite{}
-	for _, key := range []string{"exec", "task_list", "task_output", "task_kill"} {
+	for _, key := range []string{"exec", "exec_cred", "task_list", "task_output", "task_kill"} {
 		items = append(items, a.ToolBindingWrite{ToolKey: key, Policy: policy, Constraints: json.RawMessage(`{}`)})
 	}
 	if _, e = f.Agents.PutToolBindings(f.Context, f.AdminToken, agentID, current.Tag, a.ToolBindingsWrite{Items: items}); e != nil {

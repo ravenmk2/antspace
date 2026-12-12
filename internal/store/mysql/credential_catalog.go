@@ -15,6 +15,14 @@ func (t *identityTx) Entries(scope c.Scope) ([]c.Entry, error) {
 	err := t.tx.SelectContext(t.ctx, &rows, "SELECT "+entryColumns+" FROM credential WHERE scope_kind=? AND scope_id=? ORDER BY name,id", scope.Type, scope.Owner)
 	return rows, err
 }
+func (t *identityTx) CredentialByCode(scope c.Scope, code string) (*c.Entry, error) {
+	var e c.Entry
+	err := t.tx.GetContext(t.ctx, &e, "SELECT "+entryColumns+" FROM credential WHERE scope_kind=? AND scope_id=? AND code=? FOR UPDATE", scope.Type, scope.Owner, code)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &e, err
+}
 func (t *identityTx) Entry(id uint64) (*c.Entry, error) {
 	var e c.Entry
 	err := t.tx.GetContext(t.ctx, &e, "SELECT "+entryColumns+" FROM credential WHERE id=? FOR UPDATE", id)

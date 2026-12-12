@@ -32,7 +32,7 @@ export function SandboxExecutionResult({
   execution: SandboxExecution;
   verifiedStatus?: string;
   currentStatus?: boolean;
-  logPath?: string;
+  logPath?: string | null;
   diagnosticsInHeader?: boolean;
 }) {
   const [page, setPage] = useState<CommandLogPage>();
@@ -115,7 +115,9 @@ export function SandboxExecutionResult({
       )}
       {!page && execution.truncated && (
         <StatusNote label="输出已截断">
-          可使用 task_output 分段读取已保存的日志。
+          {logPath !== null
+            ? "可使用 task_output 分段读取已保存的日志。"
+            : "本次执行未保存原始日志。"}
         </StatusNote>
       )}
       {canRead && (

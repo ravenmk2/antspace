@@ -71,7 +71,7 @@ func newAgentApplication(dataDir string, installer *install.Service, accounts *i
 		return client.Open(ctx)
 	}
 	streams := opensandbox.NewFactory(filepath.Join(dataDir, "agents", "command-logs"))
-	sandboxes := &agents.CloudService{Host: service, Connection: installer.SandboxConnection, ControlKey: installer.SandboxControlKey, InstallationID: installer.SandboxInstallationID, Epoch: epoch, ReadSavedOutput: streams.ReadSavedOutput, Factory: streams, ProtectedTargets: func() ([]string, error) { return agentSandboxProtectedTargets(installer) }}
+	sandboxes := &agents.CloudService{Host: service, CredentialCipher: installer.CredentialSecret, Connection: installer.SandboxConnection, ControlKey: installer.SandboxControlKey, InstallationID: installer.SandboxInstallationID, Epoch: epoch, ReadSavedOutput: streams.ReadSavedOutput, Factory: streams, ProtectedTargets: func() ([]string, error) { return agentSandboxProtectedTargets(installer) }}
 	sandboxes.PrepareWorkspace = sandboxes.InitializeComputer
 	sandboxes.VerifyEnvironment = sandboxes.VerifyWorkspaceEnvironment
 	sandboxes.ExecutionReconciler = sandboxes.ReconcileExecutions

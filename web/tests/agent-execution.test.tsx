@@ -90,6 +90,29 @@ it("keeps long output literal, copyable and wrapped with truncation and unknown 
     "云电脑占用继续保留",
   );
 });
+it("never offers a log replay for a credential command", async () => {
+  const user = userEvent.setup();
+  render(
+    <SandboxExecutionResult
+      execution={{
+        ...execution,
+        background: false,
+        state: "completed",
+        exit_code: 0,
+        stdout: "",
+        truncated: true,
+      }}
+      logPath={null}
+    />,
+  );
+  expect(
+    screen.queryByRole("button", { name: "读取已保存日志" }),
+  ).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "输出已截断说明" }));
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(
+    "本次执行未保存原始日志。",
+  );
+});
 it("reports nonzero and missing exit codes instead of a successful completion", () => {
   const { rerender } = render(
     <SandboxExecutionResult

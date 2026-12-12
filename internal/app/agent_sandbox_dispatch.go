@@ -81,12 +81,16 @@ func (d *agentToolDispatcher) dispatchSandbox(ctx context.Context, execution age
 		}
 	default:
 		var result agents.CommandResult
-		if key == "exec" {
+		if key == "exec" || key == "exec_cred" {
 			var input agents.CommandRequest
 			if json.Unmarshal(args, &input) != nil {
 				return sandboxToolFailure(httpx.Invalid("arguments", "invalid_format")), nil
 			}
-			result, err = s.ExecuteCommand(ctx, execution.Ref, callID, input)
+			if key == "exec_cred" {
+				result, err = s.ExecuteCredentialCommand(ctx, execution.Ref, callID, input)
+			} else {
+				result, err = s.ExecuteCommand(ctx, execution.Ref, callID, input)
+			}
 		} else {
 			var input struct {
 				ID     uint64 `json:"task_id,string"`
@@ -146,7 +150,7 @@ func sandboxCommandObservation(key string, result agents.CommandResult) (agentco
 		return agentcore.DispatchObservation{}, err
 	}
 	status := "succeeded"
-	if key == "exec" && result.Reason == "" && result.Execution.ExitCode != nil && *result.Execution.ExitCode != 0 {
+	if (key == "exec" || key == "exec_cred") && result.Reason == "" && result.Execution.ExitCode != nil && *result.Execution.ExitCode != 0 {
 		result.Reason = "COMMAND_EXIT_NONZERO"
 	}
 	if result.Executed == nil {

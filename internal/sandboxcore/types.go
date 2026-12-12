@@ -104,6 +104,8 @@ type ExecutionHandle struct {
 }
 
 type ExecSpec struct {
+	// Env is transient, per-process input. Never persist it in execution specifications.
+	Env            map[string]string `json:"-"`
 	Command        string
 	Argv           []string
 	CWD            string

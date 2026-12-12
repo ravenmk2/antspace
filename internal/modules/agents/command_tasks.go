@@ -193,7 +193,7 @@ func (s *CloudService) TaskOutput(ctx context.Context, ref agentcore.ExecutionRe
 }
 
 // A session viewer may observe a task only through its committed tool result.
-func (s *CloudService) sessionCommand(ctx context.Context, raw string, sessionID, callID uint64, observe func(CloudRepository, *CloudExecutionRow, *Result) error) (*Result, error) {
+func (s *CloudService) sessionCommand(ctx context.Context, raw string, sessionID, callID uint64, readOutput bool, observe func(CloudRepository, *CloudExecutionRow, *Result) error) (*Result, error) {
 	return s.Host.observationAccess(ctx, raw, func(tx identity.Tx, _ Repository, auth *identity.Auth, out *Result) error {
 		st, err := StateFor(tx)
 		if err != nil {
@@ -206,7 +206,7 @@ func (s *CloudService) sessionCommand(ctx context.Context, raw string, sessionID
 		if err != nil {
 			return err
 		}
-		if call == nil || call.SessionID != sessionID || call.ResultEventSeq == nil {
+		if call == nil || call.SessionID != sessionID || call.ResultEventSeq == nil || readOutput && call.ToolKey == "exec_cred" {
 			return missing()
 		}
 		event, err := st.EventAt(sessionID, *call.ResultEventSeq)
@@ -245,7 +245,7 @@ func (s *CloudService) sessionCommand(ctx context.Context, raw string, sessionID
 }
 
 func (s *CloudService) SessionTaskStatus(ctx context.Context, raw string, sessionID, callID uint64) (*Result, error) {
-	return s.sessionCommand(ctx, raw, sessionID, callID, func(_ CloudRepository, row *CloudExecutionRow, out *Result) error {
+	return s.sessionCommand(ctx, raw, sessionID, callID, false, func(_ CloudRepository, row *CloudExecutionRow, out *Result) error {
 		meta, err := metadataFromCommand(row)
 		if err != nil {
 			return err
@@ -261,7 +261,7 @@ func (s *CloudService) SessionTaskOutput(ctx context.Context, raw string, sessio
 		return nil, httpx.Invalid("cursor", "invalid")
 	}
 	var handle sandboxcore.ExecutionHandle
-	result, err := s.sessionCommand(ctx, raw, sessionID, callID, func(repo CloudRepository, row *CloudExecutionRow, _ *Result) error {
+	result, err := s.sessionCommand(ctx, raw, sessionID, callID, true, func(repo CloudRepository, row *CloudExecutionRow, _ *Result) error {
 		if row.RemoteExecutionID == nil {
 			return missing()
 		}

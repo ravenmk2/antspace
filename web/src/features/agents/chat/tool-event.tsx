@@ -41,6 +41,7 @@ export const builtinToolNames: Record<string, string> = {
   glob: "查找文件",
   grep: "检索文件内容",
   exec: "执行命令",
+  exec_cred: "凭据执行",
   task_list: "列出命令任务",
   task_output: "读取进程输出",
   task_kill: "停止命令任务",
@@ -301,6 +302,7 @@ export function ToolEvent({
               {typeof hint === "string" ? hint : label}
               {typeof hint === "string" &&
               (name === "exec" ||
+                name === "exec_cred" ||
                 rejected ||
                 running ||
                 (attention && !onIssue))
@@ -449,7 +451,11 @@ export function ToolEvent({
               <SandboxExecutionResult
                 execution={execution}
                 currentStatus={Boolean(taskStatus)}
-                logPath={`/sessions/${sessionId}/tool-calls/${id}/output`}
+                logPath={
+                  name === "exec_cred"
+                    ? null
+                    : `/sessions/${sessionId}/tool-calls/${id}/output`
+                }
                 verifiedStatus={verifiedStatus}
                 diagnosticsInHeader={Boolean(onIssue)}
               />
@@ -539,21 +545,23 @@ export function ToolEvent({
                   )}
               </>
             )}
-            {!result && name === "exec" && typeof args.command === "string" && (
-              <div>
-                <p>
-                  工作目录 ·{" "}
-                  {typeof args.workdir === "string"
-                    ? args.workdir
-                    : "会话工作目录"}
-                </p>
-                <ToolCode
-                  source={args.command}
-                  title="待执行命令"
-                  language="bash"
-                />
-              </div>
-            )}
+            {!result &&
+              (name === "exec" || name === "exec_cred") &&
+              typeof args.command === "string" && (
+                <div>
+                  <p>
+                    工作目录 ·{" "}
+                    {typeof args.workdir === "string"
+                      ? args.workdir
+                      : "会话工作目录"}
+                  </p>
+                  <ToolCode
+                    source={args.command}
+                    title="待执行命令"
+                    language="bash"
+                  />
+                </div>
+              )}
           </div>
         )}
       </ChatDisclosure>

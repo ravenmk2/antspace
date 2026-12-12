@@ -117,6 +117,7 @@ export function ActivityIcon({
         write: "write",
         edit: "write",
         exec: "exec",
+        exec_cred: "exec",
         task_list: "exec",
         task_output: "exec",
         task_kill: "exec",

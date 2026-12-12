@@ -145,6 +145,11 @@ func commandRequest(s sandboxcore.ExecSpec) (sdk.RunCommandRequest, error) {
 	if (s.Command == "") == (len(s.Argv) == 0) || len(s.Command) > 64<<10 || len(s.Argv) > 128 || s.Timeout < 0 || s.Timeout > 24*time.Hour || s.MaxOutputBytes < 1 || s.MaxOutputBytes > 1<<20 || len(s.CWD) > 4096 || !strings.HasPrefix(s.CWD, "/") || path.Clean(s.CWD) != s.CWD || strings.ContainsRune(s.CWD, 0) || strings.ContainsRune(s.Command, 0) {
 		return sdk.RunCommandRequest{}, invalid
 	}
+	for name, value := range s.Env {
+		if name == "" || strings.ContainsAny(name, "=\x00") || strings.ContainsRune(value, 0) || !utf8.ValidString(name) || !utf8.ValidString(value) {
+			return sdk.RunCommandRequest{}, invalid
+		}
+	}
 	total := 0
 	for _, arg := range s.Argv {
 		total += len(arg)
@@ -166,7 +171,7 @@ func commandRequest(s sandboxcore.ExecSpec) (sdk.RunCommandRequest, error) {
 		u, g := int32(*s.UID), int32(*s.GID)
 		uid, gid = &u, &g
 	}
-	return sdk.RunCommandRequest{Command: s.Command, Argv: s.Argv, Cwd: s.CWD, UID: uid, GID: gid, Background: false, Timeout: s.Timeout.Milliseconds()}, nil
+	return sdk.RunCommandRequest{Command: s.Command, Argv: s.Argv, Envs: s.Env, Cwd: s.CWD, UID: uid, GID: gid, Background: false, Timeout: s.Timeout.Milliseconds()}, nil
 }
 
 func (p *Provider) InspectExecution(ctx context.Context, h sandboxcore.ExecutionHandle) (sandboxcore.ExecResult, error) {

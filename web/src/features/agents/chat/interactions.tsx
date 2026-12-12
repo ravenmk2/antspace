@@ -460,7 +460,18 @@ function InteractionEditor({
             <p className="whitespace-pre-wrap break-words text-sm leading-7">
               {interaction.action.summary}
             </p>
-            <details>
+            {interaction.action.tool_key === "exec_cred" && (
+              <p className="text-sm text-warning">
+                命令及其子进程可读取所选凭据。请确认程序和目标可信，参数中的密钥可能出现在进程列表中。HTTP
+                不加密凭据，请仅在受保护的链路上使用。
+                {interaction.action.arguments.output === "redacted"
+                  ? "输出会在脱敏后返回助手，仍可能包含敏感信息。"
+                  : "仅返回执行状态。"}
+              </p>
+            )}
+            <details
+              open={interaction.action.tool_key === "exec_cred" || undefined}
+            >
               <summary className="cursor-pointer text-xs text-muted">
                 查看本次工具与参数
               </summary>

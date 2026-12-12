@@ -232,7 +232,7 @@ func validateToolMetadata(tx identity.Tx, x executionRows, call *ToolCallRow, ra
 		return nil
 	}
 	switch call.ToolKey {
-	case "exec", "task_output", "task_kill":
+	case "exec", "exec_cred", "task_output", "task_kill":
 	default:
 		return integrity()
 	}
@@ -300,7 +300,7 @@ func verifyExecutionMetadata(repo CloudRepository, root *RunRow, call *ToolCallR
 	if binding == nil || binding.RootRunID != root.ID || binding.ComputerID == 0 || binding.ComputerID != meta.ComputerID || execution == nil || execution.RootRunID != root.ID || execution.RootRunID != binding.RootRunID || execution.CWD != meta.CWD || execution.IsBackground != meta.Background || call.RootRunID != root.ID {
 		return integrity()
 	}
-	if call.ToolKey == "exec" && (execution.ToolCallID != call.ID || execution.RunID != call.RunID) {
+	if (call.ToolKey == "exec" || call.ToolKey == "exec_cred") && (execution.ToolCallID != call.ID || execution.RunID != call.RunID) {
 		return integrity()
 	}
 	var recorded SandboxExecutionMetadata

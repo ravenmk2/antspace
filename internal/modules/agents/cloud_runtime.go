@@ -12,6 +12,7 @@ import (
 	"github.com/ravenmk2/antspace/internal/agentcore"
 	"github.com/ravenmk2/antspace/internal/diagnostic"
 	"github.com/ravenmk2/antspace/internal/modules/cloudcomputers"
+	"github.com/ravenmk2/antspace/internal/modules/credentials"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
 	"github.com/ravenmk2/antspace/internal/modules/sandboxes"
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
@@ -22,6 +23,7 @@ type SandboxCapabilities = cloudcomputers.Capabilities
 type DiagnosticCheck = cloudcomputers.DiagnosticCheck
 
 type CloudService struct {
+	CredentialCipher    credentials.Cipher
 	Host                *Service
 	Connection          func() (*SandboxConnection, error)
 	diagnosticMu        sync.Mutex

@@ -131,6 +131,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.scope .summary[data-sensitive] {
+  white-space: normal;
+}
 .scope .issue {
   color: var(--warning);
 }

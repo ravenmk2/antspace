@@ -312,7 +312,10 @@ function ToolBindingsForm({
                           <ChevronDown size={14} aria-hidden />
                           <span>{name}</span>
                         </button>
-                        <p className={styles.summary}>
+                        <p
+                          className={styles.summary}
+                          data-sensitive={key === "exec_cred" || undefined}
+                        >
                           {on && !tool?.availability.available && (
                             <span className={styles.issue}>当前不可用 · </span>
                           )}

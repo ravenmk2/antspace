@@ -219,6 +219,12 @@ func (s *Service) PrepareDispatch(ctx context.Context, ref agentcore.ExecutionRe
 				}
 			}
 		}
+		if blocked == "" && call.Spec.MCP == nil && call.Spec.Key == "exec_cred" {
+			resourceAuthorization, e = authorizeCredentialCommand(tx, x.Execution, call.Call.Arguments)
+			if e != nil {
+				return rejectAdmission(e)
+			}
+		}
 		if blocked != "" {
 			out, e = s.blockTool(st, x, row, blocked, blockedContent, now)
 			if e == nil {
@@ -247,6 +253,12 @@ func (s *Service) PrepareDispatch(ctx context.Context, ref agentcore.ExecutionRe
 			return nil
 		}
 		if action == "approval" {
+			if call.Spec.Key == "exec_cred" {
+				row.AuthorizationSnapshot, e = json.Marshal(map[string]any{"resource": resourceAuthorization})
+				if e != nil {
+					return e
+				}
+			}
 			approved, err := consumeApprovalResponse(st, x, row, call, now)
 			if err != nil {
 				return err
@@ -351,6 +363,15 @@ func (s *Service) openInteraction(st StateRepository, x executionRows, row *Tool
 		spec, _ = json.Marshal(q)
 	} else {
 		summary := []rune(call.Spec.Definition.Description)
+		if row.ToolKey == "exec_cred" {
+			var auth struct {
+				Resource commandGrant `json:"resource"`
+			}
+			if json.Unmarshal(row.AuthorizationSnapshot, &auth) != nil {
+				return 0, integrity()
+			}
+			summary = []rune(fmt.Sprintf("使用运行账号 #%d 的个人凭据执行命令\n云电脑 #%d · 工作目录 %s", auth.Resource.Owner, auth.Resource.Computer, auth.Resource.CWD))
+		}
 		if len(summary) > 1000 {
 			summary = summary[:1000]
 		}

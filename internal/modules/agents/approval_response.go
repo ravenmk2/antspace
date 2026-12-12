@@ -36,6 +36,9 @@ func consumeApprovalResponse(st StateRepository, x executionRows, row *ToolCallR
 	if old == nil || old.DispatchToken != nil || old.Executed == nil || *old.Executed || old.ResultEventSeq == nil || old.ToolKey != row.ToolKey || !bytes.Equal(old.ArgumentsHash, row.ArgumentsHash) {
 		return false, nil
 	}
+	if row.ToolKey == "exec_cred" && (!now.Before(q.WaitDeadlineAt) || !semanticSame(old.AuthorizationSnapshot, row.AuthorizationSnapshot)) {
+		return false, nil
+	}
 	var spec agentcore.ToolSpec
 	if json.Unmarshal(old.ToolDefinitionSnapshot, &spec) != nil {
 		return false, integrity()

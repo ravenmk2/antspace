@@ -26,6 +26,7 @@ func TestAgentBuiltinSchemasSupportControlAndRejectExtraArguments(t *testing.T) 
 		"load_artifacts":   `{"items":[{"artifact_id":"1"}]}`,
 		"list_artifacts":   `{}`,
 		"show_artifacts":   `{"artifact_ids":["1"]}`,
+		"exec_cred":        `{"description":"Inspect repository","command":"repo-cli list","credentials":[{"code":"gitlab","env":{"GITLAB_TOKEN":"value"}}]}`,
 		"exec":             `{"description":"Show working directory","command":"pwd"}`,
 		"task_list":        `{}`,
 		"task_output":      `{"task_id":"1"}`,

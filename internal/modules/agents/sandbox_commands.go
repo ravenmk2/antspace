@@ -21,10 +21,12 @@ import (
 const maxCommandWaitMS = 600_000
 
 type CommandRequest struct {
-	Description string `json:"description"`
-	Workdir     string `json:"workdir,omitempty"`
-	Command     string `json:"command"`
-	WaitMS      *int   `json:"wait_ms,omitempty"`
+	Credentials []CommandCredential `json:"credentials,omitempty"`
+	Output      string              `json:"output,omitempty"`
+	Description string              `json:"description"`
+	Workdir     string              `json:"workdir,omitempty"`
+	Command     string              `json:"command"`
+	WaitMS      *int                `json:"wait_ms,omitempty"`
 }
 
 type SandboxExecutionMetadata struct {
@@ -133,14 +135,14 @@ func currentCommandPermission(r Repository, st StateRepository, agentID uint64, 
 	return httpx.E(409, "TOOL_PERMISSION_REVOKED", "工具当前权限不允许派发")
 }
 
-func (s *CloudService) reserveCommand(ctx context.Context, ref agentcore.ExecutionRef, callID uint64, w CommandRequest) (commandClaim, error) {
+func (s *CloudService) reserveCommand(ctx context.Context, ref agentcore.ExecutionRef, callID uint64, key string, w CommandRequest) (commandClaim, error) {
 	var out commandClaim
 	e := s.cloudBackground(ctx, func(tx identity.Tx, r Repository, st StateRepository, repo CloudRepository) error {
 		x, e := s.Host.lockExecution(tx, r, st, ref, true)
 		if e != nil {
 			return e
 		}
-		call, e := commandTool(st, ref, callID, "exec")
+		call, e := commandTool(st, ref, callID, key)
 		if e != nil {
 			return e
 		}
@@ -204,6 +206,11 @@ func (s *CloudService) reserveCommand(ctx context.Context, ref agentcore.Executi
 			return httpx.E(409, "DEADLINE_EXCEEDED", "执行期限已到")
 		}
 		out.Spec = sandboxcore.ExecSpec{Command: w.Command, CWD: out.Access.CWD, Background: true, MaxOutputBytes: 32 << 10}
+		if key == "exec_cred" {
+			if e = credentialSpec(&out.Spec, w, deadline); e != nil {
+				return e
+			}
+		}
 		encoded, e := json.Marshal(out.Spec)
 		if e != nil {
 			return e
@@ -228,13 +235,27 @@ func (s *CloudService) reserveCommand(ctx context.Context, ref agentcore.Executi
 }
 
 func (s *CloudService) ExecuteCommand(ctx context.Context, ref agentcore.ExecutionRef, callID uint64, w CommandRequest) (CommandResult, error) {
+	if w.Credentials != nil || w.Output != "" {
+		return CommandResult{Executed: new(false)}, httpx.Invalid("credentials", "unsupported")
+	}
+	return s.executeCommand(ctx, ref, callID, "exec", w)
+}
+
+func (s *CloudService) ExecuteCredentialCommand(ctx context.Context, ref agentcore.ExecutionRef, callID uint64, w CommandRequest) (CommandResult, error) {
+	if err := credentialRequest(w); err != nil {
+		return CommandResult{Executed: new(false)}, err
+	}
+	return s.executeCommand(ctx, ref, callID, "exec_cred", w)
+}
+
+func (s *CloudService) executeCommand(ctx context.Context, ref agentcore.ExecutionRef, callID uint64, key string, w CommandRequest) (CommandResult, error) {
 	no := false
 	out := CommandResult{Executed: &no}
 	w, e := normalizeCommandRequest(w)
 	if e != nil {
 		return out, e
 	}
-	claim, e := s.reserveCommand(ctx, ref, callID, w)
+	claim, e := s.reserveCommand(ctx, ref, callID, key, w)
 	if e != nil {
 		return out, e
 	}
@@ -248,6 +269,7 @@ func (s *CloudService) ExecuteCommand(ctx context.Context, ref agentcore.Executi
 		}
 		return out, e
 	}
+	var env map[string]string
 	// A second short authorization transaction closes the preparation window.
 	// Once dispatching is durable, a crash never authorizes replay.
 	e = s.cloudBackground(ctx, func(tx identity.Tx, r Repository, st StateRepository, repo CloudRepository) error {
@@ -255,7 +277,7 @@ func (s *CloudService) ExecuteCommand(ctx context.Context, ref agentcore.Executi
 		if err != nil {
 			return err
 		}
-		call, err := commandTool(st, ref, callID, "exec")
+		call, err := commandTool(st, ref, callID, key)
 		if err != nil {
 			return err
 		}
@@ -283,6 +305,10 @@ func (s *CloudService) ExecuteCommand(ctx context.Context, ref agentcore.Executi
 		if computer == nil || computerCapabilities(computer).Execution != "supported" {
 			return httpx.E(409, "SANDBOX_EXECUTION_UNVERIFIED", "沙箱执行安全能力尚未验证")
 		}
+		if key == "exec_cred" {
+			env, err = s.credentialEnv(tx, x.Execution, call, w)
+			return err
+		}
 		return nil
 	})
 	if e != nil {
@@ -293,13 +319,20 @@ func (s *CloudService) ExecuteCommand(ctx context.Context, ref agentcore.Executi
 		}
 		return out, e
 	}
-	result, e := s.foundation().Dispatch(ctx, sandboxes.Execution{ID: claim.Row.ID, InstanceID: claim.Row.InstanceID, LeaseID: claim.Row.SandboxLeaseID, FenceVersion: claim.Row.FenceVersion}, claim.Spec, sandboxcore.ExecCallbacks{
+	callbacks := sandboxcore.ExecCallbacks{
 		Started: func(callbackCtx context.Context, handle sandboxcore.ExecutionHandle) error {
 			return s.recordCommandHandle(callbackCtx, claim, handle)
 		}, Finished: func(c context.Context, r sandboxcore.ExecResult, cause error) {
 			_ = s.settleCommand(c, claim.Row, claim.Access, claim.Metadata, r, cause, true)
 		},
-	})
+	}
+	var capture commandCapture
+	if w.Output == "redacted" {
+		callbacks.Output = capture.collect
+	}
+	spec := claim.Spec
+	spec.Env = env
+	result, e := s.foundation().Dispatch(ctx, sandboxes.Execution{ID: claim.Row.ID, InstanceID: claim.Row.InstanceID, LeaseID: claim.Row.SandboxLeaseID, FenceVersion: claim.Row.FenceVersion}, spec, callbacks)
 	out.Execution.Truncated = out.Execution.Truncated || result.OutputTruncated
 	out.Execution.State, out.Execution.ExitCode = commandProjection(result, e, true)
 	out.Reason = remoteSandboxError(e)
@@ -314,6 +347,17 @@ func (s *CloudService) ExecuteCommand(ctx context.Context, ref agentcore.Executi
 		out.Execution.ExitCode = nil
 		out.Reason = "SANDBOX_SETTLEMENT_FAILED"
 		return out, settle
+	}
+	if key == "exec_cred" {
+		if e != nil && result.Handle != nil {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			_ = s.reconcileCommand(cleanup, claim.Row, true)
+		}
+		if w.Output == "redacted" {
+			capture.filtered(&out.Execution, env)
+		}
+		return out, e
 	}
 	if e == nil && result.Handle != nil && result.Running && *w.WaitMS > 0 {
 		row := claim.Row
@@ -596,6 +640,15 @@ func (s *CloudService) commandAccess(ctx context.Context, ref agentcore.Executio
 		if row == nil || row.RootRunID != uint64(ref.RootRunID) {
 			return missing()
 		}
+		if key == "task_output" {
+			original, err := st.ToolCall(row.ToolCallID, false)
+			if err != nil {
+				return err
+			}
+			if original == nil || original.ToolKey != "exec" {
+				return httpx.E(409, "COMMAND_OUTPUT_UNAVAILABLE", "此命令未保留原始输出")
+			}
+		}
 		return nil
 	})
 	if e != nil {
@@ -730,7 +783,7 @@ func (s *CloudService) reconcileCommandTool(ctx context.Context, executionID uin
 		if err != nil || call == nil || call.ResultEventSeq == nil || call.Status != "outcome_unknown" || call.ReconciledOutcome != nil {
 			return err
 		}
-		if call.RunID != row.RunID || call.RootRunID != row.RootRunID || call.ToolKey != "exec" {
+		if call.RunID != row.RunID || call.RootRunID != row.RootRunID || (call.ToolKey != "exec" && call.ToolKey != "exec_cred") {
 			return integrity()
 		}
 		status := "cancelled"

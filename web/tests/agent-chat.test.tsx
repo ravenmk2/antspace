@@ -1625,6 +1625,48 @@ it("keeps answers across question pages and submits them together", async () => 
     }),
   );
 });
+it("shows credential scope and arguments before a one-time approval", async () => {
+  override = (url) =>
+    url === "/agents/interactions/40"
+      ? response({
+          id: "40",
+          kind: "approval",
+          status: "pending",
+          session_id: "10",
+          run_id: "20",
+          tool_call_id: "50",
+          expires_at: new Date(Date.now() + 60000).toISOString(),
+          version: "a1",
+          action: {
+            tool_key: "exec_cred",
+            summary: "凭据执行",
+            arguments: {
+              command: "repo-cli list",
+              credentials: [{ code: "repo", env: { REPO_TOKEN: "value" } }],
+              output: "redacted",
+            },
+            arguments_hash: "h",
+          },
+        })
+      : undefined;
+  mount(
+    <InteractionCard
+      id="40"
+      sessionId="10"
+      status="pending"
+      canAnswer
+      canApprove
+      archived={false}
+      onChanged={vi.fn()}
+    />,
+  );
+  expect(
+    await screen.findByText(/命令及其子进程可读取所选凭据/),
+  ).toHaveTextContent("脱敏");
+  expect(screen.getByText(/REPO_TOKEN/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "批准本次操作" })).toBeEnabled();
+});
+
 it("never presents an expired approval as executable", async () => {
   override = (url) =>
     url === "/agents/interactions/40"

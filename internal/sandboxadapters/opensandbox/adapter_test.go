@@ -256,6 +256,26 @@ func execSpec() sandboxcore.ExecSpec {
 
 const initFrame = "data: {\"type\":\"init\",\"text\":\"exec-1\"}\n\n"
 
+func TestCommandEnvironmentIsTransient(t *testing.T) {
+	spec := execSpec()
+	spec.Command, spec.Argv = `tool "${TOKEN}"`, nil
+	spec.Env = map[string]string{"TOKEN": "private-test-parameter\nquoted ' \" $"}
+	req, err := commandRequest(spec)
+	if err != nil || req.Command != spec.Command || req.Envs["TOKEN"] != spec.Env["TOKEN"] {
+		t.Fatal("command and environment must travel separately", err)
+	}
+	raw, err := json.Marshal(spec)
+	if err != nil || strings.Contains(string(raw), "private-test-parameter") {
+		t.Fatal("environment leaked to execution identity")
+	}
+	for _, env := range []map[string]string{{"A=B": "x"}, {"": "x"}, {"TOKEN": "bad\x00value"}} {
+		spec.Env = env
+		if _, err = commandRequest(spec); err == nil {
+			t.Fatal("invalid environment accepted")
+		}
+	}
+}
+
 func TestExecPersistsHandleBeforeOutputAndAuthenticatesBothPaths(t *testing.T) {
 	for _, proxy := range []bool{false, true} {
 		t.Run(fmt.Sprint(proxy), func(t *testing.T) {

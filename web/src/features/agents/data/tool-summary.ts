@@ -76,7 +76,7 @@ export function toolSummary(
     tool.call?.data.arguments ??
     draftArgumentStrings(tool.draft?.argumentsText ?? "");
   const hint =
-    (name === "exec" || name === "subagent") &&
+    (name === "exec" || name === "exec_cred" || name === "subagent") &&
     typeof args.description === "string"
       ? args.description
       : (name === "papi_call" || name === "papi_desc") &&
