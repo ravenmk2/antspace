@@ -337,7 +337,8 @@ func verifyJobs(t *testing.T, db *Store, service *jobs.Service, admin, member, o
 	cron := fmt.Sprintf("%d * * * *", (time.Now().UTC().Minute()+30)%60)
 	schedule := testData(admin.call(t, "POST", path+"/schedules", map[string]any{"code": "every-minute", "name": "每分钟", "cron": cron, "enabled": true, "inputs": map[string]any{}}, 200, nil))
 	admin.call(t, "POST", path+"/schedule-preview", map[string]string{"cron": cron}, 200, nil)
-	if _, err := db.db.Exec("UPDATE job_schedule SET next_fire_at=UTC_TIMESTAMP(3)-INTERVAL 1 SECOND WHERE id=?", schedule["id"]); err != nil {
+	// Recovery compares against the worker's clock, which can differ from the database host's.
+	if _, err := db.db.Exec("UPDATE job_schedule SET next_fire_at=? WHERE id=?", time.Now().UTC().Add(-time.Second), schedule["id"]); err != nil {
 		t.Fatal(err)
 	}
 	ctx2, cancel2 := context.WithCancel(context.Background())
