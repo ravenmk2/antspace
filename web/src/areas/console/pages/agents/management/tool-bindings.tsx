@@ -1,4 +1,4 @@
-import { ConfigActions } from "./section-actions";
+import { ConfigActions, SectionHeader } from "./section-actions";
 import { Fragment, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { request, type ApiResponse } from "@/api/client";
@@ -10,7 +10,7 @@ import {
   Textarea,
 } from "@/components/fields";
 import { Switch } from "@/components/ui/switch";
-import { ChevronDown, Search, Wrench } from "lucide-react";
+import { ChevronDown, Search } from "lucide-react";
 import styles from "./tools.module.css";
 import { AsyncBoundary, ErrorNotice } from "@/components/feedback";
 import { useApiQuery } from "@/hooks/use-api";
@@ -209,11 +209,7 @@ function ToolBindingsForm({
   }
   return (
     <section className={styles.scope} aria-label="内置工具">
-      <header className={styles.header}>
-        <div className={styles.heading}>
-          <Wrench aria-hidden />
-          <h2>内置工具</h2>
-        </div>
+      <SectionHeader title="内置工具">
         <label className={styles.search}>
           <Search size={16} aria-hidden />
           <StandaloneInput
@@ -223,7 +219,7 @@ function ToolBindingsForm({
             onChange={(e) => setSearch(e.target.value)}
           />
         </label>
-      </header>
+      </SectionHeader>
       <div className={styles.filters} aria-label="工具状态">
         {(
           [
@@ -445,22 +441,15 @@ function ToolBindingsForm({
         </AsyncBoundary>
       </div>
       <ConfigActions
+        onCancel={() => {
+          setDraft(baseline);
+          setRemembered({});
+          setError(undefined);
+        }}
         dirty={dirty}
         pending={save.pending}
         blocked={save.blocked}
-        showExit={false}
       >
-        <Button
-          variant="outline"
-          disabled={locked || !dirty}
-          onClick={() => {
-            setDraft(baseline);
-            setRemembered({});
-            setError(undefined);
-          }}
-        >
-          取消修改
-        </Button>
         <Button
           disabled={locked || !dirty || !catalog.isSuccess}
           pending={save.pending}

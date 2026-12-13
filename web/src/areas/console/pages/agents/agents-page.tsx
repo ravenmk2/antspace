@@ -21,7 +21,9 @@ import {
   ShieldCheck,
   MoreHorizontal,
   Trash2,
-  Pencil,
+  KeyRound,
+  Blocks,
+  Monitor,
   UserRound,
   Plug,
   LayoutDashboard,
@@ -55,12 +57,12 @@ import {
   ErrorNotice,
   Notice,
 } from "@/components/feedback";
-import { PageHeader, Panel } from "@/components/layout";
+import { PageHeader } from "@/components/layout";
 import { Pagination } from "@/components/pagination";
 import { SimpleTable } from "@/components/table";
 import { TableToolbar } from "@/components/table-toolbar";
 import { AgentDialog, AgentDialogCancel } from "./management/dialog";
-import { ConfigActions } from "./management/section-actions";
+import { ConfigActions, SectionHeader } from "./management/section-actions";
 import {
   useAgentListPosition,
   useAgentListReturn,
@@ -91,7 +93,6 @@ import {
   EnabledState,
   ResourceDescription,
   IdentityBadge,
-  ResourceSection,
   useListParams,
   useResourceSave,
   scopeLabel,
@@ -817,7 +818,7 @@ export function AgentDetailPage() {
   };
   const sections = [
     {
-      label: "助手",
+      label: "",
       items: [
         {
           value: "overview",
@@ -842,9 +843,9 @@ export function AgentDetailPage() {
       label: "能力配置",
       items: [
         { value: "tools", label: "内置工具", icon: Wrench },
-        { value: "papi", label: "平台 API 授权", icon: Plug },
+        { value: "papi", label: "平台 API 授权", icon: KeyRound },
         { value: "mcp", label: "MCP 服务", icon: Plug },
-        { value: "skills", label: "技能", icon: FileText },
+        { value: "skills", label: "技能", icon: Blocks },
       ],
     },
     {
@@ -865,19 +866,30 @@ export function AgentDetailPage() {
               {
                 value: "computer",
                 label: "云电脑池",
-                icon: SlidersHorizontal,
+                icon: Monitor,
               },
             ]
           : []),
       ],
     },
   ];
-  const currentSection = sections
-    .flatMap((group) => group.items)
-    .find((item) => item.value === tab);
+  const menuItems = sections.flatMap((group) => group.items);
+  const currentSection = menuItems.find((item) => item.value === tab);
+  const selectedLink = useRef<HTMLAnchorElement>(null);
+  useLayoutEffect(() => {
+    selectedLink.current?.scrollIntoView?.({ block: "nearest" });
+  }, [currentSection?.value]);
+  const customHeader = [
+    "overview",
+    "tools",
+    "models",
+    "skills",
+    "mcp",
+  ].includes(tab);
   return (
     <div className={`page page-wide ${styles.scope} ${styles.detail}`}>
       <PageHeader
+        actionsClassName="max-w-full"
         title={agent.data?.data.name ?? "助手配置"}
         description={
           <div>
@@ -976,15 +988,16 @@ export function AgentDetailPage() {
       >
         {agent.data && (
           <>
-            <div className="agent-settings-layout">
-              <nav aria-label="助手配置分区" className="agent-settings-nav">
+            <div className={styles.layout}>
+              <nav aria-label="助手配置分区" className={styles.nav}>
                 {sections.map((group) => (
                   <div key={group.label}>
-                    <p className="agent-settings-group">{group.label}</p>
+                    {group.label && <p>{group.label}</p>}
                     {group.items.map(({ value, label, icon: Icon }) => (
                       <Link
                         key={value}
-                        to={`?tab=${value}${editing && value !== "overview" ? "&view=edit" : ""}`}
+                        ref={tab === value ? selectedLink : undefined}
+                        to={`?tab=${value}`}
                         aria-current={tab === value ? "page" : undefined}
                       >
                         <Icon className="size-4 shrink-0" aria-hidden />
@@ -994,131 +1007,132 @@ export function AgentDetailPage() {
                   </div>
                 ))}
               </nav>
-              <div key={tab} className="agent-settings-content">
-                {currentSection &&
-                  tab !== "tools" &&
-                  tab !== "overview" &&
-                  (!editing || tab === "resources" || tab === "papi") && (
-                    <div className={styles.sectionTools}>
-                      <h2>{currentSection.label}</h2>
-                      <Button
-                        role="link"
-                        nativeButton={false}
-                        variant="outline"
-                        render={
-                          <Link
-                            to={
-                              editing ? `?tab=${tab}` : `?tab=${tab}&view=edit`
-                            }
-                          />
-                        }
-                      >
-                        <Pencil className="size-4" />
-                        {editing ? "退出编辑" : "编辑配置"}
-                      </Button>
-                    </div>
-                  )}
-                {tab === "overview" && (
-                  <AgentOverview agent={agent.data.data} />
+              <div className={styles.mobileNav}>
+                <StandaloneSelect
+                  aria-label="选择助手配置分区"
+                  className="w-full"
+                  value={currentSection?.value ?? ""}
+                  onValueChange={(value) => navigate(`?tab=${value}`)}
+                >
+                  {!currentSection && <option value="">选择分区</option>}
+                  {menuItems.map(({ value, label }) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </StandaloneSelect>
+              </div>
+              <div key={tab} className={styles.content}>
+                {currentSection && !customHeader && (
+                  <SectionHeader
+                    title={currentSection.label}
+                    editing={editing}
+                  />
                 )}
-                {tab === "prompt" &&
-                  (editing ? (
-                    <PromptEditor
-                      key={agentId}
-                      initial={agent.data}
-                      onSaved={refresh}
-                    />
-                  ) : (
-                    <AgentPromptRead agent={agent.data.data} />
-                  ))}
-                {tab === "basic" &&
-                  (editing ? (
-                    <AgentBasicEditor
-                      key={agentId}
-                      initial={agent.data}
-                      onSaved={async () => {
-                        await Promise.all([
-                          refresh(),
-                          cache.invalidateQueries({
-                            queryKey: ["agent-start-detail", false, agentId],
-                          }),
-                        ]);
-                      }}
-                    />
-                  ) : (
-                    <AgentBasicRead agent={agent.data.data} />
-                  ))}
-                {tab === "resources" &&
-                  agent.data.data.executor_kind === "robot" && (
-                    <RobotResources
+                <div className={customHeader ? styles.full : styles.body}>
+                  {tab === "overview" && (
+                    <AgentOverview agent={agent.data.data} />
+                  )}
+                  {tab === "prompt" &&
+                    (editing ? (
+                      <PromptEditor
+                        key={agentId}
+                        initial={agent.data}
+                        onSaved={refresh}
+                      />
+                    ) : (
+                      <AgentPromptRead agent={agent.data.data} />
+                    ))}
+                  {tab === "basic" &&
+                    (editing ? (
+                      <AgentBasicEditor
+                        key={agentId}
+                        initial={agent.data}
+                        onSaved={async () => {
+                          await Promise.all([
+                            refresh(),
+                            cache.invalidateQueries({
+                              queryKey: ["agent-start-detail", false, agentId],
+                            }),
+                          ]);
+                        }}
+                      />
+                    ) : (
+                      <AgentBasicRead agent={agent.data.data} />
+                    ))}
+                  {tab === "resources" &&
+                    agent.data.data.executor_kind === "robot" && (
+                      <RobotResources
+                        embedded
+                        key={agent.data.data.robot_user_id}
+                        robotId={agent.data.data.robot_user_id!}
+                        readOnly={!editing}
+                      />
+                    )}
+                  {tab === "computer" &&
+                    agent.data.data.executor_kind === "robot" && (
+                      <CloudSpecBindingEditor
+                        key={String(editing)}
+                        agent={agent.data}
+                        onSaved={refresh}
+                        readOnly={!editing}
+                      />
+                    )}
+                  {tab === "skills" && (
+                    <AgentSkillBindings
                       key={String(editing)}
-                      robotId={agent.data.data.robot_user_id!}
+                      agentId={agentId}
+                      onSaved={refresh}
                       readOnly={!editing}
                     />
                   )}
-                {tab === "computer" &&
-                  agent.data.data.executor_kind === "robot" && (
-                    <CloudSpecBindingEditor
+                  {tab === "models" && (
+                    <AgentModelBindings
                       key={String(editing)}
-                      agent={agent.data}
+                      agentId={agentId}
                       onSaved={refresh}
                       readOnly={!editing}
                     />
                   )}
-                {tab === "skills" && (
-                  <AgentSkillBindings
-                    key={String(editing)}
-                    agentId={agentId}
-                    onSaved={refresh}
-                    readOnly={!editing}
-                  />
-                )}
-                {tab === "models" && (
-                  <AgentModelBindings
-                    key={String(editing)}
-                    agentId={agentId}
-                    onSaved={refresh}
-                    readOnly={!editing}
-                  />
-                )}
-                {tab === "tools" && (
-                  <AgentToolBindings
-                    key={agentId}
-                    agentId={agentId}
-                    mode={agent.data.data.agent_type}
-                    onSaved={refresh}
-                  />
-                )}
-                {tab === "papi" && (
-                  <AgentPapiGrants
-                    key={`${agentId}:${editing}`}
-                    agentId={agentId}
-                    readOnly={!editing}
-                    onSaved={refresh}
-                  />
-                )}
-                {tab === "mcp" && (
-                  <AgentMCPBindings
-                    key={String(editing)}
-                    agentId={agentId}
-                    onSaved={refresh}
-                    readOnly={!editing}
-                  />
-                )}
-                {tab === "runtime" && (
-                  <AgentRuntimePolicy
-                    key={editing ? "edit" : agent.data.etag}
-                    initial={agent.data}
-                    onSaved={refresh}
-                    readOnly={!editing}
-                  />
-                )}
-                {(tab === "resources" || tab === "computer") &&
-                  agent.data.data.executor_kind !== "robot" && (
-                    <Notice>
-                      此助手由对话用户执行，使用该用户的权限和个人云电脑。
-                    </Notice>
+                  {tab === "tools" && (
+                    <AgentToolBindings
+                      key={agentId}
+                      agentId={agentId}
+                      mode={agent.data.data.agent_type}
+                      onSaved={refresh}
+                    />
                   )}
+                  {tab === "papi" && (
+                    <AgentPapiGrants
+                      key={agentId}
+                      agentId={agentId}
+                      readOnly={!editing}
+                      onSaved={refresh}
+                    />
+                  )}
+                  {tab === "mcp" && (
+                    <AgentMCPBindings
+                      key={String(editing)}
+                      agentId={agentId}
+                      onSaved={refresh}
+                      readOnly={!editing}
+                    />
+                  )}
+                  {tab === "runtime" && (
+                    <AgentRuntimePolicy
+                      key={editing ? "edit" : agent.data.etag}
+                      initial={agent.data}
+                      onSaved={refresh}
+                      readOnly={!editing}
+                    />
+                  )}
+                  {(tab === "resources" || tab === "computer") &&
+                    agent.data.data.executor_kind !== "robot" && (
+                      <Notice>
+                        此助手由对话用户执行，使用该用户的权限和个人云电脑。
+                      </Notice>
+                    )}
+                </div>
               </div>
             </div>
             {(params.get("action") === "enable" ||
@@ -1180,63 +1194,59 @@ export function AgentDetailPage() {
 }
 function AgentBasicRead({ agent }: { agent: AgentDefinition }) {
   return (
-    <Panel bodyClassName="p-6">
-      <dl className="agent-read-facts grid grid-cols-2 gap-6">
-        <div>
-          <dt>运行账号</dt>
-          <dd>
-            {agent.executor_kind === "robot"
-              ? `机器人 #${agent.robot_user_id}`
-              : "对话用户"}
-          </dd>
-        </div>
-        <div>
-          <dt>使用权限</dt>
-          <dd>
-            {agent.use_policy === "scope"
-              ? "归属范围内的成员"
-              : "指定账号或项目角色"}
-          </dd>
-        </div>
-        <div>
-          <dt>助手名称</dt>
-          <dd>{agent.name}</dd>
-        </div>
-        <div>
-          <dt>说明</dt>
+    <dl className={styles.facts}>
+      <div>
+        <dt>助手名称</dt>
+        <dd>{agent.name}</dd>
+      </div>
+      <div>
+        <dt>助手标识</dt>
+        <dd className="font-mono text-xs">{agent.code}</dd>
+      </div>
+      <div>
+        <dt>运行账号</dt>
+        <dd>
+          {agent.executor_kind === "robot"
+            ? `机器人 #${agent.robot_user_id}`
+            : "对话用户"}
+        </dd>
+      </div>
+      <div>
+        <dt>使用权限</dt>
+        <dd>
+          {agent.use_policy === "scope"
+            ? "归属范围内的成员"
+            : "指定账号或项目角色"}
+        </dd>
+      </div>
+      <div>
+        <dt>状态</dt>
+        <dd>
+          <EnabledState enabled={agent.enabled} />
+        </dd>
+      </div>
+      <div className="col-span-full">
+        <dt>说明</dt>
+        <dd className="whitespace-pre-wrap">
+          {agent.description || "尚未填写说明"}
+        </dd>
+      </div>
+      {agent.agent_type === "chat" && (
+        <div className="col-span-full">
+          <dt>欢迎语</dt>
           <dd className="whitespace-pre-wrap">
-            {agent.description || "尚未填写说明"}
+            {agent.greeting || "尚未配置欢迎语"}
           </dd>
         </div>
-        {agent.agent_type === "chat" && (
-          <div>
-            <dt>欢迎语</dt>
-            <dd className="whitespace-pre-wrap wrap-break-word">
-              {agent.greeting || "尚未配置欢迎语"}
-            </dd>
-          </div>
-        )}
-        <div>
-          <dt>状态</dt>
-          <dd>
-            <EnabledState enabled={agent.enabled} />
-          </dd>
-        </div>
-        <div>
-          <dt>助手标识</dt>
-          <dd className="font-mono text-xs">{agent.code}</dd>
-        </div>
-      </dl>
-    </Panel>
+      )}
+    </dl>
   );
 }
 function AgentPromptRead({ agent }: { agent: AgentDefinition }) {
   return (
-    <Panel bodyClassName="p-6">
-      <pre className="agent-prompt-read" aria-label="系统提示词内容">
-        {agent.system_prompt || "尚未配置系统提示词。"}
-      </pre>
-    </Panel>
+    <pre className={styles.prompt} aria-label="系统提示词内容">
+      {agent.system_prompt || "尚未配置系统提示词。"}
+    </pre>
   );
 }
 function AgentBasicEditor({
@@ -1283,132 +1293,135 @@ function AgentBasicEditor({
     >
       {save.recovery}
       <ErrorNotice error={errors.error} />
-      <fieldset disabled={save.pending || save.blocked} className="max-w-3xl">
-        <Panel bodyClassName="p-6">
-          <ResourceSection title="基本信息">
-            <Field label="助手名称" required error={errors.fields.name}>
-              <Input
-                name="name"
-                value={draft.name}
-                maxLength={100}
-                onChange={(event) =>
-                  setDraft({ ...draft, name: event.target.value })
-                }
-              />
-            </Field>
-            <Field label="说明" error={errors.fields.description}>
-              <Textarea
-                name="description"
-                value={draft.description}
-                maxLength={1000}
-                rows={4}
-                onChange={(event) =>
-                  setDraft({ ...draft, description: event.target.value })
-                }
-              />
-            </Field>
-            <Field label="谁可以使用">
-              <Select
-                value={draft.use_policy}
-                onValueChange={(value) =>
-                  setDraft({
-                    ...draft,
-                    use_policy: value === "scope" ? "scope" : "allowlist",
-                  })
-                }
+      <fieldset
+        disabled={save.pending || save.blocked}
+        className="min-w-0 max-w-3xl space-y-5"
+      >
+        <Field label="助手名称" required error={errors.fields.name}>
+          <Input
+            name="name"
+            value={draft.name}
+            maxLength={100}
+            onChange={(event) =>
+              setDraft({ ...draft, name: event.target.value })
+            }
+          />
+        </Field>
+        <Field label="说明" error={errors.fields.description}>
+          <Textarea
+            name="description"
+            value={draft.description}
+            maxLength={1000}
+            rows={4}
+            onChange={(event) =>
+              setDraft({ ...draft, description: event.target.value })
+            }
+          />
+        </Field>
+        <Field label="谁可以使用">
+          <Select
+            value={draft.use_policy}
+            onValueChange={(value) =>
+              setDraft({
+                ...draft,
+                use_policy: value === "scope" ? "scope" : "allowlist",
+              })
+            }
+          >
+            <option value="scope">归属范围内的成员</option>
+            <option value="allowlist">指定账号或项目角色</option>
+          </Select>
+        </Field>
+        {draft.use_policy === "allowlist" && (
+          <div className="space-y-2">
+            {draft.use_grants.map((grant, index) => (
+              <div
+                className="flex flex-wrap items-center gap-2 sm:flex-nowrap"
+                key={index}
               >
-                <option value="scope">归属范围内的成员</option>
-                <option value="allowlist">指定账号或项目角色</option>
-              </Select>
-            </Field>
-            {draft.use_policy === "allowlist" && (
-              <div className="space-y-2">
-                {draft.use_grants.map((grant, index) => (
-                  <div className="flex items-center gap-2" key={index}>
-                    <Select
-                      aria-label="授权对象类型"
-                      value={grant.kind}
-                      onValueChange={(value) =>
-                        setDraft({
-                          ...draft,
-                          use_grants: draft.use_grants.map((g, i) =>
-                            i === index
-                              ? { ...g, kind: value as typeof g.kind, id: "" }
-                              : g,
-                          ),
-                        })
-                      }
-                    >
-                      <option value="user">账号</option>
-                      {initial.data.scope_kind === "project" && (
-                        <option value="role">项目角色</option>
-                      )}
-                    </Select>
-                    <Input
-                      aria-label="授权对象 ID"
-                      placeholder="对象 ID"
-                      value={grant.id}
-                      onChange={(event) =>
-                        setDraft({
-                          ...draft,
-                          use_grants: draft.use_grants.map((g, i) =>
-                            i === index
-                              ? {
-                                  ...g,
-                                  id: event.target.value.replace(/\D/g, ""),
-                                }
-                              : g,
-                          ),
-                        })
-                      }
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() =>
-                        setDraft({
-                          ...draft,
-                          use_grants: draft.use_grants.filter(
-                            (_, i) => index !== i,
-                          ),
-                        })
-                      }
-                    >
-                      移除
-                    </Button>
-                  </div>
-                ))}
+                <Select
+                  aria-label="授权对象类型"
+                  value={grant.kind}
+                  onValueChange={(value) =>
+                    setDraft({
+                      ...draft,
+                      use_grants: draft.use_grants.map((g, i) =>
+                        i === index
+                          ? { ...g, kind: value as typeof g.kind, id: "" }
+                          : g,
+                      ),
+                    })
+                  }
+                >
+                  <option value="user">账号</option>
+                  {initial.data.scope_kind === "project" && (
+                    <option value="role">项目角色</option>
+                  )}
+                </Select>
+                <Input
+                  aria-label="授权对象 ID"
+                  placeholder="对象 ID"
+                  value={grant.id}
+                  onChange={(event) =>
+                    setDraft({
+                      ...draft,
+                      use_grants: draft.use_grants.map((g, i) =>
+                        i === index
+                          ? {
+                              ...g,
+                              id: event.target.value.replace(/\D/g, ""),
+                            }
+                          : g,
+                      ),
+                    })
+                  }
+                />
                 <Button
                   type="button"
                   variant="outline"
                   onClick={() =>
                     setDraft({
                       ...draft,
-                      use_grants: [
-                        ...draft.use_grants,
-                        {
-                          kind: "user",
-                          id: "",
-                        },
-                      ],
+                      use_grants: draft.use_grants.filter(
+                        (_, i) => index !== i,
+                      ),
                     })
                   }
                 >
-                  添加调用授权
+                  移除
                 </Button>
               </div>
-            )}
-            {draft.greeting !== undefined && (
-              <AgentGreetingField
-                value={draft.greeting}
-                error={errors.fields.greeting}
-                onChange={(greeting) => setDraft({ ...draft, greeting })}
-              />
-            )}
-          </ResourceSection>
-        </Panel>
+            ))}
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() =>
+                setDraft({
+                  ...draft,
+                  use_grants: [
+                    ...draft.use_grants,
+                    {
+                      kind: "user",
+                      id: "",
+                    },
+                  ],
+                })
+              }
+            >
+              添加调用授权
+            </Button>
+          </div>
+        )}
+        {draft.greeting !== undefined && (
+          <AgentGreetingField
+            value={draft.greeting}
+            error={errors.fields.greeting}
+            onChange={(greeting) => setDraft({ ...draft, greeting })}
+          />
+        )}
       </fieldset>
       <ConfigActions
+        onCancel={() => setDraft(JSON.parse(baseline) as typeof draft)}
         dirty={JSON.stringify(draft) !== baseline}
         pending={save.pending}
         blocked={save.blocked}
@@ -1419,13 +1432,6 @@ function AgentBasicEditor({
           disabled={save.blocked || JSON.stringify(draft) === baseline}
         >
           保存本分区
-        </Button>
-        <Button
-          variant="outline"
-          disabled={save.pending || save.blocked}
-          onClick={() => setDraft(JSON.parse(baseline) as typeof draft)}
-        >
-          取消修改
         </Button>
       </ConfigActions>
     </form>
@@ -1484,57 +1490,49 @@ function PromptEditor({
     complete: onSaved,
   });
   return (
-    <Panel bodyClassName="p-6">
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          void save.save({ system_prompt: text });
-        }}
-        className="space-y-5"
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save.save({ system_prompt: text });
+      }}
+      className="space-y-5"
+    >
+      {save.recovery}
+      <Field
+        label="系统提示"
+        hint="最多 128 KiB UTF-8。修改从下一轮实际开始时生效，已开始的轮次继续使用原配置。"
       >
-        {save.recovery}
-        <Field
-          label="系统提示"
-          hint="最多 128 KiB UTF-8。修改从下一轮实际开始时生效，已开始的轮次继续使用原配置。"
-        >
-          <Textarea
-            name="system_prompt"
-            rows={16}
-            className="agent-prompt-input font-mono text-sm leading-7"
-            value={text}
-            disabled={save.pending || save.blocked}
-            onChange={(event) => setText(event.target.value)}
-          />
-        </Field>
-        <p className="text-xs text-muted">
-          {new TextEncoder().encode(text).byteLength.toLocaleString()} / 131,072
-          字节
-        </p>
-        <ConfigActions
-          dirty={text !== baseline}
+        <Textarea
+          name="system_prompt"
+          rows={16}
+          className={styles.promptInput}
+          value={text}
+          disabled={save.pending || save.blocked}
+          onChange={(event) => setText(event.target.value)}
+        />
+      </Field>
+      <p className="text-xs text-muted">
+        {new TextEncoder().encode(text).byteLength.toLocaleString()} / 131,072
+        字节
+      </p>
+      <ConfigActions
+        onCancel={() => setText(baseline)}
+        dirty={text !== baseline}
+        pending={save.pending}
+        blocked={save.blocked}
+      >
+        <Button
+          type="submit"
           pending={save.pending}
-          blocked={save.blocked}
+          disabled={
+            save.blocked ||
+            text === baseline ||
+            new TextEncoder().encode(text).byteLength > 131072
+          }
         >
-          <Button
-            type="submit"
-            pending={save.pending}
-            disabled={
-              save.blocked ||
-              text === baseline ||
-              new TextEncoder().encode(text).byteLength > 131072
-            }
-          >
-            保存本分区
-          </Button>
-          <Button
-            variant="outline"
-            disabled={save.pending || save.blocked || text === baseline}
-            onClick={() => setText(baseline)}
-          >
-            取消修改
-          </Button>
-        </ConfigActions>
-      </form>
-    </Panel>
+          保存本分区
+        </Button>
+      </ConfigActions>
+    </form>
   );
 }

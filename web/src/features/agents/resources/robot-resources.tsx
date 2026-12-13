@@ -18,20 +18,33 @@ import type { ServiceConnection } from "@/types/integrations";
 export function RobotResources({
   robotId,
   readOnly = false,
+  embedded = false,
 }: {
   robotId: string;
   readOnly?: boolean;
+  embedded?: boolean;
 }) {
   const [section, setSection] = useState<"projects" | "teams" | "credentials">(
     "projects",
   );
   return (
     <div className="space-y-5">
-      <Notice>
-        机器人账号：{robotId}
-        。权限和凭据由使用该账号的助手共享，权限修改对后续执行生效。
-      </Notice>
-      <div className="flex gap-2">
+      {embedded ? (
+        <p className="text-[13px] text-muted">
+          机器人账号 #{robotId}{" "}
+          的权限和凭据由使用该账号的助手共享。权限修改对后续执行生效。
+        </p>
+      ) : (
+        <Notice>
+          机器人账号：{robotId}
+          。权限和凭据由使用该账号的助手共享，权限修改对后续执行生效。
+        </Notice>
+      )}
+      <div
+        className="agent-robot-sections flex flex-wrap gap-2"
+        role="group"
+        aria-label="机器人资源类别"
+      >
         {(
           [
             ["projects", "项目权限"],
@@ -41,7 +54,10 @@ export function RobotResources({
         ).map(([key, label]) => (
           <Button
             key={key}
-            variant={section === key ? "default" : "outline"}
+            aria-pressed={section === key}
+            variant={
+              embedded ? "ghost" : section === key ? "default" : "outline"
+            }
             onClick={() => setSection(key)}
           >
             {label}
@@ -54,6 +70,7 @@ export function RobotResources({
         <RobotMembership
           key={section}
           robotId={robotId}
+          embedded={embedded}
           kind={section}
           readOnly={readOnly}
         />
@@ -62,12 +79,14 @@ export function RobotResources({
   );
 }
 function RobotMembership({
+  embedded,
   robotId,
   kind,
   readOnly,
 }: {
   robotId: string;
   kind: ResourceKind;
+  embedded: boolean;
   readOnly: boolean;
 }) {
   const [q, setQ] = useState(""),
@@ -83,7 +102,10 @@ function RobotMembership({
     `${base}?${new URLSearchParams({ q, page: String(page), page_size: String(size) })}`,
   );
   return (
-    <Panel bodyClassName="p-5 space-y-4">
+    <Panel
+      variant={embedded ? "plain" : "outlined"}
+      bodyClassName={embedded ? "space-y-4" : "p-5 space-y-4"}
+    >
       <StandaloneInput
         className="max-w-sm"
         aria-label="搜索授权资源"
@@ -91,7 +113,7 @@ function RobotMembership({
         value={search.value}
         onChange={(e) => search.setValue(e.target.value)}
       />
-      <p className="text-sm text-muted">
+      <p className="text-[13px] text-muted">
         直接权限与真人成员使用同一规则。项目权限还可从关联团队继承，移除直接授权不一定撤销继承权限。
       </p>
       <AsyncBoundary
@@ -112,7 +134,7 @@ function RobotMembership({
         >
           {query.data?.data.items.map((item) => (
             <GrantRow
-              key={`${item.id}:${item.membership_version}`}
+              key={`${item.id}:${item.membership_version}:${readOnly}`}
               item={item}
               base={base}
               readOnly={readOnly}
@@ -241,7 +263,7 @@ function RobotCredentials({
     : undefined;
   return (
     <div className="space-y-4">
-      <div className="flex gap-3">
+      <div className="flex flex-wrap gap-3">
         <StandaloneSelect
           aria-label="凭据类别"
           value={kind}
@@ -254,6 +276,7 @@ function RobotCredentials({
           <option value="hosts">远程主机</option>
         </StandaloneSelect>
         <StandaloneSelect
+          className="w-64 max-w-full"
           aria-label="选择连接"
           value={selected}
           onValueChange={setSelected}
@@ -275,7 +298,7 @@ function RobotCredentials({
         {item && provider ? (
           <CredentialPanel
             readonly={readOnly}
-            key={`${kind}:${selected}`}
+            key={`${kind}:${selected}:${readOnly}`}
             provider={provider}
             base={`/admin/robots/${robotId}/${kind === "hosts" ? "remote-hosts" : `service-connections/${item.service_type}`}/${item.id}/credentials`}
           />

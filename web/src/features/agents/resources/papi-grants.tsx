@@ -23,7 +23,7 @@ import { useNavigationGuard } from "@/components/navigation-guard";
 import { Pagination } from "@/components/pagination";
 import { useApiQuery } from "@/hooks/use-api";
 import { agentAdminRoot, agentKeys } from "../data/agent-api";
-import { objectJSON, ResourceSection } from "./admin-shared";
+import { objectJSON } from "./admin-shared";
 
 interface PapiGrant {
   api_code: string;
@@ -41,19 +41,38 @@ interface ChangeGrant {
   constraints?: string;
 }
 
-export function AgentPapiGrants({
-  agentId,
-  readOnly,
-  onSaved,
-}: {
+interface GrantProps {
   agentId: string;
   readOnly: boolean;
   onSaved: () => Promise<void>;
+}
+
+const initialFilters = { search: "", granted: "", page: 1, size: 20 };
+type GrantFilters = typeof initialFilters;
+
+export function AgentPapiGrants(props: GrantProps) {
+  const [filters, setFilters] = useState(initialFilters);
+  return (
+    <GrantList
+      key={String(props.readOnly)}
+      {...props}
+      filters={filters}
+      setFilters={setFilters}
+    />
+  );
+}
+
+function GrantList({
+  agentId,
+  readOnly,
+  onSaved,
+  filters,
+  setFilters,
+}: GrantProps & {
+  filters: GrantFilters;
+  setFilters: (next: GrantFilters) => void;
 }) {
-  const [search, setSearch] = useState("");
-  const [granted, setGranted] = useState("");
-  const [page, setPage] = useState(1);
-  const [size, setSize] = useState(20);
+  const { search, granted, page, size } = filters;
   const [editor, setEditor] = useState<{
     code: string;
     text: string;
@@ -116,20 +135,20 @@ export function AgentPapiGrants({
   }
 
   return (
-    <ResourceSection
-      title="平台 API 授权"
-      description="为当前助手逐项授权。工具开关在「内置工具」中配置，授权变更在下一轮执行时生效。"
-    >
-      <div className="flex flex-wrap gap-2">
+    <section className="space-y-4">
+      <p className="text-[13px] text-muted">
+        授权变更在下一轮执行时生效。工具开关在「内置工具」中配置。
+      </p>
+      <div className="flex flex-wrap gap-3">
         <StandaloneInput
+          className="min-w-0 flex-[1_1_180px]"
           aria-label="搜索平台 API"
           placeholder="搜索操作代码或用途"
           maxLength={64}
           value={search}
           disabled={Boolean(editor) || save.isPending}
           onChange={(event) => {
-            setSearch(event.target.value);
-            setPage(1);
+            setFilters({ ...filters, search: event.target.value, page: 1 });
           }}
         />
         <StandaloneSelect
@@ -137,8 +156,7 @@ export function AgentPapiGrants({
           value={granted}
           disabled={Boolean(editor) || save.isPending}
           onValueChange={(value) => {
-            setGranted(value);
-            setPage(1);
+            setFilters({ ...filters, granted: value, page: 1 });
           }}
         >
           <option value="">全部授权状态</option>
@@ -171,30 +189,28 @@ export function AgentPapiGrants({
         <ul className="divide-y divide-border-subtle">
           {query.data?.data.map((item) => (
             <li key={item.api_code} className="space-y-3 py-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 space-y-1">
-                  <h3 className="font-medium">
-                    {item.title}{" "}
-                    <code className="break-all text-xs text-muted">
-                      {item.api_code}
-                    </code>
-                  </h3>
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="min-w-0 flex-[1_1_220px] space-y-1">
+                  <h3>{item.title}</h3>
+                  <code className="block break-all text-xs text-muted">
+                    {item.api_code}
+                  </code>
                   {item.summary && (
-                    <p className="text-sm text-muted">{item.summary}</p>
+                    <p className="text-[13px] text-muted">{item.summary}</p>
                   )}
-                  <div className="flex flex-wrap gap-2">
-                    <StatusBadge tone={item.granted ? "success" : "neutral"}>
-                      {item.granted ? "已授权" : "未授权"}
-                    </StatusBadge>
-                    {!item.available && (
-                      <StatusBadge tone="warning">操作已下架</StatusBadge>
-                    )}
-                    {item.effect && (
-                      <StatusBadge>
-                        {item.effect === "read" ? "只读" : "写入"}
-                      </StatusBadge>
-                    )}
-                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {item.effect && (
+                    <span className="text-xs text-muted">
+                      {item.effect === "read" ? "只读" : "写入"}
+                    </span>
+                  )}
+                  <StatusBadge tone={item.granted ? "success" : "neutral"}>
+                    {item.granted ? "已授权" : "未授权"}
+                  </StatusBadge>
+                  {!item.available && (
+                    <StatusBadge tone="warning">操作已下架</StatusBadge>
+                  )}
                 </div>
                 {!readOnly && (
                   <div className="flex flex-wrap gap-2">
@@ -310,11 +326,10 @@ export function AgentPapiGrants({
           total={query.data?.pagination?.total}
           pending={query.isFetching || save.isPending || Boolean(editor)}
           onChange={(next, count) => {
-            setPage(next);
-            setSize(count);
+            setFilters({ ...filters, page: next, size: count });
           }}
         />
       </AsyncBoundary>
-    </ResourceSection>
+    </section>
   );
 }

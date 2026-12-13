@@ -2021,81 +2021,6 @@
   .scope :global(.skill-file-source pre) {
     background: var(--surface);
   }
-  .scope :global(.agent-settings-layout) {
-    display: grid;
-    grid-template-columns: 196px minmax(0, 1fr);
-    align-items: start;
-    gap: 24px;
-  }
-  .scope :global(.agent-settings-nav) {
-    position: sticky;
-    top: 24px;
-    display: grid;
-    gap: 20px;
-    padding: 8px 16px 8px 0;
-    border-right: 1px solid var(--border-subtle);
-  }
-  .scope :global(.agent-settings-group) {
-    margin: 0 0 8px 12px;
-    color: var(--muted);
-    font-size: 11px;
-    font-weight: 600;
-  }
-  .scope :global(.agent-settings-nav a) {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 10px 12px;
-    border-radius: 8px;
-    color: var(--muted);
-    font-size: 13px;
-  }
-  .scope :global(.agent-settings-nav a:hover) {
-    background: var(--surface-subtle);
-    color: var(--text);
-  }
-  .scope :global(.agent-settings-nav a[aria-current="page"]) {
-    background: var(--accent-soft);
-    color: var(--accent);
-    font-weight: 600;
-  }
-  .scope :global(.agent-settings-nav a:focus-visible) {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .scope :global(.agent-settings-content) {
-    min-width: 0;
-  }
-  .scope :global(.agent-overview) {
-    display: grid;
-    gap: 20px;
-    align-items: start;
-  }
-  .scope :global(.agent-overview > *) {
-    min-width: 0;
-  }
-  .scope :global(.agent-prompt-input) {
-    height: clamp(300px, calc(100dvh - 500px), 640px);
-  }
-  @container (min-width: 1200px) {
-    .scope :global(.agent-overview) {
-      grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-    }
-    .scope :global(.agent-overview > :last-child) {
-      grid-column: 1 / -1;
-    }
-  }
-  .scope :global(.agent-settings-content .agent-config-editor) {
-    max-height: none;
-  }
-  .scope :global(.agent-settings-content .agent-config-scroll) {
-    overflow-y: visible;
-  }
-  .scope :global(.agent-settings-content .agent-config-actions) {
-    position: sticky;
-    bottom: 0;
-    padding-block: 16px;
-  }
   .scope :global(.agent-read-facts > div + div) {
     margin-top: 20px;
   }
@@ -2111,35 +2036,6 @@
     overflow-wrap: anywhere;
     line-height: 1.7;
   }
-  .scope :global(.agent-prompt-read) {
-    max-height: calc(100dvh - 410px);
-    min-height: 240px;
-    overflow: auto;
-    overscroll-behavior: contain;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    font-family: inherit;
-    font-size: 14px;
-    line-height: 1.9;
-  }
-  @container (max-width: 850px) {
-    .scope :global(.agent-settings-layout) {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .scope :global(.agent-settings-nav) {
-      position: static;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 16px;
-      padding: 0 0 16px;
-      border-right: 0;
-      border-bottom: 1px solid var(--border-subtle);
-    }
-    .scope :global(.agent-settings-nav > div) {
-      flex: 1 1 145px;
-    }
-  }
-
   /* Console surfaces share a content rhythm without constraining business layouts. */
   .scope :global(.page-header) {
     flex-wrap: wrap;

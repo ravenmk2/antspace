@@ -5,7 +5,7 @@ import type { ApiResponse } from "@/api/client";
 import { Button } from "@/components/button";
 import { Field, Select } from "@/components/fields";
 import { AsyncBoundary } from "@/components/feedback";
-import { Panel } from "@/components/layout";
+import styles from "./management.module.css";
 import { useApiQuery } from "@/hooks/use-api";
 import { PoolSettings } from "@/features/agents/cloud/spec-binding-editor";
 import { cloudComputerModeNames, type AgentDefinition } from "@/types/agents";
@@ -37,20 +37,20 @@ export function CloudSpecBindingEditor({
     <div className="space-y-6">
       {agent &&
         (readOnly ? (
-          <Panel title="助手云电脑池" bodyClassName="p-6">
-            <dl className="agent-read-facts">
+          <section className="border-b border-border-subtle pb-5">
+            <dl className={styles.facts}>
               <div>
                 <dt>分配模式</dt>
                 <dd>
                   {cloudComputerModeNames[agent.data.cloud_computer_mode]}
                 </dd>
-                {agent.data.cloud_computer_mode === "shared_pool" && (
-                  <>
-                    <dt>池容量</dt>
-                    <dd>{agent.data.pool_capacity} 台</dd>
-                  </>
-                )}
               </div>
+              {agent.data.cloud_computer_mode === "shared_pool" && (
+                <div>
+                  <dt>池容量</dt>
+                  <dd>{agent.data.pool_capacity} 台</dd>
+                </div>
+              )}
             </dl>
             <Link
               className="mt-4 inline-block text-sm text-primary"
@@ -58,9 +58,9 @@ export function CloudSpecBindingEditor({
             >
               查看云电脑
             </Link>
-          </Panel>
+          </section>
         ) : (
-          <PoolSettings initial={agent} onSaved={refresh} />
+          <PoolSettings embedded initial={agent} onSaved={refresh} />
         ))}
       <AsyncBoundary
         loading={query.isPending}
@@ -69,9 +69,10 @@ export function CloudSpecBindingEditor({
       >
         {query.data &&
           (readOnly ? (
-            <Panel title="云电脑创建规格" bodyClassName="p-6">
+            <section className="space-y-4">
+              <h3>云电脑创建规格</h3>
               <SpecSummary spec={query.data.data.spec} />
-            </Panel>
+            </section>
           ) : (
             <BindingForm
               key={path}
@@ -89,7 +90,7 @@ export function SpecSummary({ spec }: { spec: SandboxSpec | null }) {
   if (!spec) return <p>尚未选择沙箱规格</p>;
   const n = spec.network;
   return (
-    <dl className="agent-read-facts grid gap-4 sm:grid-cols-2">
+    <dl className={styles.facts}>
       {[
         ["规格", spec.name],
         ["版本", spec.config_version],
@@ -174,12 +175,14 @@ function BindingForm({
     },
   });
   return (
-    <Panel title="云电脑创建规格" bodyClassName="space-y-5 p-6">
+    <section className="space-y-5">
+      <h3>云电脑创建规格</h3>
       {save.recovery}
       <fieldset disabled={save.pending || save.blocked} className="space-y-4">
         <SpecPicker value={value} onChange={setValue} showSummary />
       </fieldset>
       <ConfigActions
+        onCancel={() => setValue(baseline)}
         dirty={dirty}
         pending={save.pending}
         blocked={save.blocked}
@@ -192,6 +195,6 @@ function BindingForm({
           保存规格选择
         </Button>
       </ConfigActions>
-    </Panel>
+    </section>
   );
 }

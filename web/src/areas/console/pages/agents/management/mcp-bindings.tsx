@@ -1,11 +1,11 @@
-import { ConfigActions } from "./section-actions";
+import { ConfigActions, SectionHeader } from "./section-actions";
 import { useState } from "react";
 import { Link } from "react-router";
 import type { ApiResponse } from "@/api/client";
 import { Button } from "@/components/button";
 import { Switch } from "@/components/ui/switch";
 import { AsyncBoundary, EmptyState } from "@/components/feedback";
-import { Panel } from "@/components/layout";
+import styles from "./management.module.css";
 import { useApiQuery } from "@/hooks/use-api";
 import type { BindingCollection } from "@/types/agents";
 import type { MCPServer } from "@/types/agent-resources";
@@ -83,126 +83,122 @@ function MCPBindingsForm({
   });
   const locked = save.pending || save.blocked;
   return (
-    <Panel bodyClassName="p-6">
-      <div className="space-y-5">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h2 className="font-semibold">
-              MCP 服务绑定{" "}
-              <span className="text-muted">{draft.length} / 32</span>
-            </h2>
-            <p className="mt-1 text-sm text-muted">
-              启用后授权整个 MCP
-              服务，包括后续新增的工具和资源。授权对象是此助手，服务使用自身配置的凭据。
-            </p>
-          </div>
+    <>
+      <SectionHeader
+        title="MCP 服务"
+        editing={!readOnly}
+        pending={save.pending}
+        count={draft.length}
+      >
+        {!readOnly && (
+          <Button
+            variant="outline"
+            disabled={locked || draft.length >= 32}
+            onClick={() => setPicking(true)}
+          >
+            添加服务
+          </Button>
+        )}
+      </SectionHeader>
+      <div className={styles.body}>
+        <div className={styles.stack}>
+          <p className={styles.hint}>
+            启用后授权整个 MCP
+            服务，包括后续新增的工具和资源。授权对象是此助手，服务使用自身配置的凭据。
+          </p>
+
+          {save.recovery}
+          {draft.length ? (
+            <div className="divide-y">
+              {draft.map((b, index) => (
+                <div
+                  key={b.mcp_server_id}
+                  className="flex flex-wrap items-center gap-3 py-4"
+                >
+                  <MCPServerLabel id={b.mcp_server_id} />
+                  {readOnly ? (
+                    <EnabledState enabled={b.enabled} />
+                  ) : (
+                    <>
+                      <Switch
+                        aria-label={"启用 MCP 服务 " + b.mcp_server_id}
+                        checked={b.enabled}
+                        disabled={locked}
+                        onCheckedChange={(enabled) =>
+                          setDraft(
+                            draft.map((v) => (v === b ? { ...v, enabled } : v)),
+                          )
+                        }
+                      />
+                      <Button
+                        variant="ghost"
+                        disabled={locked || index === 0}
+                        onClick={() => {
+                          const next = [...draft];
+                          [next[index - 1], next[index]] = [
+                            next[index],
+                            next[index - 1],
+                          ];
+                          setDraft(next);
+                        }}
+                      >
+                        上移
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        disabled={locked}
+                        onClick={() => setDraft(draft.filter((v) => v !== b))}
+                      >
+                        移除
+                      </Button>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <EmptyState compact title="尚未绑定 MCP 服务" />
+          )}
           {!readOnly && (
-            <Button
-              variant="outline"
-              disabled={locked || draft.length >= 32}
-              onClick={() => setPicking(true)}
+            <ConfigActions
+              onCancel={() => setDraft(baseline)}
+              dirty={dirty}
+              pending={save.pending}
+              blocked={save.blocked}
             >
-              添加服务
-            </Button>
+              <Button
+                disabled={locked || !dirty}
+                pending={save.pending}
+                onClick={() => void save.save({ items: draft })}
+              >
+                保存本分区
+              </Button>
+            </ConfigActions>
+          )}
+          {picking && (
+            <ResourcePicker<MCPServer>
+              title="选择 MCP 服务"
+              path={agentAdminRoot + "/mcp-servers"}
+              identify={(v) => v.id}
+              label={(v) => v.name}
+              description={(v) => v.config.url + (v.enabled ? "" : " · 已停用")}
+              disabled={(v) => draft.some((b) => b.mcp_server_id === v.id)}
+              onChoose={(v) => {
+                setDraft([
+                  ...draft,
+                  {
+                    mcp_server_id: v.id,
+                    enabled: true,
+                  },
+                ]);
+                setPicking(false);
+              }}
+              onClose={() => setPicking(false)}
+            />
           )}
         </div>
-        {save.recovery}
-        {draft.length ? (
-          <div className="divide-y rounded-lg border">
-            {draft.map((b, index) => (
-              <div
-                key={b.mcp_server_id}
-                className="flex items-center gap-4 p-4"
-              >
-                <MCPServerLabel id={b.mcp_server_id} />
-                {readOnly ? (
-                  <EnabledState enabled={b.enabled} />
-                ) : (
-                  <>
-                    <Switch
-                      aria-label={"启用 MCP 服务 " + b.mcp_server_id}
-                      checked={b.enabled}
-                      disabled={locked}
-                      onCheckedChange={(enabled) =>
-                        setDraft(
-                          draft.map((v) => (v === b ? { ...v, enabled } : v)),
-                        )
-                      }
-                    />
-                    <Button
-                      variant="ghost"
-                      disabled={locked || index === 0}
-                      onClick={() => {
-                        const next = [...draft];
-                        [next[index - 1], next[index]] = [
-                          next[index],
-                          next[index - 1],
-                        ];
-                        setDraft(next);
-                      }}
-                    >
-                      上移
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      disabled={locked}
-                      onClick={() => setDraft(draft.filter((v) => v !== b))}
-                    >
-                      移除
-                    </Button>
-                  </>
-                )}
-              </div>
-            ))}
-          </div>
-        ) : (
-          <EmptyState title="尚未绑定 MCP 服务" />
-        )}
-        {!readOnly && (
-          <ConfigActions
-            dirty={dirty}
-            pending={save.pending}
-            blocked={save.blocked}
-          >
-            <Button
-              disabled={locked || !dirty}
-              pending={save.pending}
-              onClick={() => void save.save({ items: draft })}
-            >
-              保存本分区
-            </Button>
-            <Button
-              variant="outline"
-              disabled={locked || !dirty}
-              onClick={() => setDraft(baseline)}
-            >
-              取消修改
-            </Button>
-          </ConfigActions>
-        )}
-        {picking && (
-          <ResourcePicker<MCPServer>
-            title="选择 MCP 服务"
-            path={agentAdminRoot + "/mcp-servers"}
-            identify={(v) => v.id}
-            label={(v) => v.name}
-            description={(v) => v.config.url + (v.enabled ? "" : " · 已停用")}
-            disabled={(v) => draft.some((b) => b.mcp_server_id === v.id)}
-            onChoose={(v) => {
-              setDraft([
-                ...draft,
-                {
-                  mcp_server_id: v.id,
-                  enabled: true,
-                },
-              ]);
-              setPicking(false);
-            }}
-            onClose={() => setPicking(false)}
-          />
-        )}
       </div>
-    </Panel>
+    </>
   );
 }
 function MCPServerLabel({ id }: { id: string }) {
@@ -211,7 +207,7 @@ function MCPServerLabel({ id }: { id: string }) {
     agentAdminRoot + "/mcp-servers/" + id,
   );
   return (
-    <div className="min-w-0 flex-1">
+    <div className="min-w-0 flex-[1_1_160px]">
       <Link
         to={"/admin/mcp-servers/" + id}
         className="text-sm font-medium hover:underline"

@@ -1,10 +1,10 @@
-import { ConfigActions } from "./section-actions";
+import { ConfigActions, SectionHeader } from "./section-actions";
 import { useState } from "react";
 import { Link } from "react-router";
 import type { ApiResponse } from "@/api/client";
 import { Button } from "@/components/button";
 import { AsyncBoundary, EmptyState, ErrorNotice } from "@/components/feedback";
-import { Panel } from "@/components/layout";
+
 import { Switch } from "@/components/ui/switch";
 import { useApiQuery } from "@/hooks/use-api";
 import type {
@@ -96,185 +96,187 @@ function SkillBindingsForm({
   });
   const locked = save.pending || save.blocked;
   return (
-    <Panel bodyClassName="p-6">
-      <div className="space-y-5">
-        <div className="flex items-start justify-between gap-6">
-          <div>
-            <h2 className="font-semibold">
-              固定版本技能{" "}
-              <span className="text-muted">{draft.length} / 32</span>
-            </h2>
-            <p className="mt-1 text-sm text-muted">
-              选择明确版本后供助手使用。新版发布不会自动替换，版本切换会等待旧轮次释放对应目录。
-            </p>
-          </div>
-          {!readOnly && (
-            <Button
-              variant="outline"
-              disabled={locked || draft.length >= 32}
-              onClick={() => setPicking(true)}
-            >
-              添加技能
-            </Button>
+    <>
+      <SectionHeader
+        title="技能"
+        editing={!readOnly}
+        pending={save.pending}
+        count={draft.length}
+      >
+        {!readOnly && (
+          <Button
+            variant="outline"
+            disabled={locked || draft.length >= 32}
+            onClick={() => setPicking(true)}
+          >
+            添加技能
+          </Button>
+        )}
+      </SectionHeader>
+      <div className={styles.body}>
+        <div className={styles.stack}>
+          <p className={styles.hint}>
+            选择明确版本后供助手使用。新版发布不会自动替换，版本切换会等待旧轮次释放对应目录。
+          </p>
+
+          {save.recovery}
+          {draft.length ? (
+            <div className="divide-y">
+              {draft.map((item) => (
+                <div
+                  key={item.skill_id}
+                  className="flex flex-wrap items-center gap-3 py-4"
+                >
+                  <SkillLabel item={item} />
+                  {readOnly ? (
+                    <EnabledState enabled={item.enabled} />
+                  ) : (
+                    <>
+                      <Switch
+                        checked={item.enabled}
+                        aria-label={`启用技能 ${item.skill_id}`}
+                        disabled={locked}
+                        onCheckedChange={(enabled) =>
+                          setDraft(
+                            draft.map((v) =>
+                              v.skill_id === item.skill_id
+                                ? { ...v, enabled }
+                                : v,
+                            ),
+                          )
+                        }
+                      />
+                      <Button
+                        variant="outline"
+                        disabled={locked}
+                        onClick={() => setVersionSkill(item.skill_id)}
+                      >
+                        选择版本
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        disabled={locked}
+                        onClick={() =>
+                          setDraft(
+                            draft.filter((v) => v.skill_id !== item.skill_id),
+                          )
+                        }
+                      >
+                        移除
+                      </Button>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <EmptyState
+              compact
+              title="尚未绑定技能"
+              description="绑定技能后，每轮执行会固定其内容并准备只读目录。"
+            />
           )}
-        </div>
-        {save.recovery}
-        {draft.length ? (
-          <div className="divide-y rounded-lg border">
-            {draft.map((item) => (
-              <div key={item.skill_id} className="flex items-center gap-5 p-4">
-                <SkillLabel item={item} />
-                {readOnly ? (
-                  <EnabledState enabled={item.enabled} />
-                ) : (
-                  <>
-                    <Switch
-                      checked={item.enabled}
-                      aria-label={`启用技能 ${item.skill_id}`}
-                      disabled={locked}
-                      onCheckedChange={(enabled) =>
-                        setDraft(
-                          draft.map((v) =>
-                            v.skill_id === item.skill_id
-                              ? { ...v, enabled }
-                              : v,
-                          ),
-                        )
-                      }
-                    />
+          {!readOnly && (
+            <ConfigActions
+              onCancel={() => setDraft(baseline)}
+              dirty={dirty}
+              pending={save.pending}
+              blocked={save.blocked}
+            >
+              <Button
+                pending={save.pending}
+                disabled={
+                  !dirty ||
+                  locked ||
+                  draft.some((item) => !item.skill_version_id)
+                }
+                onClick={() => void save.save({ items: draft })}
+              >
+                保存本分区
+              </Button>
+            </ConfigActions>
+          )}
+          {picking && (
+            <AgentDialog
+              wide
+              title={selectedSkill ? "选择固定版本" : "选择技能"}
+              bodyClassName={styles.pickerBody}
+              onClose={closePicker}
+              footer={
+                <>
+                  {selectedSkill && (
                     <Button
                       variant="outline"
-                      disabled={locked}
-                      onClick={() => setVersionSkill(item.skill_id)}
+                      onClick={() => setSelectedSkill(null)}
                     >
-                      选择版本
+                      返回技能列表
                     </Button>
-                    <Button
-                      variant="ghost"
-                      disabled={locked}
-                      onClick={() =>
-                        setDraft(
-                          draft.filter((v) => v.skill_id !== item.skill_id),
-                        )
-                      }
-                    >
-                      移除
-                    </Button>
-                  </>
-                )}
-              </div>
-            ))}
-          </div>
-        ) : (
-          <EmptyState
-            title="尚未绑定技能"
-            description="绑定技能后，每轮执行会固定其内容并准备只读目录。"
-          />
-        )}
-        {!readOnly && (
-          <ConfigActions
-            dirty={dirty}
-            pending={save.pending}
-            blocked={save.blocked}
-          >
-            <Button
-              pending={save.pending}
-              disabled={
-                !dirty || locked || draft.some((item) => !item.skill_version_id)
+                  )}
+                  <AgentDialogCancel>关闭</AgentDialogCancel>
+                </>
               }
-              onClick={() => void save.save({ items: draft })}
             >
-              保存本分区
-            </Button>
-            <Button
-              variant="outline"
-              disabled={locked}
-              onClick={() => setDraft(baseline)}
-            >
-              取消修改
-            </Button>
-          </ConfigActions>
-        )}
-        {picking && (
-          <AgentDialog
-            wide
-            title={selectedSkill ? "选择固定版本" : "选择技能"}
-            bodyClassName={styles.pickerBody}
-            onClose={closePicker}
-            footer={
-              <>
-                {selectedSkill && (
-                  <Button
-                    variant="outline"
-                    onClick={() => setSelectedSkill(null)}
-                  >
-                    返回技能列表
-                  </Button>
-                )}
-                <AgentDialogCancel>关闭</AgentDialogCancel>
-              </>
-            }
-          >
-            <div hidden={!!selectedSkill}>
-              <PickerResults<Skill>
-                title="选择技能"
-                path={`${agentAdminRoot}/skills?enabled=true`}
-                identify={(item) => item.id}
-                label={(item) => item.title || item.name}
-                description={(item) => item.description}
-                disabled={(item) =>
-                  draft.some((v) => v.skill_id === item.id) ||
-                  !item.latest_version_id
-                }
-                onChoose={setSelectedSkill}
-              />
-            </div>
-            {selectedSkill && (
-              <PickerResults<SkillVersionSummary>
-                title="选择固定版本"
-                searchable={false}
-                path={`${agentAdminRoot}/skills/${selectedSkill.id}/versions?state=ready`}
-                identify={(item) => item.id}
-                label={(item) => item.version_label}
-                description={(item) => item.change_note}
-                onChoose={(item) => {
-                  setDraft([
-                    ...draft,
-                    {
-                      skill_id: selectedSkill.id,
-                      skill_version_id: item.id,
-                      enabled: true,
-                    },
-                  ]);
-                  closePicker();
-                }}
-              />
-            )}
-          </AgentDialog>
-        )}
-        {versionSkill && (
-          <ResourcePicker<SkillVersionSummary>
-            title="选择固定版本"
-            path={`${agentAdminRoot}/skills/${versionSkill}/versions?state=ready`}
-            searchable={false}
-            identify={(item) => item.id}
-            label={(item) => item.version_label}
-            description={(item) => item.change_note}
-            onChoose={(item) => {
-              setDraft(
-                draft.map((v) =>
-                  v.skill_id === versionSkill
-                    ? { ...v, skill_version_id: item.id }
-                    : v,
-                ),
-              );
-              setVersionSkill(null);
-            }}
-            onClose={() => setVersionSkill(null)}
-          />
-        )}
+              <div hidden={!!selectedSkill}>
+                <PickerResults<Skill>
+                  title="选择技能"
+                  path={`${agentAdminRoot}/skills?enabled=true`}
+                  identify={(item) => item.id}
+                  label={(item) => item.title || item.name}
+                  description={(item) => item.description}
+                  disabled={(item) =>
+                    draft.some((v) => v.skill_id === item.id) ||
+                    !item.latest_version_id
+                  }
+                  onChoose={setSelectedSkill}
+                />
+              </div>
+              {selectedSkill && (
+                <PickerResults<SkillVersionSummary>
+                  title="选择固定版本"
+                  searchable={false}
+                  path={`${agentAdminRoot}/skills/${selectedSkill.id}/versions?state=ready`}
+                  identify={(item) => item.id}
+                  label={(item) => item.version_label}
+                  description={(item) => item.change_note}
+                  onChoose={(item) => {
+                    setDraft([
+                      ...draft,
+                      {
+                        skill_id: selectedSkill.id,
+                        skill_version_id: item.id,
+                        enabled: true,
+                      },
+                    ]);
+                    closePicker();
+                  }}
+                />
+              )}
+            </AgentDialog>
+          )}
+          {versionSkill && (
+            <ResourcePicker<SkillVersionSummary>
+              title="选择固定版本"
+              path={`${agentAdminRoot}/skills/${versionSkill}/versions?state=ready`}
+              searchable={false}
+              identify={(item) => item.id}
+              label={(item) => item.version_label}
+              description={(item) => item.change_note}
+              onChoose={(item) => {
+                setDraft(
+                  draft.map((v) =>
+                    v.skill_id === versionSkill
+                      ? { ...v, skill_version_id: item.id }
+                      : v,
+                  ),
+                );
+                setVersionSkill(null);
+              }}
+              onClose={() => setVersionSkill(null)}
+            />
+          )}
+        </div>
       </div>
-    </Panel>
+    </>
   );
 }
 
@@ -288,7 +290,7 @@ function SkillLabel({ item }: { item: SkillBindingWrite }) {
     `${agentAdminRoot}/skills/${item.skill_id}/versions/${item.skill_version_id}`,
   );
   return (
-    <div className="min-w-0 flex-1">
+    <div className="min-w-0 flex-[1_1_160px]">
       <Link
         className="font-medium text-primary"
         to={`/admin/skills/${item.skill_id}`}

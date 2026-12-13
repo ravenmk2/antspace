@@ -1,4 +1,4 @@
-import { ConfigActions } from "./section-actions";
+import { ConfigActions, SectionHeader } from "./section-actions";
 import { useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { request, type ApiResponse } from "@/api/client";
@@ -10,7 +10,7 @@ import {
   Notice,
   StatusBadge,
 } from "@/components/feedback";
-import { Panel } from "@/components/layout";
+import styles from "./management.module.css";
 import { useApiQuery } from "@/hooks/use-api";
 import type { ModelDefinition, ModelSummary } from "@/types/models";
 import type { ModelBindingWrite, ModelBindings } from "@/types/agents";
@@ -180,243 +180,317 @@ function ModelBindingsForm({
     }
   }
   return (
-    <Panel bodyClassName="p-6">
-      <div className="agent-config-editor">
-        <div className="flex items-start justify-between gap-5">
-          <div>
-            <h2 className="font-semibold">允许使用的模型</h2>
-            <p className="mt-1 text-sm text-muted">
-              会话开始前可在白名单中选择；首次有效输入后锁定模型，思考档位可在后续轮次调整。
-            </p>
+    <>
+      <SectionHeader
+        title="模型"
+        editing={!readOnly}
+        pending={save.pending}
+        count={draft.items.length}
+      >
+        {!readOnly && (
+          <Button
+            variant="outline"
+            disabled={locked || draft.items.length >= 32}
+            onClick={() => setPicking(true)}
+          >
+            添加模型
+          </Button>
+        )}
+      </SectionHeader>
+      <div className={styles.body}>
+        <div className={styles.stack}>
+          <p className={styles.hint}>
+            会话开始前可在白名单中选择；首次有效输入后锁定模型，思考档位可在后续轮次调整。
+          </p>
+
+          {save.recovery}
+          <ErrorNotice error={error} />
+          {!draft.items.length && (
+            <Notice>尚未绑定模型。助手启用前需要一个有效的默认模型。</Notice>
+          )}
+          <div className="min-w-0">
+            <fieldset disabled={locked} className="min-w-0 divide-y">
+              {draft.items.map((item, index) => {
+                const model = details[index].data?.data;
+                return (
+                  <section
+                    key={item.model_definition_id}
+                    className="space-y-4 py-4 first:pt-0"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div>
+                        <h3 className="break-words font-semibold">
+                          {model?.name ?? `模型 ${item.model_definition_id}`}
+                        </h3>
+                        {model?.model_id && model.model_id !== model.name && (
+                          <p className="mt-1 break-all text-xs text-muted">
+                            {model.model_id}
+                          </p>
+                        )}
+                      </div>
+                      {readOnly ? (
+                        draft.defaultModelId === item.model_definition_id && (
+                          <StatusBadge tone="info">默认模型</StatusBadge>
+                        )
+                      ) : (
+                        <div className="flex items-center gap-4">
+                          <label className="flex items-center gap-2 text-sm">
+                            <input
+                              type="radio"
+                              name="default_model"
+                              checked={
+                                draft.defaultModelId ===
+                                item.model_definition_id
+                              }
+                              onChange={() =>
+                                setDraft({
+                                  ...draft,
+                                  defaultModelId: item.model_definition_id,
+                                })
+                              }
+                            />
+                            默认模型
+                          </label>
+                          <Button
+                            variant="ghost"
+                            onClick={() =>
+                              setDraft((current) => ({
+                                items: current.items.filter(
+                                  (_, i) => i !== index,
+                                ),
+                                defaultModelId:
+                                  current.defaultModelId ===
+                                  item.model_definition_id
+                                    ? (current.items.find((_, i) => i !== index)
+                                        ?.model_definition_id ?? "")
+                                    : current.defaultModelId,
+                              }))
+                            }
+                          >
+                            移除
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                    <AsyncBoundary
+                      loading={details[index].isPending}
+                      error={details[index].error}
+                      onRetry={() => details[index].refetch()}
+                    >
+                      {model &&
+                        model.thinking_options.length > 0 &&
+                        (readOnly ? (
+                          <dl className={styles.facts}>
+                            <div>
+                              <dt>允许的思考选项</dt>
+                              <dd>
+                                {item.thinking_options
+                                  .map(
+                                    (key) =>
+                                      model.thinking_options.find(
+                                        (option) => option.key === key,
+                                      )?.label ?? key,
+                                  )
+                                  .join("、") || "未指定"}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt>默认思考选项</dt>
+                              <dd>
+                                {model.thinking_options.find(
+                                  (option) =>
+                                    option.key === item.default_thinking,
+                                )?.label ??
+                                  (item.default_thinking || "未指定")}
+                              </dd>
+                            </div>
+                          </dl>
+                        ) : (
+                          <div className={styles.facts}>
+                            <div>
+                              <p className="mb-2 text-xs font-medium">
+                                允许的思考选项
+                              </p>
+                              <div className="flex flex-wrap gap-4">
+                                {model.thinking_options.map((option) => (
+                                  <label
+                                    key={option.key}
+                                    className="flex items-center gap-2 text-sm"
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={item.thinking_options.includes(
+                                        option.key,
+                                      )}
+                                      onChange={(event) => {
+                                        const next = event.target.checked
+                                          ? [
+                                              ...item.thinking_options,
+                                              option.key,
+                                            ]
+                                          : item.thinking_options.filter(
+                                              (key) => key !== option.key,
+                                            );
+                                        update(index, {
+                                          thinking_options: next,
+                                          default_thinking: next.includes(
+                                            item.default_thinking,
+                                          )
+                                            ? item.default_thinking
+                                            : (next[0] ?? ""),
+                                        });
+                                      }}
+                                    />
+                                    {option.label}
+                                  </label>
+                                ))}
+                              </div>
+                            </div>
+                            {item.thinking_options.length > 0 && (
+                              <Field label="默认思考选项">
+                                <Select
+                                  name={`thinking-${index}`}
+                                  value={item.default_thinking}
+                                  onValueChange={(value) =>
+                                    update(index, { default_thinking: value })
+                                  }
+                                >
+                                  {model.thinking_options
+                                    .filter((option) =>
+                                      item.thinking_options.includes(
+                                        option.key,
+                                      ),
+                                    )
+                                    .map((option) => (
+                                      <option
+                                        key={option.key}
+                                        value={option.key}
+                                      >
+                                        {option.label}
+                                      </option>
+                                    ))}
+                                </Select>
+                              </Field>
+                            )}
+                          </div>
+                        ))}
+                    </AsyncBoundary>
+                    {readOnly ? (
+                      <GenerationSummary
+                        draft={item.generation}
+                        modelLimit={model?.max_output_tokens}
+                      />
+                    ) : (
+                      <GenerationFields
+                        draft={item.generation}
+                        readOnly={false}
+                        modelLimit={model?.max_output_tokens}
+                        structuredOutput={
+                          model?.declared_capabilities.structured_output ===
+                          "supported"
+                        }
+                        onChange={(generation) => update(index, { generation })}
+                      />
+                    )}
+                  </section>
+                );
+              })}
+            </fieldset>
           </div>
           {!readOnly && (
-            <Button
-              variant="outline"
-              disabled={locked || draft.items.length >= 32}
-              onClick={() => setPicking(true)}
+            <ConfigActions
+              onCancel={() => setDraft(JSON.parse(baseline) as typeof draft)}
+              dirty={JSON.stringify(draft) !== baseline}
+              pending={save.pending || adding}
+              blocked={save.blocked}
             >
-              添加模型
-            </Button>
+              <Button
+                pending={save.pending}
+                disabled={locked || JSON.stringify(draft) === baseline}
+                onClick={submit}
+              >
+                保存本分区
+              </Button>
+            </ConfigActions>
+          )}
+          {picking && (
+            <ResourcePicker<ModelSummary>
+              title="选择模型"
+              path="/admin/models/definitions?enabled=true"
+              identify={(item) => item.id}
+              label={(item) => item.name}
+              description={(item) => `${item.model_id} · ${item.protocol}`}
+              disabled={(item) =>
+                adding ||
+                draft.items.some(
+                  (current) => current.model_definition_id === item.id,
+                )
+              }
+              onChoose={(item) => void choose(item)}
+              onClose={() => {
+                if (!adding) setPicking(false);
+              }}
+            />
           )}
         </div>
-        {save.recovery}
-        <ErrorNotice error={error} />
-        {!draft.items.length && (
-          <Notice>尚未绑定模型。助手启用前需要一个有效的默认模型。</Notice>
-        )}
-        <div className="agent-config-scroll">
-          <fieldset
-            disabled={locked}
-            className={draft.items.length ? "agent-binding-list" : undefined}
-          >
-            {draft.items.map((item, index) => {
-              const model = details[index].data?.data;
-              return (
-                <section key={item.model_definition_id} className="space-y-4">
-                  <div className="flex justify-between gap-4">
-                    <div>
-                      <h3 className="break-words font-semibold">
-                        {model?.name ?? `模型 ${item.model_definition_id}`}
-                      </h3>
-                      <p className="mt-1 break-all text-xs text-muted">
-                        {model?.model_id}
-                      </p>
-                    </div>
-                    {readOnly ? (
-                      draft.defaultModelId === item.model_definition_id && (
-                        <StatusBadge tone="info">默认模型</StatusBadge>
-                      )
-                    ) : (
-                      <div className="flex items-center gap-4">
-                        <label className="flex items-center gap-2 text-sm">
-                          <input
-                            type="radio"
-                            name="default_model"
-                            checked={
-                              draft.defaultModelId === item.model_definition_id
-                            }
-                            onChange={() =>
-                              setDraft({
-                                ...draft,
-                                defaultModelId: item.model_definition_id,
-                              })
-                            }
-                          />
-                          默认模型
-                        </label>
-                        <Button
-                          variant="ghost"
-                          onClick={() =>
-                            setDraft((current) => ({
-                              items: current.items.filter(
-                                (_, i) => i !== index,
-                              ),
-                              defaultModelId:
-                                current.defaultModelId ===
-                                item.model_definition_id
-                                  ? (current.items.find((_, i) => i !== index)
-                                      ?.model_definition_id ?? "")
-                                  : current.defaultModelId,
-                            }))
-                          }
-                        >
-                          移除
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                  <AsyncBoundary
-                    loading={details[index].isPending}
-                    error={details[index].error}
-                    onRetry={() => details[index].refetch()}
-                  >
-                    {model &&
-                      model.thinking_options.length > 0 &&
-                      (readOnly ? (
-                        <dl className="agent-read-facts grid gap-5 sm:grid-cols-2">
-                          <div>
-                            <dt>允许的思考选项</dt>
-                            <dd>
-                              {item.thinking_options
-                                .map(
-                                  (key) =>
-                                    model.thinking_options.find(
-                                      (option) => option.key === key,
-                                    )?.label ?? key,
-                                )
-                                .join("、") || "未指定"}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt>默认思考选项</dt>
-                            <dd>
-                              {model.thinking_options.find(
-                                (option) =>
-                                  option.key === item.default_thinking,
-                              )?.label ??
-                                (item.default_thinking || "未指定")}
-                            </dd>
-                          </div>
-                        </dl>
-                      ) : (
-                        <div className="grid grid-cols-2 gap-5">
-                          <div>
-                            <p className="mb-2 text-xs font-medium">
-                              允许的思考选项
-                            </p>
-                            <div className="flex flex-wrap gap-4">
-                              {model.thinking_options.map((option) => (
-                                <label
-                                  key={option.key}
-                                  className="flex items-center gap-2 text-sm"
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={item.thinking_options.includes(
-                                      option.key,
-                                    )}
-                                    onChange={(event) => {
-                                      const next = event.target.checked
-                                        ? [...item.thinking_options, option.key]
-                                        : item.thinking_options.filter(
-                                            (key) => key !== option.key,
-                                          );
-                                      update(index, {
-                                        thinking_options: next,
-                                        default_thinking: next.includes(
-                                          item.default_thinking,
-                                        )
-                                          ? item.default_thinking
-                                          : (next[0] ?? ""),
-                                      });
-                                    }}
-                                  />
-                                  {option.label}
-                                </label>
-                              ))}
-                            </div>
-                          </div>
-                          {item.thinking_options.length > 0 && (
-                            <Field label="默认思考选项">
-                              <Select
-                                name={`thinking-${index}`}
-                                value={item.default_thinking}
-                                onValueChange={(value) =>
-                                  update(index, { default_thinking: value })
-                                }
-                              >
-                                {model.thinking_options
-                                  .filter((option) =>
-                                    item.thinking_options.includes(option.key),
-                                  )
-                                  .map((option) => (
-                                    <option key={option.key} value={option.key}>
-                                      {option.label}
-                                    </option>
-                                  ))}
-                              </Select>
-                            </Field>
-                          )}
-                        </div>
-                      ))}
-                  </AsyncBoundary>
-                  <GenerationFields
-                    draft={item.generation}
-                    readOnly={readOnly}
-                    modelLimit={model?.max_output_tokens}
-                    structuredOutput={
-                      model?.declared_capabilities.structured_output ===
-                      "supported"
-                    }
-                    onChange={(generation) => update(index, { generation })}
-                  />
-                </section>
-              );
-            })}
-          </fieldset>
-        </div>
-        {!readOnly && (
-          <ConfigActions
-            dirty={JSON.stringify(draft) !== baseline}
-            pending={save.pending}
-            blocked={save.blocked}
-          >
-            <Button
-              pending={save.pending}
-              disabled={locked || JSON.stringify(draft) === baseline}
-              onClick={submit}
-            >
-              保存本分区
-            </Button>
-            <Button
-              variant="outline"
-              disabled={locked}
-              onClick={() => setDraft(JSON.parse(baseline) as typeof draft)}
-            >
-              取消修改
-            </Button>
-          </ConfigActions>
-        )}
-        {picking && (
-          <ResourcePicker<ModelSummary>
-            title="选择模型"
-            path="/admin/models/definitions?enabled=true"
-            identify={(item) => item.id}
-            label={(item) => item.name}
-            description={(item) => `${item.model_id} · ${item.protocol}`}
-            disabled={(item) =>
-              adding ||
-              draft.items.some(
-                (current) => current.model_definition_id === item.id,
-              )
-            }
-            onChoose={(item) => void choose(item)}
-            onClose={() => {
-              if (!adding) setPicking(false);
-            }}
-          />
-        )}
       </div>
-    </Panel>
+    </>
+  );
+}
+
+function GenerationSummary({
+  draft,
+  modelLimit,
+}: {
+  draft: DraftBinding["generation"];
+  modelLimit?: number;
+}) {
+  const format =
+    draft.format === "json_schema"
+      ? "JSON Schema"
+      : draft.format === "json_object"
+        ? "JSON 对象"
+        : "文本";
+  return (
+    <details>
+      <summary className="cursor-pointer text-sm font-medium">生成参数</summary>
+      <dl className={`${styles.facts} mt-4`}>
+        <div>
+          <dt>Temperature</dt>
+          <dd>{draft.temperature || "提供商默认"}</dd>
+        </div>
+        <div>
+          <dt>Top P</dt>
+          <dd>{draft.top_p || "提供商默认"}</dd>
+        </div>
+        <div>
+          <dt>单次最大输出（Token）</dt>
+          <dd>
+            {draft.max_output_tokens ||
+              (modelLimit
+                ? `模型上限（${modelLimit.toLocaleString()}）`
+                : "模型上限")}
+          </dd>
+        </div>
+        <div>
+          <dt>回复格式</dt>
+          <dd>{format}</dd>
+        </div>
+        {draft.format === "json_schema" && (
+          <div className="col-span-full">
+            <dt>JSON Schema</dt>
+            <dd className="font-mono text-xs whitespace-pre-wrap">
+              {draft.schema}
+            </dd>
+          </div>
+        )}
+        {draft.stop.map((word, index) => (
+          <div key={index}>
+            <dt>停止词 {index + 1}</dt>
+            <dd className="whitespace-pre-wrap">{word}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
   );
 }

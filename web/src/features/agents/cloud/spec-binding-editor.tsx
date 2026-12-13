@@ -83,9 +83,11 @@ export function CloudSpecBindingEditor({
   );
 }
 export function PoolSettings({
+  embedded = false,
   initial,
   onSaved,
 }: {
+  embedded?: boolean;
   initial: ApiResponse<AgentDefinition>;
   onSaved: () => void;
 }) {
@@ -107,7 +109,10 @@ export function PoolSettings({
     complete: onSaved,
   });
   return (
-    <Panel bodyClassName="p-6">
+    <Panel
+      variant={embedded ? "plain" : "outlined"}
+      bodyClassName={embedded ? "border-b border-border-subtle pb-5" : "p-6"}
+    >
       <form
         className="space-y-4"
         onSubmit={(e) => {
@@ -119,9 +124,13 @@ export function PoolSettings({
         }}
       >
         {save.recovery}
-        <div className="flex items-start justify-between">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="font-semibold">助手云电脑池</h2>
+            {embedded ? (
+              <h3>分配设置</h3>
+            ) : (
+              <h2 className="font-semibold">助手云电脑池</h2>
+            )}
             <p className="mt-1 text-sm text-muted">
               模式变更对尚未绑定电脑的会话生效，已有会话继续使用原电脑。
             </p>

@@ -1,99 +1,285 @@
+.scope.detail {
+  --detail-pad: 24px;
+  --menu-hover: #ededed;
+  --menu-selected: #e5e5e5;
+}
 .scope.detail:global(.page.page-wide) {
   display: flex;
   height: calc(100dvh - var(--console-topbar-height));
+  min-height: 560px;
   flex-direction: column;
   padding-bottom: 24px;
+  font-size: 14px;
+}
+:global(.dark) .scope.detail {
+  --menu-hover: #303030;
+  --menu-selected: #404040;
 }
 .scope.detail > :global(.page-header) {
+  flex: none;
   margin-bottom: 0;
-  padding: 16px 22px;
+  padding: 16px var(--detail-pad);
   border: 1px solid var(--border);
   border-radius: 12px 12px 0 0;
   background: var(--surface);
+  overflow-wrap: anywhere;
 }
 .scope.detail :global(.page-title) {
-  font-size: 26px;
+  font-size: 22px;
+  font-weight: 600;
 }
 .scope .metadata {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  margin: 6px 0;
+  gap: 6px 12px;
+  margin-top: 6px;
 }
-.scope.detail :global(.agent-settings-nav) {
-  align-content: start;
-  overflow-y: auto;
-  position: static;
-  padding: 16px 12px;
-  gap: 12px;
-  background: var(--surface-subtle);
-}
-.scope.detail :global(.agent-settings-nav a) {
-  padding: 8px 12px;
-}
-.scope.detail :global(.agent-settings-layout) {
-  flex: 1;
-  min-height: 0;
-  gap: 0;
+.scope .layout {
+  display: grid;
+  grid-template-columns: 196px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  align-items: stretch;
+  flex: 1;
+  min-height: 310px;
   overflow: hidden;
   border: 1px solid var(--border);
   border-top: 0;
   border-radius: 0 0 12px 12px;
   background: var(--surface);
 }
-.scope.detail :global(.agent-settings-content) {
-  min-height: 0;
+.scope .nav {
   overflow-y: auto;
-  scroll-padding-bottom: 76px;
+  padding: 12px;
+  background: var(--surface-subtle);
+  border-right: 1px solid var(--border-subtle);
 }
-.scope.detail :global(.agent-settings-content .panel) {
-  overflow: visible;
-  border: 0;
-  box-shadow: none;
-  border-radius: 0;
+.scope .nav p {
+  margin: 14px 10px 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
 }
-.scope.detail :global(.agent-overview) {
-  gap: 0;
+.scope .nav a {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 10px;
+  min-height: 38px;
+  scroll-margin-block: 12px;
+  font-size: 14px;
+  color: var(--muted);
+  border-radius: var(--control-radius);
 }
-.scope.detail :global(.agent-overview > :nth-child(2)) {
-  border-left: 1px solid var(--border-subtle);
+.scope .nav a:hover {
+  background: var(--menu-hover);
+  color: var(--text);
 }
-.scope.detail :global(.agent-overview > :last-child) {
-  border-top: 1px solid var(--border-subtle);
+.scope .nav a[aria-current="page"] {
+  background: var(--menu-selected);
+  color: var(--text);
+  font-weight: 600;
 }
-.scope.detail :global(.agent-settings-content) > form {
-  padding: 20px 24px;
+.scope .nav a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
-.scope.detail :global(.agent-config-actions) {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  border-top: 1px solid var(--border);
-  background: var(--surface);
+.scope .mobileNav {
+  display: none;
+}
+.scope .content,
+.scope .full {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.scope .content {
+  container-type: inline-size;
+  container-name: agent-content;
 }
 .scope .sectionTools {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px var(--detail-pad);
+  min-height: 64px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.scope .sectionTools > div {
+  min-width: 0;
+  max-width: 100%;
+}
+.scope .sectionTools h2 {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+}
+.scope .body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 20px var(--detail-pad) 0;
+  scroll-padding-bottom: 88px;
+}
+.scope .body > :last-child {
+  padding-bottom: 20px;
+}
+.scope .body > form,
+.scope .body > .stack {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding-bottom: 0;
+}
+.scope .body > form > *,
+.scope .stack > * {
+  flex-shrink: 0;
+}
+.scope .stack {
+  gap: 16px;
+}
+.scope .body > .stack:not(:has(:global(.agent-config-actions))),
+.scope .body > form:not(:has(:global(.agent-config-actions))) {
+  padding-bottom: 20px;
+}
+.scope .body :global(.agent-config-actions) {
+  position: sticky;
+  z-index: 2;
+  bottom: 0;
+  padding: 12px var(--detail-pad);
+  margin-inline: calc(-1 * var(--detail-pad));
+  margin-top: auto;
+  gap: 8px;
+  background: var(--surface);
+}
+.scope .body :global(label[for]) {
+  font-size: 14px;
+}
+.scope .body :global(.agent-robot-sections) {
+  width: fit-content;
+  padding: 3px;
+  gap: 3px;
+  background: var(--surface-subtle);
+  border-radius: var(--panel-radius);
+}
+.scope .body :global(.agent-robot-sections button) {
+  color: var(--muted);
+}
+.scope .body :global(.agent-robot-sections button[aria-pressed="true"]) {
+  color: var(--text);
+  background: var(--menu-selected);
+  font-weight: 600;
+}
+.scope .body h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+.scope .body .hint {
+  margin-top: 0;
+}
+.scope .facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px 32px;
+}
+.scope .facts dt {
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 5px;
+}
+.scope .facts dd {
+  line-height: 1.65;
+}
+.scope .prompt,
+.scope .promptInput {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.85;
+}
+.scope .promptInput {
+  height: clamp(220px, calc(100dvh - 500px), 640px);
+}
+.scope .summaryRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.scope .summaryRow a {
+  flex: none;
+}
+.scope .summaryRow p {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 3px;
+}
+.scope .budgetGroup {
+  min-width: 0;
+}
+.scope .budgetGroup legend {
+  font-weight: 600;
+  font-size: 14px;
+}
+.scope .budgetGroup > p {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 4px 0 8px;
+}
+.scope .budgetRow {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 16px 24px;
+  padding: 11px 0;
   border-bottom: 1px solid var(--border-subtle);
-  font-size: 16px;
-  font-weight: 600;
 }
-.scope .cardHeading {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 17px;
-  font-weight: 600;
+.scope .budgetRow dd {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
 }
-.scope .cardHeading svg {
-  width: 20px;
-  height: 20px;
-  color: var(--accent);
+@container (max-width: 800px) {
+  .scope.detail > :global(.page-header) {
+    padding-inline: 16px;
+  }
+  .scope .layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    --detail-pad: 16px;
+  }
+  .scope .nav {
+    display: none;
+  }
+  .scope .mobileNav {
+    display: block;
+    padding: 12px var(--detail-pad) 0;
+  }
+  .scope .mobileNav button {
+    background: var(--menu-selected);
+    font-weight: 600;
+    border: 0;
+  }
+}
+@container agent-content (max-width:540px) {
+  .scope .facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .scope .sectionTools {
+    gap: 8px;
+  }
+  .scope .body {
+    scroll-padding-bottom: 120px;
+  }
 }
 .scope .fieldPair {
   display: grid;

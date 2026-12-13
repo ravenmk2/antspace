@@ -523,7 +523,7 @@ it("opens the overview with actionable blockers and optional capabilities", asyn
   expect(await screen.findByRole("button", { name: "添加模型" })).toBeVisible();
 });
 
-it("keeps prompt editing within the settings navigation", async () => {
+it("keeps the prompt in edit mode after saving and opens other sections read-only", async () => {
   override = async (path, options) =>
     path.endsWith("/definitions/4") && options.method === "PATCH"
       ? response({ ...agent, ...(options.body as object) })
@@ -537,12 +537,97 @@ it("keeps prompt editing within the settings navigation", async () => {
   );
   expect(prompt).toHaveValue("先核验再行动，使用中文");
   expect(router.state.location.search).toBe("?tab=prompt&view=edit");
+  expect(screen.getByRole("heading", { name: "系统提示词" })).toBeVisible();
   await user.click(screen.getByRole("link", { name: "执行预算" }));
+  expect(await screen.findByText("最大推理步数")).toBeVisible();
+  expect(router.state.location.search).toBe("?tab=runtime");
+  expect(screen.queryByRole("spinbutton")).toBeNull();
+  expect(screen.getByRole("link", { name: "执行预算" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await user.click(screen.getByRole("link", { name: "编辑配置" }));
   expect(
     await screen.findByRole("spinbutton", { name: "最大推理步数" }),
   ).toBeVisible();
 });
 
+it("keeps one API heading and grants per operation only in edit mode", async () => {
+  override = async (path) => {
+    if (path.includes("/papi-grants?"))
+      return {
+        ...response([
+          {
+            api_code: "echo",
+            title: "回显参数",
+            effect: "read",
+            available: true,
+            granted: false,
+            summary: "回显请求内容",
+          },
+        ]),
+        pagination: { total: 1 },
+      };
+    if (path.endsWith("/papi-grants/echo")) return response(null);
+  };
+  const { user } = mount("/admin/agents/4?tab=papi");
+  expect(await screen.findByText("回显参数")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "平台 API 授权" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "授权" })).toBeNull();
+  await user.type(
+    screen.getByRole("textbox", { name: "搜索平台 API" }),
+    "echo",
+  );
+  await user.click(screen.getByRole("link", { name: "编辑配置" }));
+  expect(screen.getByRole("textbox", { name: "搜索平台 API" })).toHaveValue(
+    "echo",
+  );
+  await user.click(await screen.findByRole("button", { name: "授权" }));
+  await waitFor(() =>
+    expect(
+      mocked.mock.calls.some(
+        ([path, opts]) =>
+          path.endsWith("/papi-grants/echo") && opts?.method === "PUT",
+      ),
+    ).toBe(true),
+  );
+  expect(screen.queryByRole("button", { name: "保存本分区" })).toBeNull();
+});
+it("discloses the bound model generation values without an editable form", async () => {
+  override = async (path) => {
+    if (path.endsWith("/model-bindings"))
+      return response({
+        items: [
+          {
+            id: "19",
+            model_definition_id: "27",
+            thinking_options: [],
+            generation_parameters: {
+              temperature: 0,
+              max_output_tokens: 4200,
+              stop: ["done"],
+            },
+          },
+        ],
+        default_model_binding_id: "19",
+      });
+    if (path.endsWith("/models/definitions/27"))
+      return response({
+        name: "推理模型",
+        model_id: "reason",
+        thinking_options: [],
+        declared_capabilities: {},
+      });
+  };
+  const { user } = mount("/admin/agents/4?tab=models");
+  expect(await screen.findByText("推理模型")).toBeVisible();
+  expect(screen.getByText("默认模型")).toBeVisible();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  await user.click(screen.getByText("生成参数"));
+  expect(screen.getByText("4200")).toBeVisible();
+  expect(screen.getByText("0")).toBeVisible();
+  expect(screen.getByText("done")).toBeVisible();
+});
 it("keeps the skill search when returning from version selection and only binds the chosen version", async () => {
   override = async (path, options) => {
     if (path.startsWith("/admin/agents/skills?"))
@@ -764,6 +849,20 @@ it("reads service identity permissions without exposing grant controls", async (
   expect(
     await screen.findByRole("combobox", { name: "产品研发 的直接权限" }),
   ).toBeVisible();
+});
+it("keeps the selected robot permission group when entering and leaving edit mode", async () => {
+  override = async (path) => {
+    if (path.startsWith("/admin/robots/9/grants/"))
+      return response({ items: [], total: 0 });
+  };
+  const { user } = mount("/admin/agents/4?tab=resources");
+  await user.click(await screen.findByRole("button", { name: "团队权限" }));
+  for (const name of ["编辑配置", "退出编辑"]) {
+    await user.click(screen.getByRole("link", { name }));
+    expect(
+      screen.getByRole("button", { name: "团队权限", pressed: true }),
+    ).toBeVisible();
+  }
 });
 it("reads service cloud capacity and network rules without editable fields", async () => {
   override = async (path) => {

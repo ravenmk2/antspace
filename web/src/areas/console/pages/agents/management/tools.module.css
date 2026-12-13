@@ -5,30 +5,14 @@
   min-height: 0;
   background: var(--surface);
 }
-.scope .header,
-.scope .heading,
 .scope .filters,
 .scope .search {
   display: flex;
   align-items: center;
 }
-.scope .header {
-  justify-content: space-between;
-  gap: 20px;
-  padding: 18px 24px 12px;
-}
-.scope .heading {
-  gap: 9px;
-  font-size: 19px;
-  font-weight: 600;
-}
-.scope .heading svg {
-  width: 19px;
-  color: var(--accent);
-}
 .scope .search {
   position: relative;
-  width: 310px;
+  width: min(310px, 100%);
 }
 .scope .search svg {
   position: absolute;
@@ -42,8 +26,9 @@
   padding-left: 38px;
 }
 .scope .filters {
-  gap: 22px;
-  padding: 0 24px;
+  gap: 8px 18px;
+  flex-wrap: wrap;
+  padding: 0 var(--detail-pad);
   border-bottom: 1px solid var(--border);
 }
 .scope .filters button {
@@ -56,8 +41,8 @@
   color: var(--muted);
 }
 .scope .filters button[aria-pressed="true"] {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--text);
+  color: var(--text);
   font-weight: 600;
 }
 .scope .filters button span {
@@ -72,18 +57,19 @@
 }
 .scope table {
   width: 100%;
+  min-width: 560px;
   table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
 }
 .scope .categoryCol {
-  width: 14%;
+  width: 104px;
 }
 .scope .policyCol {
-  width: 170px;
+  width: 158px;
 }
 .scope .switchCol {
-  width: 92px;
+  width: 74px;
 }
 .scope th,
 .scope td {
@@ -101,7 +87,7 @@
   font-weight: 500;
 }
 .scope :is(td, th):first-child {
-  padding-left: 24px;
+  padding-left: var(--detail-pad);
 }
 .scope :is(td, th):last-child {
   text-align: center;
@@ -150,13 +136,14 @@
 }
 .scope .rules {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
 }
 .scope .rules pre {
   max-height: 160px;
   overflow: auto;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font-size: 12px;
 }
 .scope .empty {
@@ -168,6 +155,50 @@
 }
 .scope > :global(.agent-config-actions) {
   margin: 0;
-  padding: 12px 24px;
+  padding: 12px var(--detail-pad);
   flex-shrink: 0;
+}
+@container agent-content (max-width: 559px) {
+  .scope table,
+  .scope tbody {
+    display: block;
+    min-width: 0;
+  }
+  .scope thead,
+  .scope colgroup {
+    display: none;
+  }
+  .scope tr:not(.details) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    padding: 12px var(--detail-pad);
+    gap: 10px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .scope td,
+  .scope td:first-child {
+    height: auto;
+    padding: 0;
+    border: 0;
+  }
+  .scope td:first-child {
+    grid-column: 1/-1;
+  }
+  .scope .summary {
+    white-space: normal;
+  }
+  .scope .details,
+  .scope .details td {
+    display: block;
+  }
+  .scope .details td:first-child {
+    padding: 12px var(--detail-pad);
+  }
+  .scope .rules {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .scope .filters {
+    gap: 6px 12px;
+  }
 }

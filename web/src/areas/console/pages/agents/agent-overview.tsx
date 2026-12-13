@@ -1,12 +1,6 @@
 import { cloudComputerModeNames } from "@/types/agents";
 import { Link } from "react-router";
-import {
-  ArrowRight,
-  CheckCircle2,
-  ShieldCheck,
-  Blocks,
-  Terminal,
-} from "lucide-react";
+import { ArrowRight, CheckCircle2, ShieldCheck } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, request, type ApiResponse } from "@/api/client";
 import { Button } from "@/components/button";
@@ -16,7 +10,7 @@ import {
   Notice,
   StatusBadge,
 } from "@/components/feedback";
-import { Panel } from "@/components/layout";
+import { SectionHeader } from "./management/section-actions";
 import { AgentDialog, AgentDialogCancel } from "./management/dialog";
 import styles from "./management/management.module.css";
 import { useApiQuery } from "@/hooks/use-api";
@@ -125,129 +119,114 @@ export function AgentOverview({ agent }: { agent: AgentDefinition }) {
     { enabled: Boolean(defaultBinding) },
   );
   return (
-    <div className="agent-overview">
-      <Panel bodyClassName="p-6 space-y-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+    <>
+      <SectionHeader title="概览">
+        <Button
+          variant="outline"
+          pending={check.isFetching}
+          onClick={() => void check.refetch()}
+        >
+          重新检查
+        </Button>
+      </SectionHeader>
+      <div className={styles.body}>
+        <section className="space-y-3">
+          <h3>配置检查</h3>
+          <CheckResult
+            pending={check.isFetching || check.isPending}
+            error={check.error}
+          />
           <div>
-            <h2 className={styles.cardHeading}>
-              <ShieldCheck aria-hidden />
-              配置检查
-            </h2>
-            <p className="mt-1 text-sm text-muted">
-              检查已保存的配置是否满足启用条件。
-            </p>
-          </div>
-          <Button
-            variant="outline"
-            pending={check.isFetching}
-            onClick={() => void check.refetch()}
-          >
-            重新检查
-          </Button>
-        </div>
-        <CheckResult
-          pending={check.isFetching || check.isPending}
-          error={check.error}
-        />
-        <div className="divide-y rounded-lg border">
-          <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-            <div>
-              <h3 className="text-sm font-medium">
-                默认模型 <span className="text-xs text-muted">必需</span>
-              </h3>
-              <p className="mt-1 text-sm text-muted">
-                {models.isPending
-                  ? "正在读取…"
-                  : models.error
-                    ? "模型绑定读取失败"
-                    : !defaultBinding
-                      ? "尚未设置"
-                      : model.error
-                        ? "模型详情读取失败"
-                        : (model.data?.data.name ?? "正在读取模型…")}
-              </p>
+            <div className={styles.summaryRow}>
+              <div>
+                <h4 className="text-sm font-medium">
+                  默认模型 <span className="text-xs text-muted">必需</span>
+                </h4>
+                <p className="mt-1 text-sm text-muted">
+                  {models.isPending
+                    ? "正在读取…"
+                    : models.error
+                      ? "模型绑定读取失败"
+                      : !defaultBinding
+                        ? "尚未设置"
+                        : model.error
+                          ? "模型详情读取失败"
+                          : (model.data?.data.name ?? "正在读取模型…")}
+                </p>
+              </div>
+              <Link className="text-sm text-primary" to="?tab=models&view=edit">
+                配置模型
+              </Link>
             </div>
-            <Link className="text-sm text-primary" to="?tab=models&view=edit">
-              配置模型
-            </Link>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-            <div>
-              <h3 className="text-sm font-medium">
-                系统提示词 <span className="text-xs text-muted">建议配置</span>
-              </h3>
-              <p className="mt-1 text-sm text-muted">
-                {agent.system_prompt.trim()
-                  ? "已配置角色、工作方式与行为说明"
-                  : "补充助手的角色与工作方式，空白不会阻止启用"}
-              </p>
+            <div className={styles.summaryRow}>
+              <div>
+                <h4 className="text-sm font-medium">
+                  系统提示词{" "}
+                  <span className="text-xs text-muted">建议配置</span>
+                </h4>
+                <p className="mt-1 text-sm text-muted">
+                  {agent.system_prompt.trim()
+                    ? "已配置角色、工作方式与行为说明"
+                    : "补充助手的角色与工作方式，空白不会阻止启用"}
+                </p>
+              </div>
+              <Link className="text-sm text-primary" to="?tab=prompt&view=edit">
+                编辑提示词
+              </Link>
             </div>
-            <Link className="text-sm text-primary" to="?tab=prompt&view=edit">
-              编辑提示词
-            </Link>
           </div>
-        </div>
-      </Panel>
-      <Panel bodyClassName="p-6 space-y-4">
-        <div>
-          <h2 className={styles.cardHeading}>
-            <Blocks aria-hidden />
-            能力配置
-          </h2>
-          <p className="mt-1 text-sm text-muted">
-            按任务需要绑定，未绑定的可选能力不影响启用。
+        </section>
+        <section className="mt-6">
+          <h3>能力配置</h3>
+          <div>
+            <CapabilitySummary
+              agentId={agent.id}
+              kind="tool"
+              label="内置工具"
+              tab="tools"
+            />
+            <CapabilitySummary
+              agentId={agent.id}
+              kind="mcp"
+              label="MCP 服务"
+              tab="mcp"
+            />
+            <CapabilitySummary
+              agentId={agent.id}
+              kind="skill"
+              label="技能"
+              tab="skills"
+            />
+          </div>
+        </section>
+        <section className="mt-6 space-y-3">
+          <h3>运行与调试</h3>
+          <p className="text-sm text-muted">
+            云电脑分配模式：{cloudComputerModeNames[agent.cloud_computer_mode]}
+            。
+            {agent.agent_type === "service"
+              ? agent.executor_kind === "robot"
+                ? "由服务入口发起，使用机器人的资源权限和本助手的云电脑池。"
+                : "由服务入口提供对话用户，使用该用户的资源权限和个人云电脑。"
+              : agent.executor_kind === "robot"
+                ? "通过工作台对话，使用机器人的资源权限和本助手的云电脑池。"
+                : "使用当前对话用户的身份和个人云电脑。启用后可前往工作台，以本人身份验证已保存的配置。"}
           </p>
-        </div>
-        <div className="divide-y">
-          <CapabilitySummary
-            agentId={agent.id}
-            kind="tool"
-            label="内置工具"
-            tab="tools"
-          />
-          <CapabilitySummary
-            agentId={agent.id}
-            kind="mcp"
-            label="MCP 服务"
-            tab="mcp"
-          />
-          <CapabilitySummary
-            agentId={agent.id}
-            kind="skill"
-            label="技能"
-            tab="skills"
-          />
-        </div>
-      </Panel>
-      <Panel bodyClassName="p-6 space-y-4">
-        <h2 className={styles.cardHeading}>
-          <Terminal aria-hidden />
-          运行与调试
-        </h2>
-        <p className="text-sm text-muted">
-          云电脑分配模式：{cloudComputerModeNames[agent.cloud_computer_mode]}。
-          {agent.agent_type === "service"
-            ? agent.executor_kind === "robot"
-              ? "由服务入口发起，使用机器人的资源权限和本助手的云电脑池。"
-              : "由服务入口提供对话用户，使用该用户的资源权限和个人云电脑。"
-            : agent.executor_kind === "robot"
-              ? "通过工作台对话，使用机器人的资源权限和本助手的云电脑池。"
-              : "使用当前对话用户的身份和个人云电脑。启用后可前往工作台，以本人身份验证已保存的配置。"}
-        </p>
-        <div className="flex flex-wrap gap-4 text-sm text-primary">
-          <Link to="?tab=runtime">查看执行预算</Link>
-          {agent.executor_kind === "robot" && (
-            <>
-              <Link to="?tab=resources">检查权限与凭据</Link>
-              <Link to="?tab=computer">查看云电脑池</Link>
-            </>
+          <div className="flex flex-wrap gap-4 text-sm text-primary">
+            <Link to="?tab=runtime">查看执行预算</Link>
+            {agent.executor_kind === "robot" && (
+              <>
+                <Link to="?tab=resources">检查权限与凭据</Link>
+                <Link to="?tab=computer">查看云电脑池</Link>
+              </>
+            )}
+          </div>
+          {!agent.enabled && (
+            <p className="text-sm text-muted">当前已停用，请检查配置后启用。</p>
           )}
-        </div>
-        {!agent.enabled && (
-          <p className="text-sm text-muted">当前已停用，请检查配置后启用。</p>
-        )}
-      </Panel>
-    </div>
+        </section>
+      </div>
+    </>
   );
 }
 
@@ -273,9 +252,9 @@ function CapabilitySummary({
     kind === "tool" ? item.policy !== "deny" : item.enabled,
   ).length;
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+    <div className={styles.summaryRow}>
       <div>
-        <h3 className="text-sm font-medium">{label}</h3>
+        <h4 className="text-sm font-medium">{label}</h4>
         <p className="mt-1 text-xs text-muted">
           {query.isPending
             ? "正在读取…"
@@ -286,7 +265,10 @@ function CapabilitySummary({
                 : "未绑定 · 可选"}
         </p>
       </div>
-      <Link className="text-sm text-primary" to={`?tab=${tab}&view=edit`}>
+      <Link
+        className="text-sm text-primary"
+        to={tab === "tools" ? "?tab=tools" : `?tab=${tab}&view=edit`}
+      >
         配置{label}
       </Link>
     </div>
