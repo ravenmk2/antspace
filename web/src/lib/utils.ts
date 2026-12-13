@@ -27,6 +27,24 @@ export function formatDate(
   }
 }
 
+const compactNumber = new Intl.NumberFormat("zh-CN", {
+  notation: "compact",
+  useGrouping: "always",
+  maximumFractionDigits: 2,
+  maximumSignificantDigits: 4,
+  roundingPriority: "lessPrecision",
+});
+
+export function formatCompactNumber(value: bigint) {
+  const parts = compactNumber.formatToParts(value);
+  const unit = parts.find((part) => part.type === "compact")?.value;
+  const number = parts
+    .filter((part) => part.type !== "compact")
+    .map((part) => part.value)
+    .join("");
+  return { number, unit };
+}
+
 export function formatBytes(value: number) {
   if (!Number.isFinite(value) || value < 0) return "—";
   if (value < 1024) return `${value} B`;

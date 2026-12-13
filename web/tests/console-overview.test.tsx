@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router";
 import { it, expect, vi } from "vitest";
 import { OverviewPage } from "@/areas/console/pages/overview-page";
+import { formatCompactNumber } from "@/lib/utils";
 
 vi.mock("@/app/auth", () => ({
   useAuth: () => ({
@@ -98,7 +99,25 @@ function mount() {
   );
   return urls;
 }
-it("keeps calendar dates and exact token counts visible, distinguishing absent usage from zero", async () => {
+it.each([
+  [9999n, "9,999", undefined],
+  [10000n, "1", "万"],
+  [12345n, "1.23", "万"],
+  [123456n, "12.35", "万"],
+  [1234567n, "123.5", "万"],
+  [12345678n, "1,235", "万"],
+  [99994999n, "9,999", "万"],
+  [99995000n, "1", "亿"],
+  [123456789n, "1.23", "亿"],
+  [1000000000000n, "1", "万亿"],
+] as const)(
+  "formats %s with Chinese units and limited precision",
+  (value, number, unit) => {
+    expect(formatCompactNumber(value)).toEqual({ number, unit });
+  },
+);
+
+it("keeps calendar dates and distinguishes absent usage from zero", async () => {
   const urls = mount();
   const current = within(await screen.findByRole("region", { name: "今日" }));
   expect(current.getByText("2026-12-12")).toBeVisible();
@@ -106,7 +125,7 @@ it("keeps calendar dates and exact token counts visible, distinguishing absent u
   expect(current.getAllByText("0")).toHaveLength(3);
   const weekly = within(screen.getByRole("region", { name: "本周" }));
   expect(weekly.getByText("2026-12-07 至 2026-12-13")).toBeVisible();
-  expect(weekly.getByText("9,007,199,254,740,993")).toBeVisible();
+  expect(weekly.getByText("9,007")).toHaveTextContent("9,007 万亿");
   expect(weekly.getByText("1,012")).toBeVisible();
   const monthly = within(screen.getByRole("region", { name: "本月" }));
   expect(monthly.getByText("2026-12")).toBeVisible();
@@ -116,6 +135,21 @@ it("keeps calendar dates and exact token counts visible, distinguishing absent u
   await waitFor(() =>
     expect(urls.filter((x) => x.includes("/overview/"))).toHaveLength(4),
   );
+});
+it("reveals exact large token counts on hover and keyboard focus", async () => {
+  const user = userEvent.setup();
+  mount();
+  const weekly = within(await screen.findByRole("region", { name: "本周" }));
+  const count = weekly.getByText("9,007");
+  const exact = "9,007,199,254,740,993 Token";
+  await user.hover(count);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(exact);
+  await user.unhover(count);
+  await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+  await user.tab();
+  await user.tab();
+  expect(count).toHaveFocus();
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(exact);
 });
 it("shows safe links, elapsed time and a pinnable failure popover, and filters on the server", async () => {
   const urls = mount();

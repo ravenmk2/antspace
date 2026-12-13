@@ -6,10 +6,15 @@ import { Button } from "@/components/button";
 import { AsyncBoundary, ErrorNotice, StatusBadge } from "@/components/feedback";
 import { PageHeader, Panel } from "@/components/layout";
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
   agentAdminRequest,
   agentQuery,
 } from "@/features/agents/data/agent-api";
-import { formatDate } from "@/lib/utils";
+import { formatCompactNumber, formatDate } from "@/lib/utils";
 import { SessionPanel, type SessionOverview } from "./overview-sessions";
 import styles from "./overview.module.css";
 
@@ -40,7 +45,23 @@ function PeriodCard({
 }) {
   function tokens(value: string | null) {
     if (!period.model_call_count) return "0";
-    return value === null ? "—" : BigInt(value).toLocaleString("zh-CN");
+    if (value === null) return "—";
+    const count = BigInt(value);
+    const { number, unit } = formatCompactNumber(count);
+    if (!unit) return number;
+    return (
+      <Tooltip>
+        <TooltipTrigger
+          render={<span tabIndex={0} />}
+          delay={200}
+          className="cursor-help whitespace-nowrap"
+        >
+          {number}{" "}
+          <span className="text-sm font-normal text-muted">{unit}</span>
+        </TooltipTrigger>
+        <TooltipContent>{count.toLocaleString("zh-CN")} Token</TooltipContent>
+      </Tooltip>
+    );
   }
   return (
     <Panel aria-label={title} bodyClassName="px-6 py-5">
@@ -56,11 +77,13 @@ function PeriodCard({
         <span className="text-sm tabular-nums text-muted">{date}</span>
       </div>
       <dl className={styles.metrics}>
-        {[
-          ["输入 Token", tokens(period.input_tokens)],
-          ["输出 Token", tokens(period.output_tokens)],
-          ["新会话数", period.new_sessions.toLocaleString("zh-CN")],
-        ].map(([label, value]) => (
+        {(
+          [
+            ["输入 Token", tokens(period.input_tokens)],
+            ["输出 Token", tokens(period.output_tokens)],
+            ["新会话数", period.new_sessions.toLocaleString("zh-CN")],
+          ] as const
+        ).map(([label, value]) => (
           <div key={label}>
             <dt className="text-sm text-muted">{label}</dt>
             <dd className="mt-1 font-semibold tabular-nums">{value}</dd>
