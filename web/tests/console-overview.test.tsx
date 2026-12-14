@@ -21,7 +21,6 @@ const today = {
   output_tokens: null,
   model_call_count: 0,
   incomplete_call_count: 0,
-  new_sessions: 0,
 };
 const week = {
   ...today,
@@ -30,12 +29,12 @@ const week = {
   input_tokens: "9007199254740993",
   output_tokens: "1012",
   model_call_count: 2,
-  new_sessions: 1,
 };
 const month = {
   ...week,
   start: "2026-12-01",
   end: "2026-12-31",
+  model_call_count: 1234,
   incomplete_call_count: 1,
   output_tokens: null,
 };
@@ -121,16 +120,18 @@ it("keeps calendar dates and distinguishes absent usage from zero", async () => 
   const urls = mount();
   const current = within(await screen.findByRole("region", { name: "今日" }));
   expect(current.getByText("2026-12-12")).toBeVisible();
-  expect(screen.getAllByText("新会话数")).toHaveLength(3);
+  expect(screen.getAllByText("模型请求")).toHaveLength(3);
   expect(current.getAllByText("0")).toHaveLength(3);
   const weekly = within(screen.getByRole("region", { name: "本周" }));
   expect(weekly.getByText("2026-12-07 至 2026-12-13")).toBeVisible();
   expect(weekly.getByText("9,007")).toHaveTextContent("9,007 万亿");
   expect(weekly.getByText("1,012")).toBeVisible();
+  expect(weekly.getByText("2")).toBeVisible();
   const monthly = within(screen.getByRole("region", { name: "本月" }));
   expect(monthly.getByText("2026-12")).toBeVisible();
   expect(monthly.getByText("—")).toBeVisible();
   expect(monthly.getByText("部分用量未知")).toBeVisible();
+  expect(monthly.getByText("1,234")).toBeVisible();
   await userEvent.setup().click(screen.getByRole("button", { name: "刷新" }));
   await waitFor(() =>
     expect(urls.filter((x) => x.includes("/overview/"))).toHaveLength(4),

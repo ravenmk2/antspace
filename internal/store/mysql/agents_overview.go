@@ -14,8 +14,8 @@ func (t *agentsTx) OverviewUsage(today, week, month, until time.Time) (a.Overvie
 	if week.Before(from) {
 		from = week
 	}
-	var calls, inputs []string
-	var callArgs, inputArgs []any
+	var calls []string
+	var args []any
 	for _, p := range []struct {
 		name  string
 		start time.Time
@@ -25,18 +25,10 @@ func (t *agentsTx) OverviewUsage(today, week, month, until time.Time) (a.Overvie
 			"COUNT(IF(created_at>=? AND usage_completeness<>'complete',1,NULL)) AS `"+p.name+".incomplete`",
 			"CAST(SUM(IF(created_at>=?,input_tokens,NULL)) AS CHAR) AS `"+p.name+".input_tokens`",
 			"CAST(SUM(IF(created_at>=?,output_tokens,NULL)) AS CHAR) AS `"+p.name+".output_tokens`")
-		callArgs = append(callArgs, p.start, p.start, p.start, p.start)
-		inputs = append(inputs, "COUNT(IF(i.created_at>=?,1,NULL)) AS `"+p.name+".sessions`")
-		inputArgs = append(inputArgs, p.start)
+		args = append(args, p.start, p.start, p.start, p.start)
 	}
-	// Queue position one is unique within a session. Later turns and retries never count again.
-	query := "SELECT * FROM (SELECT " + strings.Join(calls, ",") + `
- FROM agent_model_call WHERE created_at>=? AND created_at<?) usage_totals
- CROSS JOIN (SELECT ` + strings.Join(inputs, ",") + `
- FROM agent_input i JOIN agent_session s ON s.id=i.session_id
- WHERE i.queue_order=1 AND i.input_kind='message' AND s.session_kind='root'
- AND i.created_at>=? AND i.created_at<?) session_totals`
-	args := append(append(callArgs, from, until), inputArgs...)
+	query := "SELECT " + strings.Join(calls, ",") + `
+ FROM agent_model_call WHERE created_at>=? AND created_at<?`
 	err := t.tx.GetContext(t.ctx, &out, query, append(args, from, until)...)
 	return out, err
 }

@@ -29,10 +29,10 @@ func runtimeOverview(t *testing.T, f *agentIntegrationFixture, agent uint64) {
 	}
 	before := stats()
 	id := runtimeSession(t, f, agent).Configuration.ID
-	if stats().Today.Sessions != before.Today.Sessions {
-		t.Fatal("counted an empty session")
-	}
 	first := runtimeClaim(t, f, id, "private overview title")
+	if stats().Today.Calls != before.Today.Calls {
+		t.Fatal("counted a model request before the first attempt")
+	}
 	live := sessions(false)
 	if live.ActiveTotal < 1 || len(live.Active) == 0 || live.Active[0].SessionID != id || live.Active[0].Title == nil || live.Active[0].AgentName == "" {
 		t.Fatalf("active session: %+v", live)
@@ -51,6 +51,7 @@ func runtimeOverview(t *testing.T, f *agentIntegrationFixture, agent uint64) {
 			t.Fatal("stale failure shown while another turn is running")
 		}
 	}
+	runtimeAttempt(t, f, second, 1, modelcore.Message{Role: "assistant", Content: "done"})
 	runtimeEnd(t, f, second)
 	recent := sessions(false)
 	if len(recent.Recent) == 0 || recent.Recent[0].RunID != uint64(second.Ref.RunID) || recent.Recent[0].Status != "succeeded" {
@@ -62,8 +63,8 @@ func runtimeOverview(t *testing.T, f *agentIntegrationFixture, agent uint64) {
 		}
 	}
 	after := stats()
-	if after.Today.Sessions != before.Today.Sessions+1 || after.Week.Sessions != before.Week.Sessions+1 || after.Month.Sessions != before.Month.Sessions+1 {
-		t.Fatal("first messages only", before, after)
+	if after.Today.Calls != before.Today.Calls+2 || after.Week.Calls != before.Week.Calls+2 || after.Month.Calls != before.Month.Calls+2 {
+		t.Fatal("expected both model requests in the same session", before, after)
 	}
 	tx, err := f.Store.db.BeginTxx(ctx, nil)
 	if err != nil {
@@ -77,14 +78,15 @@ func runtimeOverview(t *testing.T, f *agentIntegrationFixture, agent uint64) {
 	}
 	// Move just this fixture into a controlled week spanning a month boundary.
 	start := time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC)
-	if _, err = tx.ExecContext(ctx, "UPDATE agent_model_call SET created_at=? WHERE run_id=?", start, uint64(first.Ref.RunID)); err != nil {
+	if _, err = tx.ExecContext(ctx, "UPDATE agent_model_call SET created_at=? WHERE run_id=?", start.Add(-time.Hour), uint64(first.Ref.RunID)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = tx.ExecContext(ctx, "UPDATE agent_input SET created_at=? WHERE session_id=?", start.Add(-time.Hour), id); err != nil {
+	if _, err = tx.ExecContext(ctx, "UPDATE agent_model_call SET created_at=? WHERE run_id=?", start, uint64(second.Ref.RunID)); err != nil {
 		t.Fatal(err)
 	}
 	totals, err := repo.OverviewUsage(start, start.AddDate(0, 0, -2), start, start.Add(time.Hour))
-	if err != nil || totals.Today.Input == nil || *totals.Today.Input != "20" || totals.Week.Output == nil || *totals.Week.Output != "10" || totals.Month.Calls != 1 || totals.Week.Sessions != 1 || totals.Today.Sessions != 0 || totals.Month.Sessions != 0 {
+	if err != nil || totals.Today.Calls != 1 || totals.Week.Calls != 2 || totals.Month.Calls != 1 ||
+		totals.Today.Input == nil || *totals.Today.Input != "20" || totals.Week.Output == nil || *totals.Week.Output != "20" {
 		t.Fatal("boundary totals", totals, err)
 	}
 }

@@ -25,7 +25,6 @@ interface Period {
   output_tokens: string | null;
   model_call_count: number;
   incomplete_call_count: number;
-  new_sessions: number;
 }
 interface Stats {
   generated_at: string;
@@ -81,7 +80,7 @@ function PeriodCard({
           [
             ["输入 Token", tokens(period.input_tokens)],
             ["输出 Token", tokens(period.output_tokens)],
-            ["新会话数", period.new_sessions.toLocaleString("zh-CN")],
+            ["模型请求", period.model_call_count.toLocaleString("zh-CN")],
           ] as const
         ).map(([label, value]) => (
           <div key={label}>

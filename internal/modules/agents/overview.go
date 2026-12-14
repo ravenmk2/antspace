@@ -16,7 +16,6 @@ type OverviewPeriod struct {
 	Output     *string `db:"output_tokens" json:"output_tokens"`
 	Calls      uint64  `db:"calls" json:"model_call_count"`
 	Incomplete uint64  `db:"incomplete" json:"incomplete_call_count"`
-	Sessions   uint64  `db:"sessions" json:"new_sessions"`
 }
 
 type OverviewStats struct {
