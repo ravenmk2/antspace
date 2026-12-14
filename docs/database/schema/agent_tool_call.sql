@@ -37,7 +37,7 @@ CREATE TABLE `agent_tool_call` (
     reconciled_outcome VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NULL,
     last_reconciled_seq BIGINT UNSIGNED NULL,
     created_at DATETIME(3) NOT NULL,
-    deadline_at DATETIME(3) NOT NULL,
+    deadline_at DATETIME(3) NULL,
     dispatch_started_at DATETIME(3) NULL,
     started_at DATETIME(3) NULL,
     finished_at DATETIME(3) NULL,

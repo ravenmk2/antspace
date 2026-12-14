@@ -30,6 +30,7 @@ CREATE TABLE `agent_model_call` (
     response_event_seq BIGINT UNSIGNED NULL,
     input_tokens BIGINT UNSIGNED NULL,
     output_tokens BIGINT UNSIGNED NULL,
+    decode_duration_us BIGINT UNSIGNED NULL,
     cache_read_tokens BIGINT UNSIGNED NULL,
     cache_write_tokens BIGINT UNSIGNED NULL,
     usage_raw JSON NULL,

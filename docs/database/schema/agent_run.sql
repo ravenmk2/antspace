@@ -33,7 +33,7 @@ CREATE TABLE `agent_run` (
     usage_completeness VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     created_at DATETIME(3) NOT NULL,
     started_at DATETIME(3) NULL,
-    deadline_at DATETIME(3) NOT NULL,
+    deadline_at DATETIME(3) NULL,
     stop_requested_at DATETIME(3) NULL,
     stop_actor_kind VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,
     stop_actor_id VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NULL,

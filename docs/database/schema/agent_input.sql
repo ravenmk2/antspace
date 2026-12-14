@@ -27,7 +27,7 @@ CREATE TABLE `agent_input` (
     row_version BIGINT UNSIGNED NOT NULL DEFAULT 1,
     created_at DATETIME(3) NOT NULL,
     updated_at DATETIME(3) NOT NULL,
-    queue_deadline_at DATETIME(3) NOT NULL,
+    queue_deadline_at DATETIME(3) NULL,
     claimed_at DATETIME(3) NULL,
     ended_at DATETIME(3) NULL,
     end_reason VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,

@@ -11,7 +11,7 @@ CREATE TABLE `agent_interaction` (
     request_event_seq BIGINT UNSIGNED NOT NULL,
     request_hash BINARY(32) NOT NULL,
     specification JSON NOT NULL,
-    wait_deadline_at DATETIME(3) NOT NULL,
+    wait_deadline_at DATETIME(3) NULL,
     pending_reply_input_id BIGINT UNSIGNED NULL,
     answer_event_seq BIGINT UNSIGNED NULL,
     decided_by_kind VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,

@@ -23,6 +23,7 @@ CREATE TABLE `dingtalk_app_inbox` (
     agent_session_id BIGINT UNSIGNED NULL,
     next_check_at DATETIME(3) NULL,
     error_code VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    message_context JSON NULL,
     PRIMARY KEY (id),
     UNIQUE KEY uq_dingtalk_app_message (app_id,msg_id),
     UNIQUE KEY uq_app_input (agent_input_id), KEY idx_app_inbox_work (status,next_check_at,id),
