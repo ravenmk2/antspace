@@ -225,8 +225,15 @@ func (r *Runtime) discover(ctx context.Context) error {
 	return nil
 }
 
+func runContext(ctx context.Context, deadline time.Time) (context.Context, context.CancelFunc) {
+	if deadline.IsZero() {
+		return context.WithCancel(ctx)
+	}
+	return context.WithDeadline(ctx, deadline)
+}
+
 func (r *Runtime) StartRoot(ctx context.Context, execution ExecutionContext) {
-	runCtx, runCancel := context.WithDeadline(ctx, execution.Deadline)
+	runCtx, runCancel := runContext(ctx, execution.Deadline)
 	r.mu.Lock()
 	_, duplicate := r.active[execution.Ref.RunID]
 	if !duplicate {
@@ -243,7 +250,7 @@ func (r *Runtime) StartRoot(ctx context.Context, execution ExecutionContext) {
 		defer r.roots.Done()
 		defer runCancel()
 		defer func() { r.mu.Lock(); delete(r.active, execution.Ref.RunID); r.mu.Unlock(); r.Notify() }()
-		slot := &rootSlot{pool: r.rootSlots}
+		slot := &rootSlot{pool: r.rootSlots, runtime: r}
 		var end RunEnd
 		if err := slot.acquire(runCtx); err != nil {
 			end = executionEnd(err)
@@ -273,10 +280,10 @@ func (r *Runtime) StartRoot(ctx context.Context, execution ExecutionContext) {
 }
 
 func (r *Runtime) execute(ctx context.Context, execution ExecutionContext) RunEnd {
-	if execution.Ref.Epoch != r.Epoch || execution.Deadline.IsZero() {
+	if execution.Ref.Epoch != r.Epoch || execution.Deadline.IsZero() && execution.Policy.RunTimeoutSeconds != Unlimited {
 		return RunEnd{Status: Failed, Reason: "EXECUTION_INVALID"}
 	}
-	runCtx, cancel := context.WithDeadline(ctx, execution.Deadline)
+	runCtx, cancel := runContext(ctx, execution.Deadline)
 	defer cancel()
 	workers, tracksWorkers := r.Store.(WorkerStore)
 	if tracksWorkers {
@@ -451,8 +458,9 @@ func (r *Runtime) finishChild(ctx context.Context, request ChildRequest, claim C
 // one before continuing. A newly admitted root may have taken its old slot.
 type rootSlotKey struct{}
 type rootSlot struct {
-	pool chan struct{}
-	held atomic.Bool
+	runtime *Runtime
+	pool    chan struct{}
+	held    atomic.Bool
 }
 
 func (s *rootSlot) acquire(ctx context.Context) error {
@@ -499,24 +507,8 @@ func (r *Runtime) AwaitChildReports(ctx context.Context, ref ExecutionRef) (bool
 		if err != nil || ready || !active {
 			return ready, err
 		}
-		r.mu.Lock()
-		r.parked++
-		r.mu.Unlock()
 		slot, _ := ctx.Value(rootSlotKey{}).(*rootSlot)
-		if slot != nil {
-			slot.release()
-		}
-		r.Notify()
-		select {
-		case <-ctx.Done():
-		case <-signal:
-		}
-		if slot != nil {
-			err = slot.acquire(ctx)
-		}
-		r.mu.Lock()
-		r.parked--
-		r.mu.Unlock()
+		err = slot.wait(ctx, signal, nil)
 		if err != nil {
 			return false, err
 		}
@@ -524,4 +516,28 @@ func (r *Runtime) AwaitChildReports(ctx context.Context, ref ExecutionRef) (bool
 			return false, ctx.Err()
 		}
 	}
+}
+
+// wait parks only at a serial boundary, where no parallel tool can advance
+// this run. Cancellation never waits for a new worker slot.
+func (s *rootSlot) wait(ctx context.Context, signal <-chan struct{}, audit <-chan time.Time) error {
+	if s != nil {
+		r := s.runtime
+		r.mu.Lock()
+		r.parked++
+		r.mu.Unlock()
+		defer func() { r.mu.Lock(); r.parked--; r.mu.Unlock() }()
+		s.release()
+		r.Notify()
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-signal:
+	case <-audit:
+	}
+	if s != nil {
+		return s.acquire(ctx)
+	}
+	return ctx.Err()
 }

@@ -112,7 +112,7 @@ func PlanRecovery(s Session, r Run, epoch string, inputs []Input, interactions [
 	}
 	p := RecoveryPlan{End: end}
 	for n, i := range p.End.Inputs {
-		if i.State == "pending" && !now.Before(i.QueueDeadline) {
+		if i.State == "pending" && !BeforeDeadline(now, i.QueueDeadline) {
 			i.State = "expired"
 			i.Version++
 			p.End.Inputs[n] = i

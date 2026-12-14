@@ -113,7 +113,7 @@ func (s *Service) lockExecution(tx identity.Tx, r Repository, st StateRepository
 	if json.Unmarshal(run.ExecutionPolicySnapshot, &policy) != nil {
 		return out, integrity()
 	}
-	out = executionRows{Session: v, RootSession: rootSession, Run: run, Root: root, Agent: agent, Context: frozen, Execution: agentcore.ExecutionContext{Ref: ref, AgentID: agentcore.ID(v.AgentID), Principal: agentcore.PrincipalRef{Kind: "user", ID: agentcore.ID(v.RunAsUserID)}, ContentSessionID: agentcore.ID(rootSessionID), Policy: policy, Authorization: frozen.Authorization, Model: frozen.Model, Deadline: run.DeadlineAt}}
+	out = executionRows{Session: v, RootSession: rootSession, Run: run, Root: root, Agent: agent, Context: frozen, Execution: agentcore.ExecutionContext{Ref: ref, AgentID: agentcore.ID(v.AgentID), Principal: agentcore.PrincipalRef{Kind: "user", ID: agentcore.ID(v.RunAsUserID)}, ContentSessionID: agentcore.ID(rootSessionID), Policy: policy, Authorization: frozen.Authorization, Model: frozen.Model, Deadline: deadlineValue(run.DeadlineAt)}}
 	out.Execution.PAPIGrants = frozen.PAPIGrants
 	out.Execution.Binding, e = s.executionBinding(tx, root)
 	if e != nil {
@@ -188,3 +188,19 @@ func saveLedger(st StateRepository, row *RunRow, v agentcore.BudgetLedger) error
 	row.BudgetRevision = uint64(v.Version)
 	return st.SaveRun(row)
 }
+
+// Persist absent deadlines as SQL/JSON null. Only core execution uses zero time.
+func deadlineValue(d *time.Time) time.Time {
+	if d == nil {
+		return time.Time{}
+	}
+	return *d
+}
+func optionalDeadline(now time.Time, seconds int, root *time.Time) *time.Time {
+	d := agentcore.BoundedDeadline(now, seconds, deadlineValue(root))
+	if d.IsZero() {
+		return nil
+	}
+	return &d
+}
+func beforeDeadline(now time.Time, d *time.Time) bool { return d == nil || now.Before(*d) }

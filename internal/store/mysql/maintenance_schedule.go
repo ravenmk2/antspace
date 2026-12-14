@@ -40,7 +40,7 @@ func (s *Store) WorkerDelay(ctx context.Context, k workqueue.Kind, epoch string)
 		query = `SELECT IF(EXISTS(SELECT 1 FROM agent_input WHERE status='pending'),UTC_TIMESTAMP(3),NULL)`
 	case workqueue.Deadlines:
 		query = `SELECT MIN(due) FROM (
-   SELECT MIN(LEAST(deadline_at,COALESCE(stop_deadline_at,deadline_at))) due FROM agent_run WHERE root_run_id IS NULL AND finished_at IS NULL
+   SELECT MIN(LEAST(COALESCE(deadline_at,stop_deadline_at),COALESCE(stop_deadline_at,deadline_at))) due FROM agent_run WHERE root_run_id IS NULL AND finished_at IS NULL
    UNION ALL SELECT UTC_TIMESTAMP(3) WHERE EXISTS(SELECT 1 FROM agent_run WHERE root_run_id IS NULL AND settled_at IS NULL AND finished_at IS NOT NULL)
    UNION ALL SELECT MIN(c.deadline_at)+INTERVAL 15 SECOND FROM agent_model_call c JOIN agent_run r ON r.id=c.root_run_id WHERE r.finished_at IS NULL AND c.status='running'
    UNION ALL SELECT MIN(queue_deadline_at) FROM agent_input WHERE status='pending'

@@ -64,6 +64,20 @@ func (s *Service) CreateChild(ctx context.Context, request agentcore.ChildReques
 		if parent.ResultEventSeq != nil {
 			return integrity()
 		}
+		// RunChild subscribes to completions before this transaction. Returning
+		// an empty claim waits outside the locks, without spending a child slot.
+		limit := x.Execution.Policy.MaxParallelChildren
+		// Older frozen policies had at most eight children.
+		if limit == 0 {
+			limit = 8
+		}
+		active, e := st.ActiveChildren(x.Root.ID)
+		if e != nil {
+			return e
+		}
+		if active >= limit {
+			return nil
+		}
 		call, e := preparedCall(st, request.Parent.Ref, parent)
 		if e != nil {
 			return e
@@ -200,7 +214,7 @@ func (s *Service) CreateChild(ctx context.Context, request agentcore.ChildReques
 			return e
 		}
 		out.Created = true
-		out.Execution = agentcore.ExecutionContext{Ref: plan.Run.Ref, AgentID: agentcore.ID(v.AgentID), Principal: x.Execution.Principal, Authorization: x.Execution.Authorization, PAPIGrants: x.Execution.PAPIGrants, ContentSessionID: agentcore.ID(x.RootSession.ID), Policy: x.Execution.Policy, Model: x.Execution.Model, Binding: x.Execution.Binding, Deadline: child.DeadlineAt}
+		out.Execution = agentcore.ExecutionContext{Ref: plan.Run.Ref, AgentID: agentcore.ID(v.AgentID), Principal: x.Execution.Principal, Authorization: x.Execution.Authorization, PAPIGrants: x.Execution.PAPIGrants, ContentSessionID: agentcore.ID(x.RootSession.ID), Policy: x.Execution.Policy, Model: x.Execution.Model, Binding: x.Execution.Binding, Deadline: deadlineValue(child.DeadlineAt)}
 		out.Receipt = eventReceipt(v.ID, 1, v.LastSeq)
 		if x.Session.LastSeq >= from {
 			out.Receipt.Ranges = append(out.Receipt.Ranges, agentcore.EventRange{SessionID: agentcore.ID(x.Session.ID), From: agentcore.Seq(from), Through: agentcore.Seq(x.Session.LastSeq)})

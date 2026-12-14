@@ -10,7 +10,7 @@ import (
 
 func (t *agentsTx) PendingCandidates(after uint64, limit int) ([]a.PendingCandidate, error) {
 	rows := []a.PendingCandidate{}
-	e := t.tx.SelectContext(t.ctx, &rows, `SELECT s.id AS session_id,i.id AS input_id FROM agent_session s JOIN agent d ON d.id=s.agent_id JOIN agent_input i ON i.session_id=s.id AND i.status='pending' WHERE s.id>? AND s.session_kind='root' AND s.archived_at IS NULL AND s.queue_paused=0 AND s.active_run_id IS NULL AND s.active_compaction_id IS NULL AND d.enabled=1 AND i.queue_deadline_at>UTC_TIMESTAMP(3) AND NOT EXISTS(SELECT 1 FROM agent_input older WHERE older.session_id=s.id AND older.status='pending' AND older.queue_order<i.queue_order) ORDER BY s.id LIMIT ?`, after, limit)
+	e := t.tx.SelectContext(t.ctx, &rows, `SELECT s.id AS session_id,i.id AS input_id FROM agent_session s JOIN agent d ON d.id=s.agent_id JOIN agent_input i ON i.session_id=s.id AND i.status='pending' WHERE s.id>? AND s.session_kind='root' AND s.archived_at IS NULL AND s.queue_paused=0 AND s.active_run_id IS NULL AND s.active_compaction_id IS NULL AND d.enabled=1 AND (i.queue_deadline_at IS NULL OR i.queue_deadline_at>UTC_TIMESTAMP(3)) AND NOT EXISTS(SELECT 1 FROM agent_input older WHERE older.session_id=s.id AND older.status='pending' AND older.queue_order<i.queue_order) ORDER BY s.id LIMIT ?`, after, limit)
 	return rows, e
 }
 func (t *agentsTx) ActiveRoots(agent uint64) (int, error) {
@@ -18,6 +18,14 @@ func (t *agentsTx) ActiveRoots(agent uint64) (int, error) {
 	e := t.tx.GetContext(t.ctx, &n, "SELECT COUNT(*) FROM agent_run r JOIN agent_session s ON s.id=r.session_id WHERE s.agent_id=? AND r.root_run_id IS NULL AND r.active_slot=1", agent)
 	return n, e
 }
+
+// Caller holds the root run lock. Use a current read even under repeatable read.
+func (t *agentsTx) ActiveChildren(root uint64) (int, error) {
+	var n int
+	err := t.tx.GetContext(t.ctx, &n, "SELECT COUNT(*) FROM agent_run WHERE root_run_id=? AND finished_at IS NULL FOR UPDATE", root)
+	return n, err
+}
+
 func (t *agentsTx) RunTools(id uint64) ([]a.ToolCallRow, error) {
 	rows := []a.ToolCallRow{}
 	e := t.tx.SelectContext(t.ctx, &rows, "SELECT "+agentToolCallColumns+" FROM agent_tool_call WHERE run_id=? ORDER BY step_no,call_ordinal", id)
@@ -109,7 +117,7 @@ func (t *agentsTx) SessionCounts(id uint64) (a.SessionCounts, error) {
 	if e != nil {
 		return v, e
 	}
-	e = t.tx.GetContext(t.ctx, &v.Interactions, "SELECT COUNT(*) FROM agent_interaction WHERE session_id=? AND ((kind='question' AND status IN ('waiting','continued')) OR (kind='approval' AND status='pending' AND wait_deadline_at>UTC_TIMESTAMP(3)))", id)
+	e = t.tx.GetContext(t.ctx, &v.Interactions, "SELECT COUNT(*) FROM agent_interaction WHERE session_id=? AND ((kind='question' AND status IN ('waiting','continued')) OR (kind='approval' AND status='pending' AND (wait_deadline_at IS NULL OR wait_deadline_at>UTC_TIMESTAMP(3))))", id)
 	return v, e
 }
 func (t *agentsTx) LatestResult(id uint64) (*a.RunResultRef, error) {

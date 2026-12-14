@@ -28,7 +28,7 @@ type CloudLeaseRow struct {
 	ExecutorEpoch     string     `db:"executor_epoch"`
 	FenceVersion      uint64     `db:"fence_version"`
 	AcquiredAt        time.Time  `db:"acquired_at"`
-	LeaseExpiresAt    time.Time  `db:"lease_expires_at"`
+	LeaseExpiresAt    *time.Time `db:"lease_expires_at"`
 	ReleasedAt        *time.Time `db:"released_at"`
 	ReleaseReason     *string    `db:"release_reason"`
 	UpdatedAt         time.Time  `db:"updated_at"`

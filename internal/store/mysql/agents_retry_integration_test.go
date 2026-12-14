@@ -36,8 +36,8 @@ func runtimeModelRetry(t *testing.T, f *agentIntegrationFixture, agent uint64) {
 			}
 			reservation := core.Budget{ModelCalls: 1, InputTokens: 100, OutputTokens: 100}
 			if mode == "budget" {
-				reservation.InputTokens = x.Policy.MaxInputTokens
-				if _, err = f.Store.db.ExecContext(f.Context, "UPDATE agent_run SET budget_limit=JSON_SET(budget_limit,'$.model_calls',1) WHERE id=?", x.Ref.RunID); err != nil {
+				reservation.InputTokens = 1_000_000
+				if _, err = f.Store.db.ExecContext(f.Context, "UPDATE agent_run SET budget_limit=JSON_SET(budget_limit,'$.model_calls',1,'$.input_tokens',1000000) WHERE id=?", x.Ref.RunID); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -239,7 +239,7 @@ func runtimeRetryLimits(t *testing.T, f *agentIntegrationFixture) {
 			}
 			reservation := core.Budget{ModelCalls: 1, InputTokens: 100, OutputTokens: 100}
 			for attempt := uint32(1); attempt <= tc.attempts; attempt++ {
-				draft := core.AttemptDraft{Step: step, Attempt: attempt, Purpose: "generation", RequestHash: hash, Deadline: x.Deadline, Reservation: reservation}
+				draft := core.AttemptDraft{Step: step, Attempt: attempt, Purpose: "generation", RequestHash: hash, Deadline: core.BoundedDeadline(time.Now(), 30, x.Deadline), Reservation: reservation}
 				start, err := f.Agents.FreezeAttempt(f.Context, x.Ref, draft)
 				if err != nil {
 					t.Fatal(attempt, err)

@@ -35,6 +35,13 @@ func (r *ToolRunner) Invoke(ctx context.Context, execution ExecutionContext, cal
 	if interval <= 0 {
 		interval = 100 * time.Millisecond
 	}
+	// Subscribe before reading durable state so even a very fast answer
+	// wakes us. Keep a slow fallback for missed notifications.
+	var question *Subscription
+	if r.Hub != nil && call.Spec.ExecutionClass == "question" {
+		question, _ = r.Hub.Subscribe(call.Ref.SessionID)
+		defer question.Close()
+	}
 	for {
 		// A control dispatcher can block on a child/question but must not hold
 		// a shared execution worker. The per-Run ToolBatch still holds its slot.
@@ -54,13 +61,13 @@ func (r *ToolRunner) Invoke(ctx context.Context, execution ExecutionContext, cal
 			return ToolCompletion{}, err
 		}
 		if admission.Kind == "execute" {
-			if admission.Permit.Call.ID != call.ID || admission.Permit.Call.Ref != call.Ref || admission.Permit.Token == "" || admission.Permit.Deadline.IsZero() {
+			if admission.Permit.Call.ID != call.ID || admission.Permit.Call.Ref != call.Ref || admission.Permit.Token == "" || admission.Permit.Deadline.IsZero() && (call.Spec.ExecutionClass != "child" || execution.Policy.RunTimeoutSeconds != Unlimited) {
 				if pooled {
 					<-r.Workers
 				}
 				return ToolCompletion{}, reject("DISPATCH_PERMIT_INVALID")
 			}
-			dispatchCtx, cancel := context.WithDeadline(ctx, admission.Permit.Deadline)
+			dispatchCtx, cancel := runContext(ctx, admission.Permit.Deadline)
 			observation, dispatchErr := r.dispatch(dispatchCtx, execution, admission.Permit)
 			cancel()
 			if observation.Diagnostic == nil {
@@ -146,8 +153,17 @@ func (r *ToolRunner) Invoke(ctx context.Context, execution ExecutionContext, cal
 			if call.Spec.ExecutionClass != "question" {
 				return ToolCompletion{}, ErrWaitingInput
 			}
-			// Questions yield the shared worker while retaining this turn.
-			// The durable answer or timeout completes the original tool call.
+			if question != nil {
+				var slot *rootSlot
+				if !call.Spec.ParallelSafe && call.Ref.RunID == call.Ref.RootRunID {
+					slot, _ = ctx.Value(rootSlotKey{}).(*rootSlot)
+				}
+				if err := slot.wait(ctx, question.wake, time.After(30*time.Second)); err != nil {
+					return ToolCompletion{}, err
+				}
+				question.Resync()
+				continue
+			}
 			fallthrough
 		case "await_result":
 			timer := time.NewTimer(interval)

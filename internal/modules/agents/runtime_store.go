@@ -82,7 +82,7 @@ func executionAccount(tx identity.Tx, v *SessionRow, active bool) (*identity.Use
 	return user, nil
 }
 func coreInput(view InputView, row *InputRow) (agentcore.Input, error) {
-	v := agentcore.Input{ID: agentcore.ID(row.ID), SessionID: agentcore.ID(row.SessionID), Kind: row.InputKind, Origin: row.OriginKind, Actor: view.Actor, Source: view.Source, ModifiedBy: view.ModifiedBy, WorkspaceFiles: view.WorkspaceFiles, Content: view.Content, Files: view.Files, Answer: view.Answer, Delivery: "next_turn", State: row.Status, Position: row.QueueOrder, AcceptedSeq: agentcore.Seq(row.AcceptedSeq), Revision: agentcore.Version(row.ContentRevision), Version: agentcore.Version(row.RowVersion), QueueDeadline: row.QueueDeadlineAt}
+	v := agentcore.Input{ID: agentcore.ID(row.ID), SessionID: agentcore.ID(row.SessionID), Kind: row.InputKind, Origin: row.OriginKind, Actor: view.Actor, Source: view.Source, ModifiedBy: view.ModifiedBy, WorkspaceFiles: view.WorkspaceFiles, Content: view.Content, Files: view.Files, Answer: view.Answer, Delivery: "next_turn", State: row.Status, Position: row.QueueOrder, AcceptedSeq: agentcore.Seq(row.AcceptedSeq), Revision: agentcore.Version(row.ContentRevision), Version: agentcore.Version(row.RowVersion), QueueDeadline: deadlineValue(row.QueueDeadlineAt)}
 	if row.ClaimedRunID != nil {
 		id := agentcore.ID(*row.ClaimedRunID)
 		v.ClaimedRunID = &id
@@ -175,7 +175,7 @@ func (s *Service) ClaimRoot(ctx context.Context, request agentcore.ClaimRequest)
 			return nil
 		}
 		now := time.Now().UTC().Truncate(time.Millisecond)
-		if !now.Before(input.QueueDeadlineAt) {
+		if !beforeDeadline(now, input.QueueDeadlineAt) {
 			return nil
 		}
 		allowed, e := sessionCallerAllowed(tx, r, v, agent, owner)
@@ -232,7 +232,7 @@ func (s *Service) ClaimRoot(ctx context.Context, request agentcore.ClaimRequest)
 		if e != nil {
 			return e
 		}
-		row := &RunRow{SessionID: v.ID, TriggerInputID: &input.ID, RetryOfRunID: input.RetryOfRunID, RunAsUserID: v.RunAsUserID, OriginKind: input.OriginKind, ActorKind: input.ActorKind, ActorID: input.ActorID, SourceKind: input.SourceKind, SourceID: input.SourceID, Status: "preparing", AgentConfigVersion: agent.RowVersion, ResourceConfigVersion: agent.RowVersion, ExecutionPolicySnapshot: snapshotJSON, ModelSelectionHash: v.ModelSelectionHash, BudgetLimit: limits, BudgetReserved: zero, BudgetUsed: zero, BudgetRevision: 1, ExecutorEpoch: request.Epoch, FenceVersion: 1, UsageCompleteness: "complete", CreatedAt: now, DeadlineAt: now.Add(time.Duration(snapshot.RunTimeoutSeconds) * time.Second), UpdatedAt: now, ContinuationSeq: input.ContinuationSeq}
+		row := &RunRow{SessionID: v.ID, TriggerInputID: &input.ID, RetryOfRunID: input.RetryOfRunID, RunAsUserID: v.RunAsUserID, OriginKind: input.OriginKind, ActorKind: input.ActorKind, ActorID: input.ActorID, SourceKind: input.SourceKind, SourceID: input.SourceID, Status: "preparing", AgentConfigVersion: agent.RowVersion, ResourceConfigVersion: agent.RowVersion, ExecutionPolicySnapshot: snapshotJSON, ModelSelectionHash: v.ModelSelectionHash, BudgetLimit: limits, BudgetReserved: zero, BudgetUsed: zero, BudgetRevision: 1, ExecutorEpoch: request.Epoch, FenceVersion: 1, UsageCompleteness: "complete", CreatedAt: now, DeadlineAt: optionalDeadline(now, snapshot.RunTimeoutSeconds, nil), UpdatedAt: now, ContinuationSeq: input.ContinuationSeq}
 		if request.Epoch == "" {
 			return httpx.Invalid("epoch", "required")
 		}
@@ -309,7 +309,7 @@ func (s *Service) ClaimRoot(ctx context.Context, request agentcore.ClaimRequest)
 			return e
 		}
 		out.Claimed = true
-		out.Execution = agentcore.ExecutionContext{Ref: plan.Run.Ref, AgentID: agentcore.ID(v.AgentID), Principal: coreS.Principal, ContentSessionID: agentcore.ID(v.ID), Policy: snapshot.Policy, Authorization: frozen.Authorization, Model: model, Deadline: row.DeadlineAt}
+		out.Execution = agentcore.ExecutionContext{Ref: plan.Run.Ref, AgentID: agentcore.ID(v.AgentID), Principal: coreS.Principal, ContentSessionID: agentcore.ID(v.ID), Policy: snapshot.Policy, Authorization: frozen.Authorization, Model: model, Deadline: deadlineValue(row.DeadlineAt)}
 		if computer != nil {
 			out.Execution.Binding, e = s.Sandboxes.createCloudLease(tx, computer, row, frozen.Row.CWD)
 			if e != nil {

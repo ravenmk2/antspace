@@ -91,18 +91,19 @@ type ContentBlock struct {
 }
 
 type Policy struct {
-	MaxSteps               uint32 `json:"max_steps"`
-	MaxModelCalls          uint64 `json:"max_model_calls"`
+	MaxSteps               int    `json:"max_steps"`
+	MaxModelCalls          int    `json:"max_model_calls"`
 	MaxModelRetries        int64  `json:"max_model_retries"`
-	MaxToolCalls           uint64 `json:"max_tool_calls"`
-	MaxChildren            uint64 `json:"max_children"`
+	MaxToolCalls           int    `json:"max_tool_calls"`
+	MaxChildren            int    `json:"max_children"`
+	MaxParallelChildren    int    `json:"max_parallel_children"`
 	MaxParallelTools       int    `json:"max_parallel_tools"`
 	RunTimeoutSeconds      int    `json:"run_timeout_seconds"`
 	QueueTimeoutSeconds    int    `json:"queue_timeout_seconds"`
 	QuestionTimeoutSeconds int    `json:"question_timeout_seconds"`
 	ApprovalTimeoutSeconds int    `json:"approval_timeout_seconds"`
-	MaxInputTokens         uint64 `json:"max_input_tokens"`
-	MaxOutputTokens        uint64 `json:"max_output_tokens"`
+	MaxInputTokens         int    `json:"max_input_tokens"`
+	MaxOutputTokens        int    `json:"max_output_tokens"`
 	ApprovalPolicy         string `json:"approval_policy"`
 }
 

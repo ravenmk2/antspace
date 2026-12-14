@@ -129,7 +129,7 @@ func TestCredentialCommandApprovalBoundToGrant(t *testing.T) {
 	run := &RunRow{ID: 3, TriggerInputID: new(uint64(8))}
 	x := executionRows{Run: run, Root: run, Session: &SessionRow{ID: 1}}
 	st := &commandApprovalStore{
-		q:   InteractionRow{ID: 7, SessionID: 1, RunID: 2, Kind: "approval", Status: "approved_once", WaitDeadlineAt: now.Add(time.Minute)},
+		q:   InteractionRow{ID: 7, SessionID: 1, RunID: 2, Kind: "approval", Status: "approved_once", WaitDeadlineAt: new(now.Add(time.Minute))},
 		old: ToolCallRow{ToolKey: "exec_cred", Executed: new(false), ResultEventSeq: new(uint64(4)), ArgumentsHash: []byte("same"), ToolDefinitionSnapshot: json.RawMessage(`{}`), AuthorizationSnapshot: json.RawMessage(`{"resource":{"version":1}}`)},
 	}
 	row := &ToolCallRow{ToolKey: "exec_cred", ArgumentsHash: st.old.ArgumentsHash, AuthorizationSnapshot: json.RawMessage(`{"resource":{"version":2}}`)}
@@ -141,7 +141,7 @@ func TestCredentialCommandApprovalBoundToGrant(t *testing.T) {
 	}
 	check(now, false)
 	row.AuthorizationSnapshot = st.old.AuthorizationSnapshot
-	check(st.q.WaitDeadlineAt, false)
+	check(*st.q.WaitDeadlineAt, false)
 	check(now, true)
 	check(now, false)
 }

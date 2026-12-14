@@ -69,7 +69,7 @@ type InputRow struct {
 	RowVersion            uint64     `db:"row_version"`
 	CreatedAt             time.Time  `db:"created_at"`
 	UpdatedAt             time.Time  `db:"updated_at"`
-	QueueDeadlineAt       time.Time  `db:"queue_deadline_at"`
+	QueueDeadlineAt       *time.Time `db:"queue_deadline_at"`
 	ClaimedAt             *time.Time `db:"claimed_at"`
 	EndedAt               *time.Time `db:"ended_at"`
 	EndReason             *string    `db:"end_reason"`
@@ -107,7 +107,7 @@ type RunRow struct {
 	UsageCompleteness       string          `db:"usage_completeness"`
 	CreatedAt               time.Time       `db:"created_at"`
 	StartedAt               *time.Time      `db:"started_at"`
-	DeadlineAt              time.Time       `db:"deadline_at"`
+	DeadlineAt              *time.Time      `db:"deadline_at"`
 	StopRequestedAt         *time.Time      `db:"stop_requested_at"`
 	StopActorKind           *string         `db:"stop_actor_kind"`
 	StopActorID             *string         `db:"stop_actor_id"`
@@ -210,7 +210,7 @@ type ToolCallRow struct {
 	ReconciledOutcome      *string         `db:"reconciled_outcome"`
 	LastReconciledSeq      *uint64         `db:"last_reconciled_seq"`
 	CreatedAt              time.Time       `db:"created_at"`
-	DeadlineAt             time.Time       `db:"deadline_at"`
+	DeadlineAt             *time.Time      `db:"deadline_at"`
 	DispatchStartedAt      *time.Time      `db:"dispatch_started_at"`
 	StartedAt              *time.Time      `db:"started_at"`
 	FinishedAt             *time.Time      `db:"finished_at"`
@@ -227,7 +227,7 @@ type InteractionRow struct {
 	RequestEventSeq     uint64          `db:"request_event_seq"`
 	RequestHash         []byte          `db:"request_hash"`
 	Specification       json.RawMessage `db:"specification"`
-	WaitDeadlineAt      time.Time       `db:"wait_deadline_at"`
+	WaitDeadlineAt      *time.Time      `db:"wait_deadline_at"`
 	PendingReplyInputID *uint64         `db:"pending_reply_input_id"`
 	AnswerEventSeq      *uint64         `db:"answer_event_seq"`
 	DecidedByKind       *string         `db:"decided_by_kind"`
@@ -413,6 +413,7 @@ type StateRepository interface {
 	RunModelCalls(uint64) ([]ModelCallRow, error)
 	PendingCandidates(uint64, int) ([]PendingCandidate, error)
 	ActiveRoots(uint64) (int, error)
+	ActiveChildren(uint64) (int, error)
 	RunTools(uint64) ([]ToolCallRow, error)
 	FamilyRuns(uint64) ([]RunRow, error)
 	PublicOperation(uint64, bool) (*PublicOperationRow, error)

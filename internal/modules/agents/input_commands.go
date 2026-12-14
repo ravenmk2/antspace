@@ -23,7 +23,7 @@ func pendingInput(st StateRepository, session, id uint64, now time.Time) (*Input
 	if v.Status != "pending" {
 		return nil, httpx.E(409, "INPUT_NOT_PENDING", "输入已不在待处理队列")
 	}
-	if !now.Before(v.QueueDeadlineAt) {
+	if !beforeDeadline(now, v.QueueDeadlineAt) {
 		return nil, httpx.E(409, "INPUT_EXPIRED", "输入已经到期")
 	}
 	return v, nil
@@ -203,7 +203,7 @@ func returnLateAnswer(st StateRepository, session *SessionRow, input *InputRow, 
 		question.Status = "continued"
 	case question.Kind == "approval" && (question.Status == "approved_once" || question.Status == "rejected"):
 		question.Status = "pending"
-		if !now.Before(question.WaitDeadlineAt) {
+		if !beforeDeadline(now, question.WaitDeadlineAt) {
 			question.Status = "expired"
 		}
 		question.DecidedAt, question.DecidedByKind, question.DecidedByID, question.AnswerEventSeq = nil, nil, nil, nil

@@ -126,7 +126,7 @@ export interface EventPayloads {
     root_run_id: string;
     parent_run_id: string | null;
     principal: Principal;
-    deadline_at: string;
+    deadline_at: string | null;
     execution_policy: JsonObject;
   };
   "run/state": {

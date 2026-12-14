@@ -224,3 +224,25 @@ func TestAttemptFailureDistinguishesTransportDeadlineAndCancellation(t *testing.
 		t.Fatalf("root deadline misclassified: err=%v commits=%+v", err, h.commits)
 	}
 }
+
+type resumedHooks struct{ *engineHooks }
+
+func (*resumedHooks) CompletedSteps() uint32 { return 1000 }
+
+func TestEngineResumesBeyondFiniteStepLimit(t *testing.T) {
+	ref := agentcore.ExecutionRef{SessionID: 1, RunID: 2, RootRunID: 2, Epoch: "epoch", Fence: 1}
+	h := &resumedHooks{&engineHooks{ref: ref}}
+	h.prepare = func(step uint32) agentcore.PreparedStep {
+		tool := modelcore.Tool{Name: "check", InputSchema: json.RawMessage(`{"type":"object"}`)}
+		return agentcore.PreparedStep{Ref: ref, Step: step, MaxParallelTools: 20, Tools: []agentcore.ToolSpec{{Definition: tool}}, Request: modelcore.Request{Model: "test", Protocol: modelcore.ChatCompletions, Messages: []modelcore.Message{{Role: "user", Content: "continue"}}, Tools: []modelcore.Tool{tool}}}
+	}
+	h.client = &scriptedClient{invoke: func(_ context.Context, n int, _ modelcore.Request, _ modelcore.Emit) (modelcore.Response, error) {
+		if n == 1 {
+			return modelcore.Response{Message: modelcore.Message{Role: "assistant", ToolCalls: []modelcore.ToolCall{{ID: "a", Name: "check", Arguments: `{}`}}}}, nil
+		}
+		return modelcore.Response{Message: modelcore.Message{Role: "assistant", Content: "done"}}, nil
+	}}
+	if err := (Engine{}).Execute(t.Context(), ref, h); err != nil || !reflect.DeepEqual(h.prepared, []uint32{1001, 1002}) {
+		t.Fatal(h.prepared, err)
+	}
+}

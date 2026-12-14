@@ -39,6 +39,7 @@ export interface RuntimePolicy {
   max_model_retries: number;
   max_tool_calls: number;
   max_children: number;
+  max_parallel_children: number;
   max_parallel_tools: number;
   run_timeout_seconds: number;
   queue_timeout_seconds: number;
@@ -414,7 +415,7 @@ export interface AgentInput extends Versioned, Timestamped {
   delivery: "next_turn" | "next_step";
   state: "pending" | "claimed" | "removed" | "expired" | "cancelled";
   position: string;
-  queue_deadline_at: string;
+  queue_deadline_at: string | null;
   claimed_run_id: string | null;
   accepted_seq: string;
   revision: string;
@@ -432,7 +433,7 @@ export interface InputSummary extends Versioned {
   delivery: AgentInput["delivery"];
   preview: string;
   actor_ref: ActorRef;
-  queue_deadline_at: string;
+  queue_deadline_at: string | null;
 }
 export interface Question {
   id: string;
@@ -459,7 +460,7 @@ interface InteractionBase extends Versioned, Timestamped {
   session_id: string;
   run_id: string;
   tool_call_id: string;
-  expires_at: string;
+  expires_at: string | null;
   answered_by: ActorRef | null;
 }
 export interface QuestionInteraction extends InteractionBase {
@@ -508,7 +509,7 @@ export interface RunSummary {
   started_at: string | null;
   finished_at: string | null;
   settled_at: string | null;
-  deadline_at: string;
+  deadline_at: string | null;
   step_count: number;
   current_step: number;
   model_call_count: number;
@@ -761,7 +762,7 @@ export interface RunMetadata {
   started_at: string | null;
   finished_at: string | null;
   settled_at: string | null;
-  deadline_at: string;
+  deadline_at: string | null;
   model_call_count: number;
   tool_call_count: number;
   unknown_tool_call_count: number;

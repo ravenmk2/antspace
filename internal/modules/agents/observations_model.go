@@ -51,7 +51,7 @@ type RunSummary struct {
 	StartedAt         *time.Time `json:"started_at"`
 	FinishedAt        *time.Time `json:"finished_at"`
 	SettledAt         *time.Time `json:"settled_at"`
-	Deadline          time.Time  `json:"deadline_at"`
+	Deadline          *time.Time `json:"deadline_at"`
 	Steps             uint64     `json:"step_count"`
 	CurrentStep       uint64     `json:"current_step"`
 	ModelCalls        uint64     `json:"model_call_count"`
@@ -100,7 +100,7 @@ type InteractionView struct {
 	Kind         string                    `json:"kind"`
 	Version      string                    `json:"version"`
 	CreatedAt    time.Time                 `json:"created_at"`
-	ExpiresAt    time.Time                 `json:"expires_at"`
+	ExpiresAt    *time.Time                `json:"expires_at"`
 	UpdatedAt    time.Time                 `json:"updated_at"`
 	AnsweredBy   *agentcore.ActorRef       `json:"answered_by"`
 	Status       string                    `json:"status"`
@@ -143,7 +143,7 @@ type InputSummary struct {
 	Delivery string             `json:"delivery"`
 	Preview  string             `json:"preview"`
 	Actor    agentcore.ActorRef `json:"actor_ref"`
-	Deadline time.Time          `json:"queue_deadline_at"`
+	Deadline *time.Time         `json:"queue_deadline_at"`
 	Version  string             `json:"version"`
 }
 type SnapshotState struct {

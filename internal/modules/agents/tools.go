@@ -302,6 +302,11 @@ func (s *Service) PrepareDispatch(ctx context.Context, ref agentcore.ExecutionRe
 			return nil
 		}
 		token := NewStorageKey()
+		// The child runs under the parent lifetime. Physical tool requests
+		// still have a deadline when there is no run deadline.
+		if row.DeadlineAt == nil && call.Spec.ExecutionClass != "child" {
+			row.DeadlineAt = new(now.Add(24 * time.Hour))
+		}
 		row.DispatchToken = &token
 		row.Status = "dispatching"
 		row.DispatchStartedAt = &now
@@ -325,7 +330,7 @@ func (s *Service) PrepareDispatch(ctx context.Context, ref agentcore.ExecutionRe
 		if e = st.SaveToolCall(row); e != nil {
 			return e
 		}
-		out = agentcore.DispatchAdmission{Kind: "execute", Permit: agentcore.DispatchPermit{Call: call, Token: token, Deadline: row.DeadlineAt, Authorization: row.AuthorizationSnapshot, ProjectID: projectID}}
+		out = agentcore.DispatchAdmission{Kind: "execute", Permit: agentcore.DispatchPermit{Call: call, Token: token, Deadline: deadlineValue(row.DeadlineAt), Authorization: row.AuthorizationSnapshot, ProjectID: projectID}}
 		if _, e = appendEvent(st, x.Session, &x.Run.ID, "tool/state", "", map[string]any{"tool_call_id": agentcore.ID(row.ID), "status": "running"}, nil, now); e != nil {
 			return e
 		}
@@ -345,11 +350,11 @@ func (s *Service) PrepareDispatch(ctx context.Context, ref agentcore.ExecutionRe
 }
 
 func (s *Service) openInteraction(st StateRepository, x executionRows, row *ToolCallRow, call agentcore.PreparedToolCall, kind string, now time.Time) (agentcore.ID, error) {
-	deadline := agentcore.BoundedDeadline(now, x.Execution.Policy.ApprovalTimeoutSeconds, x.Run.DeadlineAt)
+	deadline := optionalDeadline(now, x.Execution.Policy.ApprovalTimeoutSeconds, x.Run.DeadlineAt)
 	status := "pending"
 	var spec json.RawMessage
 	if kind == "question" {
-		deadline = agentcore.BoundedDeadline(now, x.Execution.Policy.QuestionTimeoutSeconds, x.Run.DeadlineAt)
+		deadline = optionalDeadline(now, x.Execution.Policy.QuestionTimeoutSeconds, x.Run.DeadlineAt)
 		status = "waiting"
 		var q struct {
 			Questions []agentcore.Question `json:"questions"`

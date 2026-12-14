@@ -112,7 +112,7 @@ func (s *Service) claimQuestionReplies(st StateRepository, session *SessionRow, 
 		if err != nil {
 			return nil, err
 		}
-		if input != nil && input.Status == "pending" && now.Before(input.QueueDeadlineAt) {
+		if input != nil && input.Status == "pending" && beforeDeadline(now, input.QueueDeadlineAt) {
 			inputs = append(inputs, input)
 		}
 	}
@@ -147,7 +147,7 @@ func (s *Service) BeginStep(ctx context.Context, ref agentcore.ExecutionRef, ste
 			return e
 		}
 		now := time.Now().UTC().Truncate(time.Millisecond)
-		if step == 0 || step > x.Execution.Policy.MaxSteps {
+		if !x.Execution.Policy.AllowsStep(step) {
 			return httpx.E(409, "STEP_LIMIT_EXCEEDED", "已达到步骤上限")
 		}
 		if uint64(step) != x.Run.CurrentStepNo+1 {

@@ -58,6 +58,7 @@ const agent: AgentDefinition = {
     max_model_retries: 5,
     max_tool_calls: 200,
     max_children: 4,
+    max_parallel_children: 4,
     max_parallel_tools: 4,
     run_timeout_seconds: 2700,
     queue_timeout_seconds: 1800,
@@ -774,7 +775,45 @@ it("saves unlimited model retries and displays it as a setting", async () => {
     name: "模型 API 自动重试次数",
   });
   expect(retry).toHaveValue(5);
-  const unlimited = screen.getByRole("switch", { name: "不限次数" });
+  const input = screen.getByRole("spinbutton", { name: "输入 Token 预算" });
+  expect(input).toHaveAttribute("max", "1000000000");
+  const inputSwitch = screen.getByRole("switch", {
+    name: "输入 Token 预算无限制",
+  });
+  await user.clear(input);
+  await user.type(input, "50000000");
+  await user.click(inputSwitch);
+  expect(input).toBeDisabled();
+  await user.click(inputSwitch);
+  expect(input).toHaveValue(50000000);
+  for (const label of [
+    "运行期限（秒）",
+    "排队期限（秒）",
+    "最大推理步数",
+    "工具调用上限",
+  ]) {
+    await user.click(screen.getByRole("switch", { name: label + "无限制" }));
+    expect(screen.getByRole("spinbutton", { name: label })).toBeDisabled();
+  }
+  for (const label of ["同时运行子任务数量", "同时执行的工具数"]) {
+    expect(screen.queryByRole("switch", { name: label + "无限制" })).toBeNull();
+    expect(screen.getByRole("spinbutton", { name: label })).toHaveAttribute(
+      "max",
+      "20",
+    );
+    const parallel = screen.getByRole("spinbutton", { name: label });
+    const original = (parallel as HTMLInputElement).value;
+    await user.clear(parallel);
+    await user.type(parallel, "-1");
+    expect(parallel).toBeEnabled();
+    expect(parallel).toBeInvalid();
+    await user.clear(parallel);
+    await user.type(parallel, original);
+  }
+
+  const unlimited = screen.getByRole("switch", {
+    name: "模型 API 自动重试次数无限制",
+  });
   expect(unlimited).not.toBeChecked();
   await user.click(unlimited);
   expect(unlimited).toBeChecked();
@@ -783,6 +822,11 @@ it("saves unlimited model retries and displays it as a setting", async () => {
   await waitFor(() =>
     expect(saved.runtime_policy).toEqual({
       ...agent.runtime_policy,
+      max_input_tokens: 50000000,
+      max_steps: -1,
+      run_timeout_seconds: -1,
+      queue_timeout_seconds: -1,
+      max_tool_calls: -1,
       max_model_retries: -1,
     }),
   );

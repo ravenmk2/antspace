@@ -10,7 +10,7 @@ import (
 
 const (
 	DefaultModelRetries   = 5
-	UnlimitedModelRetries = -1
+	UnlimitedModelRetries = Unlimited
 	MaxModelRetryDelay    = 10 * time.Second
 )
 

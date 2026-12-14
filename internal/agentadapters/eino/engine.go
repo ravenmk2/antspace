@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/cloudwego/eino/adk"
@@ -28,10 +29,11 @@ func (e Engine) Execute(ctx context.Context, ref agentcore.ExecutionRef, hooks a
 		return errors.New("missing execution hooks")
 	}
 	steps := e.MaxSteps
-	if steps == 0 {
-		steps = 200
-	}
-	if steps < 1 || steps > 200 {
+	// Production limits are checked by PrepareStep against the frozen run policy.
+	// Eino substitutes its own small default for non-positive MaxIterations.
+	if steps == 0 || steps == agentcore.Unlimited {
+		steps = math.MaxInt
+	} else if steps < 1 || steps > agentcore.MaxSteps {
 		return errors.New("invalid execution limits")
 	}
 	var completed uint32

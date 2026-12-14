@@ -14,7 +14,7 @@ CREATE TABLE `agent_cloud_computer_lease` (
     `executor_epoch` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     `fence_version` BIGINT UNSIGNED NOT NULL,
     `acquired_at` DATETIME(3) NOT NULL,
-    `lease_expires_at` DATETIME(3) NOT NULL,
+    `lease_expires_at` DATETIME(3) NULL,
     `released_at` DATETIME(3) NULL,
     `release_reason` VARCHAR(100) CHARACTER SET ascii COLLATE ascii_bin NULL,
     `updated_at` DATETIME(3) NOT NULL,

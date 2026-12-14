@@ -54,7 +54,7 @@ func (t *agentsTx) insertCloudFileHold(v *a.CloudOperationRow) error {
 				return errors.New("sandbox exclusively occupied")
 			}
 		}
-		lease = &s.Lease{InstanceID: instance.ID, ConsumerKind: "cloud_file_operation", ConsumerID: strconv.FormatUint(v.ID, 10), Mode: mode, State: "active", ExecutorEpoch: v.ExecutorEpoch, FenceVersion: 1, AcquiredAt: v.CreatedAt, ExpiresAt: v.DeadlineAt, UpdatedAt: v.UpdatedAt}
+		lease = &s.Lease{InstanceID: instance.ID, ConsumerKind: "cloud_file_operation", ConsumerID: strconv.FormatUint(v.ID, 10), Mode: mode, State: "active", ExecutorEpoch: v.ExecutorEpoch, FenceVersion: 1, AcquiredAt: v.CreatedAt, ExpiresAt: &v.DeadlineAt, UpdatedAt: v.UpdatedAt}
 		if e = r.InsertLease(lease); e != nil {
 			return e
 		}

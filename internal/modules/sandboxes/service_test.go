@@ -256,7 +256,7 @@ func TestStaleFenceCannotDispatchAndExpiredLeaseDoesNotAdmitWork(t *testing.T) {
 		t.Fatal("stale fence accepted")
 	}
 	l.FenceVersion++
-	row.ExpiresAt = time.Now().Add(-time.Second)
+	row.ExpiresAt = new(time.Now().Add(-time.Second))
 	m.leases[l.ID] = row
 	if _, err := s.Execute(ctx, *l, "expired", sandboxcore.ExecSpec{Command: "old", Timeout: time.Minute}, sandboxcore.ExecCallbacks{}); err == nil {
 		t.Fatal("expired lease accepted")
@@ -414,7 +414,7 @@ func TestRecoveryBatchesRotatePastUnfinishedWork(t *testing.T) {
 		}
 		for _, id := range []uint64{busy.ID, idle.ID} {
 			row := m.leases[id]
-			row.ExpiresAt = nowUTC().Add(-time.Second)
+			row.ExpiresAt = new(nowUTC().Add(-time.Second))
 			m.leases[id] = row
 		}
 		for range 2 {

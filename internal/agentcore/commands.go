@@ -109,7 +109,7 @@ func PlanAdmission(state AdmissionState, command AdmissionCommand, now time.Time
 	if plan.Session.NextInputOrder == 0 {
 		plan.Session.NextInputOrder = 1
 	}
-	i := Input{WorkspaceFiles: append([]WorkspaceFile(nil), command.WorkspaceFiles...), ID: command.InputID, SessionID: s.ID, Kind: command.Kind, Origin: command.Origin, Actor: command.Actor, Source: command.Source, Content: append([]TextBlock(nil), command.Content...), Files: append([]FileRef(nil), command.Files...), Delivery: "next_turn", State: "pending", Position: plan.Session.NextInputOrder, Revision: 1, Version: 1, QueueDeadline: now.Add(time.Duration(state.Policy.QueueTimeoutSeconds) * time.Second)}
+	i := Input{WorkspaceFiles: append([]WorkspaceFile(nil), command.WorkspaceFiles...), ID: command.InputID, SessionID: s.ID, Kind: command.Kind, Origin: command.Origin, Actor: command.Actor, Source: command.Source, Content: append([]TextBlock(nil), command.Content...), Files: append([]FileRef(nil), command.Files...), Delivery: "next_turn", State: "pending", Position: plan.Session.NextInputOrder, Revision: 1, Version: 1, QueueDeadline: BoundedDeadline(now, state.Policy.QueueTimeoutSeconds, time.Time{})}
 	plan.Session.NextInputOrder++
 	i.AcceptedSeq = plan.Session.LastSeq + 1
 	e, err := NewEvent(s.ID, i.AcceptedSeq, nil, "input/accepted", "", map[string]any{"input": i}, now)
@@ -141,7 +141,7 @@ func PlanClaim(s Session, input Input, runID ID, epoch string, policy Policy, no
 	if input.SessionID != s.ID || input.State != "pending" {
 		return ClaimPlan{}, reject("INPUT_NOT_PENDING")
 	}
-	if !now.Before(input.QueueDeadline) {
+	if !BeforeDeadline(now, input.QueueDeadline) {
 		return ClaimPlan{}, reject("INPUT_EXPIRED")
 	}
 	if s.ModelLockedAt == nil || s.Model == nil || runID == 0 || epoch == "" {
@@ -152,7 +152,7 @@ func PlanClaim(s Session, input Input, runID ID, epoch string, policy Policy, no
 	input.ClaimedRunID = &runID
 	input.Delivery = "next_turn"
 	s.ActiveRunID = &runID
-	r := Run{Ref: ExecutionRef{SessionID: s.ID, RunID: runID, RootRunID: runID, Epoch: epoch, Fence: 1}, Principal: s.Principal, TriggerInputID: input.ID, Status: Preparing, Policy: policy, Deadline: now.Add(time.Duration(policy.RunTimeoutSeconds) * time.Second), Budget: BudgetLedger{Limit: LimitFromPolicy(policy), Version: 1}}
+	r := Run{Ref: ExecutionRef{SessionID: s.ID, RunID: runID, RootRunID: runID, Epoch: epoch, Fence: 1}, Principal: s.Principal, TriggerInputID: input.ID, Status: Preparing, Policy: policy, Deadline: BoundedDeadline(now, policy.RunTimeoutSeconds, time.Time{}), Budget: BudgetLedger{Limit: LimitFromPolicy(policy), Version: 1}}
 	return ClaimPlan{Session: s, Input: input, Run: r}, nil
 }
 
@@ -267,7 +267,7 @@ func CheckPendingEdit(s Session, i Input, expected Version, now time.Time) error
 	if i.State != "pending" {
 		return reject("INPUT_NOT_PENDING")
 	}
-	if !now.Before(i.QueueDeadline) {
+	if !BeforeDeadline(now, i.QueueDeadline) {
 		return reject("INPUT_EXPIRED")
 	}
 	return nil

@@ -61,7 +61,7 @@ func (h *PersistentHooks) RepairImageFiles(ctx context.Context, step PreparedSte
 }
 
 func (h *PersistentHooks) PrepareStep(ctx context.Context, ref ExecutionRef, step uint32) (PreparedStep, error) {
-	if ref != h.Execution.Ref || step < 1 || step > h.Execution.Policy.MaxSteps {
+	if ref != h.Execution.Ref || !h.Execution.Policy.AllowsStep(step) {
 		return PreparedStep{}, reject("STEP_LIMIT_EXCEEDED")
 	}
 	if h.Prepare == nil {
@@ -110,7 +110,7 @@ func (h *PersistentHooks) BeginAttempt(ctx context.Context, step PreparedStep, a
 		timeout = 180 * time.Second
 	}
 	deadline := time.Now().Add(timeout)
-	if h.Execution.Deadline.Before(deadline) {
+	if !h.Execution.Deadline.IsZero() && h.Execution.Deadline.Before(deadline) {
 		deadline = h.Execution.Deadline
 	}
 	// Resolve availability before reserving a remote attempt; the host factory

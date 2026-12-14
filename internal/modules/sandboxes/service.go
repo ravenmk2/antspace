@@ -68,7 +68,7 @@ func (s *Service) Acquire(ctx context.Context, id uint64, consumerKind, consumer
 			return err
 		}
 		for _, l := range leases {
-			if l.ConsumerKind == consumerKind && l.ConsumerID == consumerID && l.Mode == mode && l.State == "active" && nowUTC().Before(l.ExpiresAt) {
+			if l.ConsumerKind == consumerKind && l.ConsumerID == consumerID && l.Mode == mode && l.State == "active" && (l.ExpiresAt == nil || nowUTC().Before(*l.ExpiresAt)) {
 				out = &l
 				return nil
 			}
@@ -77,7 +77,7 @@ func (s *Service) Acquire(ctx context.Context, id uint64, consumerKind, consumer
 			}
 		}
 		now := nowUTC()
-		out = &Lease{InstanceID: id, ConsumerKind: consumerKind, ConsumerID: consumerID, Mode: mode, State: "active", ExecutorEpoch: s.Epoch, FenceVersion: 1, AcquiredAt: now, ExpiresAt: now.Add(ttl), UpdatedAt: now}
+		out = &Lease{InstanceID: id, ConsumerKind: consumerKind, ConsumerID: consumerID, Mode: mode, State: "active", ExecutorEpoch: s.Epoch, FenceVersion: 1, AcquiredAt: now, ExpiresAt: new(now.Add(ttl)), UpdatedAt: now}
 		return r.InsertLease(out)
 	})
 	return out, err
@@ -124,7 +124,7 @@ func lockLease(r Repository, expected Lease, mutation bool) (*Instance, error) {
 	if err != nil {
 		return nil, err
 	}
-	if v == nil || v.State != "ready" || v.FinishedAt != nil || l == nil || l.InstanceID != v.ID || l.FenceVersion != expected.FenceVersion || l.State != "active" || mutation && l.Mode == "observer" || l.ReleasedAt != nil || !nowUTC().Before(l.ExpiresAt) {
+	if v == nil || v.State != "ready" || v.FinishedAt != nil || l == nil || l.InstanceID != v.ID || l.FenceVersion != expected.FenceVersion || l.State != "active" || mutation && l.Mode == "observer" || l.ReleasedAt != nil || l.ExpiresAt != nil && !nowUTC().Before(*l.ExpiresAt) {
 		return nil, fail("SANDBOX_LEASE_FENCED")
 	}
 	return v, nil

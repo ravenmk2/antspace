@@ -28,7 +28,7 @@ func (s *Service) Recover(ctx context.Context, epoch string, limit int) (bool, e
 	}
 	for _, row := range rows {
 		ref := agentcore.ExecutionRef{SessionID: agentcore.ID(row.SessionID), RunID: agentcore.ID(row.ID), RootRunID: agentcore.ID(row.ID), Epoch: row.ExecutorEpoch, Fence: row.FenceVersion}
-		if s.ResumeRoot != nil && row.Status == "running" && time.Now().Before(row.DeadlineAt) {
+		if s.ResumeRoot != nil && row.Status == "running" && beforeDeadline(time.Now(), row.DeadlineAt) {
 			execution, ok, err := s.recoverBackgroundParent(ctx, ref, epoch)
 			if err != nil {
 				return false, err
@@ -80,7 +80,7 @@ func (s *Service) ConvergeDue(ctx context.Context, now time.Time, limit int) ([]
 	}
 	for _, row := range roots {
 		end := agentcore.RunEnd{Status: agentcore.Interrupted, Reason: "model_attempt_expired"}
-		if !now.Before(row.DeadlineAt) {
+		if !beforeDeadline(now, row.DeadlineAt) {
 			end.Reason = "deadline_exceeded"
 		}
 		if row.StopDeadlineAt != nil && !now.Before(*row.StopDeadlineAt) {
@@ -120,7 +120,7 @@ func (s *Service) ConvergeDue(ctx context.Context, now time.Time, limit int) ([]
 			if e != nil {
 				return e
 			}
-			if input == nil || input.Status != "pending" || now.Before(input.QueueDeadlineAt) {
+			if input == nil || input.Status != "pending" || beforeDeadline(now, input.QueueDeadlineAt) {
 				return nil
 			}
 			from := v.LastSeq + 1
@@ -182,7 +182,7 @@ func (s *Service) expireInteraction(ctx context.Context, id uint64, now time.Tim
 		if e != nil {
 			return e
 		}
-		if q == nil || now.Before(q.WaitDeadlineAt) || q.Kind == "question" && q.Status != "waiting" || q.Kind == "approval" && q.Status != "pending" {
+		if q == nil || beforeDeadline(now, q.WaitDeadlineAt) || q.Kind == "question" && q.Status != "waiting" || q.Kind == "approval" && q.Status != "pending" {
 			return nil
 		}
 		ci, e := coreInteraction(q)

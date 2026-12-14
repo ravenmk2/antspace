@@ -352,8 +352,10 @@ function QueuedInput({
             ))}
           </div>
           <p className="mt-3 text-xs text-muted">
-            截止 {new Date(input.queue_deadline_at).toLocaleString()} · 修订{" "}
-            {input.revision}
+            {input.queue_deadline_at
+              ? `截止 ${new Date(input.queue_deadline_at).toLocaleString()}`
+              : "排队无期限"}{" "}
+            · 修订 {input.revision}
             {input.last_modified_by && " · 曾被修改"}
           </p>
           {action.recovery}

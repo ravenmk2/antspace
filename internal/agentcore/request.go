@@ -10,7 +10,7 @@ import (
 
 // BuildPreparedStep uses the configured system prompt and the tools admitted for this step.
 func BuildPreparedStep(ref ExecutionRef, step uint32, locked LockedModel, system string, manifest SurfaceManifest, messages []modelcore.Message, tools []ToolSpec, parallel int) (PreparedStep, error) {
-	if step == 0 || locked.RemoteModelID == "" || locked.Protocol != modelcore.ChatCompletions && locked.Protocol != modelcore.AnthropicMessages || parallel < 1 || parallel > 16 {
+	if step == 0 || locked.RemoteModelID == "" || locked.Protocol != modelcore.ChatCompletions && locked.Protocol != modelcore.AnthropicMessages || parallel < 1 || parallel > MaxParallel {
 		return PreparedStep{}, invalid("prepared_step")
 	}
 	if locked.Parameters["response_format"] != nil && locked.Capabilities.StructuredOutput != modelcore.Supported {

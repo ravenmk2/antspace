@@ -510,7 +510,21 @@ func cloudUnknownCommentIntegration(t *testing.T, f *agentIntegrationFixture, cl
 			t.Fatal(err)
 		}
 	}
+	// Reuse the same computer with a finite run. Both types of lease must
+	// release on reconciliation, independently of the configured deadline.
+	tag, err = host.GetDefinition(ctx, f.AdminToken, agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := tag.Data.(*a.Definition).RuntimePolicy
+	policy.RunTimeout = 3600
+	if _, err = host.PatchDefinition(ctx, f.AdminToken, agent.ID, tag.Tag, a.DefinitionPatch{RuntimePolicy: a.Field[a.RuntimePolicy]{Set: true, Value: policy}}); err != nil {
+		t.Fatal(err)
+	}
 	next := runtimeClaim(t, f, runtimeSession(t, f, agent.ID).Configuration.ID, "next review")
+	if next.Deadline.IsZero() {
+		t.Fatal("finite run lost its deadline")
+	}
 	if x.Binding == nil || next.Binding == nil || next.Binding.ComputerID != x.Binding.ComputerID || x.Binding.ID == next.Binding.ID {
 		t.Fatal("next review did not acquire a new lease on the same computer")
 	}
@@ -520,7 +534,7 @@ func cloudUnknownCommentIntegration(t *testing.T, f *agentIntegrationFixture, cl
 	var verified bool
 	err = f.Store.db.GetContext(ctx, &verified, `SELECT c.status='outcome_unknown' AND c.reconciled_outcome IS NULL
  AND c.authorization_snapshot->'$.requires_sandbox'=CAST('false' AS JSON) AND r.settled_at IS NULL
- AND l.released_at < l.lease_expires_at AND s.released_at=l.released_at AND s.fence_version=2
+ AND l.lease_expires_at IS NULL AND s.lease_expires_at IS NULL AND l.released_at IS NOT NULL AND s.released_at=l.released_at AND s.fence_version=2
  FROM agent_tool_call c JOIN agent_run r ON r.id=c.root_run_id
  JOIN agent_cloud_computer_lease l ON l.root_run_id=r.id JOIN sandbox_lease s ON s.id=l.sandbox_lease_id WHERE c.id=?`, call.ID)
 	if err != nil || !verified {

@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
+	"github.com/ravenmk2/antspace/internal/agentcore"
 	"github.com/ravenmk2/antspace/internal/modelcore"
 )
 
@@ -46,7 +48,7 @@ type RunConfig struct {
 // enable ADK retry, checkpoint recovery, child agents, failover or compaction.
 // It streams through Emit while ADK consumes complete, already committed messages.
 func Run(ctx context.Context, config RunConfig) (modelcore.Response, error) {
-	if config.Client == nil || config.MaxSteps < 1 || config.MaxSteps > 200 || config.Hooks.BeforeModel == nil || config.Hooks.CommitModel == nil || (len(config.Request.Tools) > 0 && config.Hooks.Dispatch == nil) {
+	if config.Client == nil || config.MaxSteps != agentcore.Unlimited && (config.MaxSteps < 1 || config.MaxSteps > agentcore.MaxSteps) || config.Hooks.BeforeModel == nil || config.Hooks.CommitModel == nil || (len(config.Request.Tools) > 0 && config.Hooks.Dispatch == nil) {
 		return modelcore.Response{}, errors.New("incomplete execution adapter configuration")
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -71,7 +73,11 @@ func Run(ctx context.Context, config RunConfig) (modelcore.Response, error) {
 		}
 		tools = append(tools, &hostTool{info: &info, bridge: bridge})
 	}
-	agent, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{Name: "controlled_execution", Model: bridge, MaxIterations: config.MaxSteps, ToolsConfig: adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: tools, ExecuteSequentially: true}}})
+	iterations := config.MaxSteps
+	if iterations == agentcore.Unlimited {
+		iterations = math.MaxInt
+	}
+	agent, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{Name: "controlled_execution", Model: bridge, MaxIterations: iterations, ToolsConfig: adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: tools, ExecuteSequentially: true}}})
 	if err != nil {
 		return modelcore.Response{}, fmt.Errorf("initialize execution adapter: %w", err)
 	}
@@ -113,7 +119,7 @@ func (m *chatModel) Generate(ctx context.Context, input []*schema.Message, _ ...
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if m.step >= m.config.MaxSteps {
+	if m.config.MaxSteps != agentcore.Unlimited && m.step >= m.config.MaxSteps {
 		return nil, errors.New("execution step limit exceeded")
 	}
 	m.step++

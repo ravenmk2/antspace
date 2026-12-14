@@ -34,23 +34,25 @@ type CommandReceipt = commandstate.CommandReceipt
 type ResourceRef = commandstate.ResourceRef
 
 type RuntimePolicy struct {
-	MaxSteps         int    `json:"max_steps"`
-	MaxModelCalls    int    `json:"max_model_calls"`
-	MaxModelRetries  int64  `json:"max_model_retries"`
-	MaxToolCalls     int    `json:"max_tool_calls"`
-	MaxChildren      int    `json:"max_children"`
-	MaxParallelTools int    `json:"max_parallel_tools"`
-	RunTimeout       int    `json:"run_timeout_seconds"`
-	QueueTimeout     int    `json:"queue_timeout_seconds"`
-	QuestionTimeout  int    `json:"question_timeout_seconds"`
-	ApprovalTimeout  int    `json:"approval_timeout_seconds"`
-	MaxInputTokens   uint64 `json:"max_input_tokens"`
-	MaxOutputTokens  uint64 `json:"max_output_tokens"`
+	MaxSteps            int   `json:"max_steps"`
+	MaxModelCalls       int   `json:"max_model_calls"`
+	MaxModelRetries     int64 `json:"max_model_retries"`
+	MaxToolCalls        int   `json:"max_tool_calls"`
+	MaxChildren         int   `json:"max_children"`
+	MaxParallelChildren int   `json:"max_parallel_children"`
+	MaxParallelTools    int   `json:"max_parallel_tools"`
+	RunTimeout          int   `json:"run_timeout_seconds"`
+	QueueTimeout        int   `json:"queue_timeout_seconds"`
+	QuestionTimeout     int   `json:"question_timeout_seconds"`
+	ApprovalTimeout     int   `json:"approval_timeout_seconds"`
+	MaxInputTokens      int   `json:"max_input_tokens"`
+	MaxOutputTokens     int   `json:"max_output_tokens"`
 }
 
 func (p *RuntimePolicy) UnmarshalJSON(data []byte) error {
 	type policy RuntimePolicy
-	value := policy{MaxModelRetries: agentcore.DefaultModelRetries}
+	// Before separate concurrency controls, a run could start up to eight children.
+	value := policy{MaxModelRetries: agentcore.DefaultModelRetries, MaxParallelChildren: 8}
 	if err := json.Unmarshal(data, &value); err != nil {
 		return err
 	}

@@ -99,7 +99,7 @@ func commandTool(st StateRepository, ref agentcore.ExecutionRef, id uint64, key 
 	if e != nil {
 		return nil, e
 	}
-	if call == nil || call.RunID != uint64(ref.RunID) || call.RootRunID != uint64(ref.RootRunID) || call.ToolKey != key || call.ResultEventSeq != nil || call.DispatchToken == nil || call.ExecutorEpoch != ref.Epoch || call.FenceVersion != ref.Fence || !time.Now().Before(call.DeadlineAt) {
+	if call == nil || call.RunID != uint64(ref.RunID) || call.RootRunID != uint64(ref.RootRunID) || call.ToolKey != key || call.ResultEventSeq != nil || call.DispatchToken == nil || call.ExecutorEpoch != ref.Epoch || call.FenceVersion != ref.Fence || call.DeadlineAt == nil || !time.Now().Before(*call.DeadlineAt) {
 		return nil, httpx.E(409, "TOOL_NOT_DISPATCHING", "工具尚未派发或已结束")
 	}
 	return call, nil
@@ -201,7 +201,7 @@ func (s *CloudService) reserveCommand(ctx context.Context, ref agentcore.Executi
 			return httpx.E(409, "SANDBOX_EXECUTION_ALREADY_EXISTS", "已有执行意图，不能重复派发")
 		}
 		now := time.Now().UTC().Truncate(time.Millisecond)
-		deadline := x.Root.DeadlineAt
+		deadline := agentcore.BoundedDeadline(now, 86400, deadlineValue(x.Root.DeadlineAt))
 		if !deadline.After(now) {
 			return httpx.E(409, "DEADLINE_EXCEEDED", "执行期限已到")
 		}
@@ -943,7 +943,7 @@ func (s *CloudService) reconcileCommand(ctx context.Context, initial CloudExecut
 		if root == nil {
 			return integrity()
 		}
-		mustCancel = len(forceCancel) > 0 && forceCancel[0] || agentcore.RunStatus(root.Status).Terminal() || root.Status == "stopping" || !now.Before(row.DeadlineAt) || !now.Before(root.DeadlineAt)
+		mustCancel = len(forceCancel) > 0 && forceCancel[0] || agentcore.RunStatus(root.Status).Terminal() || root.Status == "stopping" || !now.Before(row.DeadlineAt) || !beforeDeadline(now, root.DeadlineAt)
 		if row.Status == "prepared" && (row.ExecutorEpoch != s.Epoch || mustCancel) {
 			row.Status = "failed"
 			row.FinishedAt = &now

@@ -250,3 +250,47 @@ func TestRuntimeDeadlineTerminatesLogicalRunDespiteIgnoringEngine(t *testing.T) 
 		t.Fatalf("unbounded termination %+v", end)
 	}
 }
+
+func TestQuestionParksAndReacquiresRootSlot(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	ref := ExecutionRef{SessionID: 1, RunID: 2, RootRunID: 2}
+	call := PreparedToolCall{ID: 4, Ref: ref, Spec: ToolSpec{ExecutionClass: "question"}}
+	receipt := CommitReceipt{ToolCallID: 4, ToolResultSessionID: 1, ToolResultSeq: 5, Ranges: []EventRange{{SessionID: 1, From: 5, Through: 5}}}
+	store := &toolStoreStub{call: call, await: true, waitResult: &ToolCompletion{Status: "succeeded", Content: "answered", Receipt: receipt}}
+	runner, err := NewToolRunner(store, toolDispatchFunc(func(context.Context, ExecutionContext, DispatchPermit) (DispatchObservation, error) {
+		return DispatchObservation{}, errors.New("unexpected dispatch")
+	}), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner.Hub = NewHub("test")
+	runtime := &Runtime{wake: make(chan struct{}, 1)}
+	slot := &rootSlot{pool: make(chan struct{}, 1), runtime: runtime}
+	if err = slot.acquire(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer slot.release()
+	done := make(chan error, 1)
+	go func() {
+		_, e := runner.Invoke(context.WithValue(ctx, rootSlotKey{}, slot), ExecutionContext{Ref: ref}, call)
+		done <- e
+	}()
+	select {
+	case <-ctx.Done():
+		t.Fatal("question kept the only root slot")
+	case <-runtime.wake:
+	}
+	if len(slot.pool) != 0 {
+		t.Fatal("question did not park")
+	}
+	runner.Hub.Committed(ctx, receipt)
+	select {
+	case <-ctx.Done():
+		t.Fatal("no resume after answer")
+	case err = <-done:
+	}
+	if err != nil || len(slot.pool) != 1 || runtime.parked != 0 {
+		t.Fatal("question resume", err)
+	}
+}

@@ -13,7 +13,7 @@ import (
 )
 
 func policy() Policy {
-	return Policy{MaxSteps: 8, MaxModelCalls: 20, MaxToolCalls: 20, MaxChildren: 2, MaxParallelTools: 2, RunTimeoutSeconds: 120, QueueTimeoutSeconds: 120, QuestionTimeoutSeconds: 5, ApprovalTimeoutSeconds: 15, MaxInputTokens: 10000, MaxOutputTokens: 10000, ApprovalPolicy: "ask"}
+	return Policy{MaxSteps: 8, MaxModelCalls: 20, MaxToolCalls: 20, MaxChildren: 2, MaxParallelChildren: 2, MaxParallelTools: 2, RunTimeoutSeconds: 120, QueueTimeoutSeconds: 120, QuestionTimeoutSeconds: 5, ApprovalTimeoutSeconds: 15, MaxInputTokens: 10000, MaxOutputTokens: 10000, ApprovalPolicy: "ask"}
 }
 func code(t *testing.T, err error, want string) {
 	t.Helper()
@@ -164,7 +164,7 @@ func TestStopOldTerminalAndBudgetUnknown(t *testing.T) {
 	if p.Changed || p.Session.QueuePaused {
 		t.Fatal("old stop paused new run")
 	}
-	b := BudgetLedger{Limit: Budget{ModelCalls: 2, InputTokens: 10}}
+	b := BudgetLedger{Limit: BudgetLimit{ModelCalls: 2, InputTokens: 10}}
 	b, reservation, err := b.Reserve(Budget{ModelCalls: 1, InputTokens: 8})
 	if err != nil {
 		t.Fatal(err)
@@ -384,5 +384,47 @@ func TestEmptyStreamDeltasRetainRequiredPublicFields(t *testing.T) {
 				t.Fatal("wrong delta variant")
 			}
 		}
+	}
+}
+
+func TestUnlimitedRunStillAccountsForUsageAndCanBeStopped(t *testing.T) {
+	p := policy()
+	p.MaxSteps, p.MaxModelCalls, p.MaxToolCalls, p.MaxChildren, p.MaxInputTokens, p.MaxOutputTokens = -1, -1, -1, -1, -1, -1
+	p.RunTimeoutSeconds, p.QueueTimeoutSeconds, p.QuestionTimeoutSeconds, p.ApprovalTimeoutSeconds = -1, -1, -1, -1
+	p.MaxParallelChildren, p.MaxParallelTools = 20, 20
+	if err := ValidatePolicy(p); err != nil || !p.AllowsStep(1001) || p.AllowsStep(0) {
+		t.Fatal(p, err)
+	}
+	ledger := BudgetLedger{Limit: LimitFromPolicy(p)}
+	actual := Budget{ModelCalls: 10001, ToolCalls: 10001, Children: 101, InputTokens: 1_000_000_001, OutputTokens: 10_000_001}
+	ledger, r, err := ledger.Reserve(actual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger, _, err = ledger.Settle(r, &actual)
+	if err != nil || ledger.Used != actual || ledger.Reserved != (Budget{}) {
+		t.Fatal(ledger, err)
+	}
+	ledger.Limit.Children = 101
+	_, _, err = ledger.Reserve(Budget{Children: 1})
+	code(t, err, "BUDGET_EXCEEDED")
+	now := time.Now()
+	deadline := BoundedDeadline(now, p.RunTimeoutSeconds, time.Time{})
+	ctx, cancel := runContext(t.Context(), deadline)
+	defer cancel()
+	if !deadline.IsZero() || !BeforeDeadline(now.Add(365*24*time.Hour), deadline) {
+		t.Fatal("unlimited run expired")
+	}
+	capAt := now.Add(time.Minute)
+	if !BoundedDeadline(now, 60, deadline).Equal(capAt) || !BoundedDeadline(now, -1, capAt).Equal(capAt) {
+		t.Fatal("missing request or parent bound")
+	}
+	for _, q := range []Interaction{{Kind: "question", Status: "waiting"}, {Kind: "approval", Status: "pending"}} {
+		_, err = PlanInteractionExpiry(q, now.Add(48*time.Hour))
+		code(t, err, "NOT_DUE")
+	}
+	cancel()
+	if ctx.Err() != context.Canceled {
+		t.Fatal("unlimited run could not be stopped")
 	}
 }

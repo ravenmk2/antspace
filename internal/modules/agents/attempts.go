@@ -84,7 +84,7 @@ func (s *Service) FreezeAttempt(ctx context.Context, ref agentcore.ExecutionRef,
 		if d.Step.Ref != ref || d.Attempt == 0 || d.Purpose != "generation" || d.CompactionID != nil || uint64(d.Step.Step) != x.Run.CurrentStepNo || d.Step.Manifest.Revision != agentcore.Version(x.Session.SurfaceRevision) {
 			return httpx.E(409, "SURFACE_CHANGED", "模型请求源已变化")
 		}
-		if !now.Before(d.Deadline) || d.Deadline.After(x.Run.DeadlineAt) {
+		if !now.Before(d.Deadline) || x.Run.DeadlineAt != nil && d.Deadline.After(*x.Run.DeadlineAt) {
 			return httpx.E(409, "DEADLINE_EXCEEDED", "模型调用期限无效")
 		}
 		hash, e := agentcore.ContentHash(d.Step.Request)
@@ -553,8 +553,8 @@ func (s *Service) CompleteAttempt(ctx context.Context, ref agentcore.ExecutionRe
 			var retry *modelRetry
 			var recovery bool
 			limit := x.Execution.Policy.MaxModelRetries
-			if x.Run.Status == "running" && x.Root.Status == "running" && now.Before(x.Run.DeadlineAt) {
-				if delay, allowed := agentcore.ModelRetryDelay(outcome, call.AttemptNo, limit, rand.Float64()); allowed && now.Add(delay).Before(x.Run.DeadlineAt) {
+			if x.Run.Status == "running" && x.Root.Status == "running" && beforeDeadline(now, x.Run.DeadlineAt) {
+				if delay, allowed := agentcore.ModelRetryDelay(outcome, call.AttemptNo, limit, rand.Float64()); allowed && beforeDeadline(now.Add(delay), x.Run.DeadlineAt) {
 					stage := "request"
 					if outcome.StreamStarted || partial || len(outcome.Response.Message.ToolCalls) > 0 {
 						stage = "stream"

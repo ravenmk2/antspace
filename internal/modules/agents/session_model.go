@@ -170,7 +170,7 @@ type InputView struct {
 	Delivery        string                    `json:"delivery"`
 	State           string                    `json:"state"`
 	Position        uint64                    `json:"position,string"`
-	QueueDeadline   time.Time                 `json:"queue_deadline_at"`
+	QueueDeadline   *time.Time                `json:"queue_deadline_at"`
 	ClaimedRunID    *uint64                   `json:"claimed_run_id,string"`
 	AcceptedSeq     uint64                    `json:"accepted_seq,string"`
 	Revision        uint64                    `json:"revision,string"`

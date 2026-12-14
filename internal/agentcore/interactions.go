@@ -176,7 +176,7 @@ func PlanAnswer(session Session, interaction Interaction, expected Version, acto
 	interaction.Answer = &answer
 	interaction.AnsweredBy = &actor
 	interaction.Version++
-	if interaction.Status == "waiting" && now.Before(interaction.Deadline) && session.ActiveRunID != nil && *session.ActiveRunID == interaction.RunID {
+	if interaction.Status == "waiting" && BeforeDeadline(now, interaction.Deadline) && session.ActiveRunID != nil && *session.ActiveRunID == interaction.RunID {
 		interaction.Status = "answered"
 		interaction.PendingReplyInputID = nil
 		return InteractionPlan{Interaction: interaction, Delivery: "tool_result", SettleTool: true, ToolStatus: "succeeded"}, nil
@@ -209,7 +209,7 @@ func PlanDecision(session Session, interaction Interaction, expected Version, ac
 	if interaction.SessionID != session.ID || interaction.Kind != "approval" {
 		return InteractionPlan{}, reject("NOT_FOUND")
 	}
-	if interaction.Status == "expired" || interaction.Status == "pending" && !now.Before(interaction.Deadline) {
+	if interaction.Status == "expired" || interaction.Status == "pending" && !BeforeDeadline(now, interaction.Deadline) {
 		return InteractionPlan{}, reject("APPROVAL_EXPIRED")
 	}
 	if interaction.Status != "pending" {
@@ -229,7 +229,7 @@ func PlanDecision(session Session, interaction Interaction, expected Version, ac
 }
 
 func PlanInteractionExpiry(i Interaction, now time.Time) (InteractionPlan, error) {
-	if now.Before(i.Deadline) {
+	if BeforeDeadline(now, i.Deadline) {
 		return InteractionPlan{}, reject("NOT_DUE")
 	}
 	if i.Kind == "approval" && i.Status == "pending" {

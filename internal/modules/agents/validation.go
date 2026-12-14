@@ -90,33 +90,15 @@ func validateQuery(q *Query) error {
 }
 func defaultRuntimePolicy() RuntimePolicy {
 	return RuntimePolicy{
-		MaxSteps: 60, MaxModelCalls: 120, MaxModelRetries: agentcore.DefaultModelRetries,
-		MaxToolCalls: 200, MaxChildren: 4, MaxParallelTools: 4, RunTimeout: 2700,
-		QueueTimeout: 1800, QuestionTimeout: 120, ApprovalTimeout: 180,
-		MaxInputTokens: 1000000, MaxOutputTokens: 100000,
+		MaxSteps: agentcore.Unlimited, MaxModelCalls: agentcore.Unlimited, MaxModelRetries: agentcore.DefaultModelRetries,
+		MaxToolCalls: agentcore.Unlimited, MaxChildren: agentcore.Unlimited, MaxParallelChildren: 5, MaxParallelTools: 5,
+		RunTimeout: agentcore.Unlimited, QueueTimeout: agentcore.Unlimited, QuestionTimeout: agentcore.Unlimited, ApprovalTimeout: agentcore.Unlimited,
+		MaxInputTokens: agentcore.Unlimited, MaxOutputTokens: agentcore.Unlimited,
 	}
 }
 func validatePolicy(p RuntimePolicy) error {
-	if p.MaxModelRetries < agentcore.UnlimitedModelRetries {
-		return httpx.Invalid("runtime_policy.max_model_retries", "invalid_range")
-	}
-	for _, v := range []struct {
-		name            string
-		value, min, max int
-	}{
-		{"max_steps", p.MaxSteps, 1, 200}, {"max_model_calls", p.MaxModelCalls, 1, 1000}, {"max_tool_calls", p.MaxToolCalls, 1, 1000},
-		{"max_children", p.MaxChildren, 0, 8}, {"max_parallel_tools", p.MaxParallelTools, 1, 16}, {"run_timeout_seconds", p.RunTimeout, 60, 86400},
-		{"queue_timeout_seconds", p.QueueTimeout, 60, 86400}, {"question_timeout_seconds", p.QuestionTimeout, 5, 600}, {"approval_timeout_seconds", p.ApprovalTimeout, 15, 900},
-	} {
-		if v.value < v.min || v.value > v.max {
-			return httpx.Invalid("runtime_policy."+v.name, "invalid_range")
-		}
-	}
-	if p.MaxInputTokens < 1 || p.MaxInputTokens > 10000000 {
-		return httpx.Invalid("runtime_policy.max_input_tokens", "invalid_range")
-	}
-	if p.MaxOutputTokens < 1 || p.MaxOutputTokens > 10000000 {
-		return httpx.Invalid("runtime_policy.max_output_tokens", "invalid_range")
+	if field := p.executionPolicy("ask").InvalidLimit(); field != "" {
+		return httpx.Invalid("runtime_policy."+field, "invalid_range")
 	}
 	return nil
 }

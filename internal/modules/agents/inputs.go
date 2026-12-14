@@ -114,7 +114,7 @@ func coreRun(v *RunRow) (agentcore.Run, error) {
 	if v.RootRunID != nil {
 		root = *v.RootRunID
 	}
-	out := agentcore.Run{Ref: agentcore.ExecutionRef{SessionID: agentcore.ID(v.SessionID), RunID: agentcore.ID(v.ID), RootRunID: agentcore.ID(root), Epoch: v.ExecutorEpoch, Fence: v.FenceVersion}, Principal: agentcore.PrincipalRef{Kind: "user", ID: agentcore.ID(v.RunAsUserID)}, Status: agentcore.RunStatus(v.Status), Step: uint32(v.CurrentStepNo), Deadline: v.DeadlineAt, StopDeadline: v.StopDeadlineAt, Reason: ""}
+	out := agentcore.Run{Ref: agentcore.ExecutionRef{SessionID: agentcore.ID(v.SessionID), RunID: agentcore.ID(v.ID), RootRunID: agentcore.ID(root), Epoch: v.ExecutorEpoch, Fence: v.FenceVersion}, Principal: agentcore.PrincipalRef{Kind: "user", ID: agentcore.ID(v.RunAsUserID)}, Status: agentcore.RunStatus(v.Status), Step: uint32(v.CurrentStepNo), Deadline: deadlineValue(v.DeadlineAt), StopDeadline: v.StopDeadlineAt, Reason: ""}
 	if v.TriggerInputID != nil {
 		out.TriggerInputID = agentcore.ID(*v.TriggerInputID)
 	}
@@ -319,7 +319,7 @@ func (s *Service) admitInput(st StateRepository, out *Result, rec *Receipt, v *S
 		author = agentcore.ActorRef{Kind: "system"}
 		actorText = "system"
 	}
-	row := &InputRow{SessionID: id, CommandReceiptID: &rec.ID, InputKind: "message", OriginKind: origin, ActorKind: author.Kind, ActorID: actorText, LastModifiedByKind: author.Kind, LastModifiedByID: actorText, Status: "pending", QueueOrder: v.NextInputOrder, ContentRevision: 1, RowVersion: 1, CreatedAt: now, UpdatedAt: now, QueueDeadlineAt: now.Add(time.Duration(policy.QueueTimeoutSeconds) * time.Second)}
+	row := &InputRow{SessionID: id, CommandReceiptID: &rec.ID, InputKind: "message", OriginKind: origin, ActorKind: author.Kind, ActorID: actorText, LastModifiedByKind: author.Kind, LastModifiedByID: actorText, Status: "pending", QueueOrder: v.NextInputOrder, ContentRevision: 1, RowVersion: 1, CreatedAt: now, UpdatedAt: now, QueueDeadlineAt: optionalDeadline(now, policy.QueueTimeoutSeconds, nil)}
 	if source != nil {
 		sourceID := strconv.FormatUint(uint64(source.ID), 10)
 		row.SourceKind = &source.Kind

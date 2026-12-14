@@ -285,12 +285,22 @@ func coreSession(v *SessionRow) (agentcore.Session, error) {
 	return out, nil
 }
 func corePolicy(v *Definition) agentcore.Policy {
-	p := v.RuntimePolicy
 	approval := "ask"
 	if v.Mode == "service" {
 		approval = "preauthorized_only"
 	}
-	return agentcore.Policy{MaxSteps: uint32(p.MaxSteps), MaxModelCalls: uint64(p.MaxModelCalls), MaxModelRetries: p.MaxModelRetries, MaxToolCalls: uint64(p.MaxToolCalls), MaxChildren: uint64(p.MaxChildren), MaxParallelTools: p.MaxParallelTools, RunTimeoutSeconds: p.RunTimeout, QueueTimeoutSeconds: p.QueueTimeout, QuestionTimeoutSeconds: p.QuestionTimeout, ApprovalTimeoutSeconds: p.ApprovalTimeout, MaxInputTokens: p.MaxInputTokens, MaxOutputTokens: p.MaxOutputTokens, ApprovalPolicy: approval}
+	return v.RuntimePolicy.executionPolicy(approval)
+}
+
+func (p RuntimePolicy) executionPolicy(approval string) agentcore.Policy {
+	return agentcore.Policy{
+		MaxSteps: p.MaxSteps, MaxModelCalls: p.MaxModelCalls, MaxModelRetries: p.MaxModelRetries,
+		MaxToolCalls: p.MaxToolCalls, MaxChildren: p.MaxChildren,
+		MaxParallelChildren: p.MaxParallelChildren, MaxParallelTools: p.MaxParallelTools,
+		RunTimeoutSeconds: p.RunTimeout, QueueTimeoutSeconds: p.QueueTimeout,
+		QuestionTimeoutSeconds: p.QuestionTimeout, ApprovalTimeoutSeconds: p.ApprovalTimeout,
+		MaxInputTokens: p.MaxInputTokens, MaxOutputTokens: p.MaxOutputTokens, ApprovalPolicy: approval,
+	}
 }
 
 type policySnapshot struct {

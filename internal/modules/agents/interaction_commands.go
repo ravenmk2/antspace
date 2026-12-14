@@ -16,7 +16,7 @@ type DecisionWrite struct {
 }
 
 func coreInteraction(row *InteractionRow) (agentcore.Interaction, error) {
-	v := agentcore.Interaction{ID: agentcore.ID(row.ID), SessionID: agentcore.ID(row.SessionID), RunID: agentcore.ID(row.RunID), ToolCallID: agentcore.ID(row.ToolCallID), Kind: row.Kind, Status: row.Status, Version: agentcore.Version(row.RowVersion), Deadline: row.WaitDeadlineAt, ArgumentsHash: hexHash(row.RequestHash), ApprovalConsumedAt: row.ApprovalConsumedAt}
+	v := agentcore.Interaction{ID: agentcore.ID(row.ID), SessionID: agentcore.ID(row.SessionID), RunID: agentcore.ID(row.RunID), ToolCallID: agentcore.ID(row.ToolCallID), Kind: row.Kind, Status: row.Status, Version: agentcore.Version(row.RowVersion), Deadline: deadlineValue(row.WaitDeadlineAt), ArgumentsHash: hexHash(row.RequestHash), ApprovalConsumedAt: row.ApprovalConsumedAt}
 	var specification struct {
 		Questions []agentcore.Question `json:"questions"`
 	}
@@ -164,12 +164,12 @@ func (s *Service) AnswerInteraction(ctx context.Context, raw string, id uint64, 
 			if q.Kind != "question" || q.Status != "waiting" && q.Status != "continued" {
 				return httpx.E(409, "INTERACTION_CLOSED", "问题已关闭")
 			}
-			if run.Status == "stopping" || !agentcore.RunStatus(run.Status).Active() || !now.Before(run.DeadlineAt) {
+			if run.Status == "stopping" || !agentcore.RunStatus(run.Status).Active() || !beforeDeadline(now, run.DeadlineAt) {
 				ci.Deadline = now
 			}
 			var input *InputRow
 			var replyID agentcore.ID
-			if ci.Status != "waiting" || !now.Before(ci.Deadline) || cs.ActiveRunID == nil || *cs.ActiveRunID != ci.RunID {
+			if ci.Status != "waiting" || !agentcore.BeforeDeadline(now, ci.Deadline) || cs.ActiveRunID == nil || *cs.ActiveRunID != ci.RunID {
 				delivery := "next_turn"
 				if cs.ActiveRunID != nil && !cs.QueuePaused {
 					delivery = "next_step"

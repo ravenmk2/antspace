@@ -126,7 +126,7 @@ func (s *Service) StopRun(ctx context.Context, raw string, id uint64, key string
 func (s *Service) enqueueInternal(st StateRepository, v *SessionRow, agent *Definition, a *identity.Auth, rec *Receipt, kind string, answer *agentcore.QuestionAnswer, question, retry *uint64, continuation *uint64, delivery string, now time.Time, approvals ...ApprovalReply) (*InputRow, InputView, error) {
 	policy := corePolicy(agent)
 	actorID := strconv.FormatUint(a.User.ID, 10)
-	row := &InputRow{SessionID: v.ID, CommandReceiptID: &rec.ID, InputKind: kind, OriginKind: "human", ActorKind: "user", ActorID: actorID, LastModifiedByKind: "user", LastModifiedByID: actorID, Status: "pending", QueueOrder: v.NextInputOrder, QuestionInteractionID: question, RetryOfRunID: retry, ContinuationSeq: continuation, ContentRevision: 1, RowVersion: 1, CreatedAt: now, UpdatedAt: now, QueueDeadlineAt: now.Add(time.Duration(policy.QueueTimeoutSeconds) * time.Second)}
+	row := &InputRow{SessionID: v.ID, CommandReceiptID: &rec.ID, InputKind: kind, OriginKind: "human", ActorKind: "user", ActorID: actorID, LastModifiedByKind: "user", LastModifiedByID: actorID, Status: "pending", QueueOrder: v.NextInputOrder, QuestionInteractionID: question, RetryOfRunID: retry, ContinuationSeq: continuation, ContentRevision: 1, RowVersion: 1, CreatedAt: now, UpdatedAt: now, QueueDeadlineAt: optionalDeadline(now, policy.QueueTimeoutSeconds, nil)}
 	if e := st.InsertInput(row); e != nil {
 		return nil, InputView{}, e
 	}

@@ -18,7 +18,7 @@ type ToolBatch struct {
 }
 
 func NewToolBatch(calls []PreparedToolCall, limit int) (*ToolBatch, error) {
-	if limit < 1 || limit > 16 {
+	if limit < 1 || limit > MaxParallel {
 		return nil, invalid("max_parallel_tools")
 	}
 	seen := map[string]bool{}

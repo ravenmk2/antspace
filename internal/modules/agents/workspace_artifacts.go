@@ -207,11 +207,11 @@ func (s *CloudService) reserveFileTransfer(ctx context.Context, ref agentcore.Ex
 		}
 		now := time.Now().UTC().Truncate(time.Millisecond)
 		deadline := now.Add(120 * time.Second)
-		if call.DeadlineAt.Before(deadline) {
-			deadline = call.DeadlineAt
+		if call.DeadlineAt != nil && call.DeadlineAt.Before(deadline) {
+			deadline = *call.DeadlineAt
 		}
-		if x.Root.DeadlineAt.Before(deadline) {
-			deadline = x.Root.DeadlineAt
+		if x.Root.DeadlineAt != nil && x.Root.DeadlineAt.Before(deadline) {
+			deadline = *x.Root.DeadlineAt
 		}
 		out.Operation = FileOperationRow{ToolCallID: callID, ContentSessionID: x.RootSession.ID, RootRunID: x.Root.ID, Kind: kind, OperationToken: NewStorageKey(), Status: "preparing", BindingID: binding.RootRunID, ComputerID: out.Access.ComputerID, BackendGeneration: out.Access.BackendGeneration, InstanceID: out.Access.InstanceID, StorageGeneration: out.Access.StorageGeneration, VolumeID: *computer.VolumeID, BindingFenceVersion: binding.FenceVersion, ExecutorEpoch: s.Epoch, FenceVersion: 1, RequestHash: hash[:], Intent: json.RawMessage(`{}`), CommitReceipt: json.RawMessage(`null`), CreatedAt: now, DeadlineAt: deadline, UpdatedAt: now}
 		if e = st.InsertFileOperation(&out.Operation); e != nil {

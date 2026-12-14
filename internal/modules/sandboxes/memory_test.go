@@ -11,7 +11,7 @@ import (
 func (m *memory) ExpiredLeases(now time.Time, after uint64, limit int) ([]Lease, error) {
 	out := []Lease{}
 	for _, v := range m.leases {
-		if v.ReleasedAt == nil && !now.Before(v.ExpiresAt) {
+		if v.ReleasedAt == nil && v.ExpiresAt != nil && !now.Before(*v.ExpiresAt) {
 			out = append(out, clone(v))
 		}
 	}

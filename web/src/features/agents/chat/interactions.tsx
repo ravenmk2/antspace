@@ -287,17 +287,18 @@ function InteractionEditor({
       ? canAnswer && ["waiting", "continued"].includes(interaction.status)
       : canApprove &&
         interaction.status === "pending" &&
-        now < new Date(interaction.expires_at).getTime();
+        (!interaction.expires_at ||
+          now < new Date(interaction.expires_at).getTime());
   useUnsaved(
     editable &&
       answer.answers.some((item) => item.option_ids.length || item.text),
     action.pending || action.uncertain,
   );
   useEffect(() => {
-    if (!editable) return;
+    if (!editable || !interaction.expires_at) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [editable]);
+  }, [editable, interaction.expires_at]);
   useCommandResult(action.state, (result) => {
     setAnswer(
       interaction.kind === "question"
@@ -352,7 +353,8 @@ function InteractionEditor({
         {interaction.kind === "question" && (
           <>
             <span className="agent-question-hint">
-              {interaction.status === "continued" ||
+              {!interaction.expires_at ||
+              interaction.status === "continued" ||
               now >= new Date(interaction.expires_at).getTime()
                 ? ""
                 : `等待至 ${new Date(interaction.expires_at).toLocaleTimeString()}`}
@@ -483,9 +485,9 @@ function InteractionEditor({
               </pre>
             </details>
             <p className="text-xs text-muted">
-              仅批准此调用，截止{" "}
-              {new Date(interaction.expires_at).toLocaleString()}
-              。过期决定不能执行。
+              {interaction.expires_at
+                ? `仅批准此调用，截止 ${new Date(interaction.expires_at).toLocaleString()}。过期决定不能执行。`
+                : "仅批准此调用，审批等待无期限。"}
             </p>
             {editable && (
               <div className="agent-interaction-actions">

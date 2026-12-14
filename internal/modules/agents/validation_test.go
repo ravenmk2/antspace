@@ -109,3 +109,34 @@ func TestModelSelectionHashUsesEffectiveRoute(t *testing.T) {
 		t.Fatal("prompt limit ignored")
 	}
 }
+
+func TestRuntimeLimitRanges(t *testing.T) {
+	p := defaultRuntimePolicy()
+	if p.MaxInputTokens != -1 || p.MaxOutputTokens != -1 || p.MaxSteps != -1 || p.MaxModelCalls != -1 || p.MaxToolCalls != -1 || p.MaxChildren != -1 || p.QueueTimeout != -1 || p.RunTimeout != -1 || p.QuestionTimeout != -1 || p.ApprovalTimeout != -1 || p.MaxModelRetries != 5 || p.MaxParallelChildren != 5 || p.MaxParallelTools != 5 {
+		t.Fatal(p)
+	}
+	for _, v := range []struct {
+		field     *int
+		min, max  int
+		unlimited bool
+	}{
+		{&p.MaxSteps, 1, 1000, true}, {&p.MaxModelCalls, 1, 10000, true}, {&p.MaxToolCalls, 1, 10000, true}, {&p.MaxChildren, 0, 100, true},
+		{&p.MaxParallelChildren, 1, 20, false}, {&p.MaxParallelTools, 1, 20, false},
+		{&p.MaxInputTokens, 1, 1_000_000_000, true}, {&p.MaxOutputTokens, 1, 10_000_000, true},
+		{&p.RunTimeout, 60, 86400, true}, {&p.QueueTimeout, 60, 86400, true}, {&p.QuestionTimeout, 5, 600, true}, {&p.ApprovalTimeout, 15, 900, true},
+	} {
+		old := *v.field
+		for _, n := range []int{-2, -1, 0, v.min - 1, v.min, v.max, v.max + 1} {
+			*v.field = n
+			valid := n == -1 && v.unlimited || n >= v.min && n <= v.max
+			if (validatePolicy(p) == nil) != valid {
+				t.Fatalf("policy %+v, want valid=%v", p, valid)
+			}
+		}
+		*v.field = old
+	}
+	var legacy RuntimePolicy
+	if err := json.Unmarshal([]byte(`{"max_children":4,"max_steps":60,"run_timeout_seconds":120}`), &legacy); err != nil || legacy.MaxParallelChildren != 8 || legacy.MaxSteps != 60 || legacy.RunTimeout != 120 {
+		t.Fatal(legacy, err)
+	}
+}

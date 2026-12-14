@@ -71,6 +71,7 @@ func agentRuntimeTransactions(t *testing.T, f *agentIntegrationFixture) {
 	t.Run("tool_and_question_lifecycle", func(t *testing.T) { runtimeToolsAndQuestions(t, f, agent.ID) })
 	t.Run("approval_rechecks_next_turn_permission", func(t *testing.T) { runtimeApproval(t, f, agent.ID) })
 	t.Run("restart_parked_parent", func(t *testing.T) { runtimeRecoverBackgroundParent(t, f, agent.ID) })
+	t.Run("unlimited_and_child_concurrency", func(t *testing.T) { runtimeChildSlots(t, f) })
 	t.Run("background_reports", func(t *testing.T) { runtimeBackgroundChildren(t, f, agent.ID) })
 	t.Run("child_atomic_result_and_recovery", func(t *testing.T) { runtimeChildren(t, f, agent.ID) })
 	t.Run("current_epoch_uncommitted_model_result", func(t *testing.T) { runtimeUncommittedModel(t, f, agent.ID) })
@@ -925,4 +926,63 @@ func runtimeRecoverBackgroundParent(t *testing.T, f *agentIntegrationFixture, ag
 		t.Fatal(err)
 	}
 	runtimeEnd(t, f, resumed)
+}
+
+func runtimeChildSlots(t *testing.T, f *agentIntegrationFixture) {
+	svc, ctx := f.Agents, f.Context
+	agent := runtimeTestAgent(t, f)
+	def, err := svc.GetDefinition(ctx, f.AdminToken, agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := def.Data.(*a.Definition).RuntimePolicy
+	policy.MaxParallelChildren = 1
+	policy.MaxChildren = 2
+	if _, err = svc.PatchDefinition(ctx, f.AdminToken, agent.ID, def.Tag, a.DefinitionPatch{RuntimePolicy: a.Field[a.RuntimePolicy]{Set: true, Value: policy}}); err != nil {
+		t.Fatal(err)
+	}
+	session := runtimeSession(t, f, agent.ID)
+	x := runtimeClaim(t, f, session.Configuration.ID, "limited parallelism")
+	var n int
+	if err = f.Store.db.GetContext(ctx, &n, "SELECT COUNT(*) FROM agent_run r JOIN agent_input i ON r.trigger_input_id=i.id WHERE r.id=? AND i.queue_deadline_at IS NULL AND r.deadline_at IS NULL AND r.budget_limit->>'$.input_tokens'='-1'", uint64(x.Ref.RunID)); err != nil || n != 1 || !x.Deadline.IsZero() {
+		t.Fatal("unlimited snapshot", n, err)
+	}
+	calls := []modelcore.ToolCall{}
+	for _, id := range []string{"one", "two"} {
+		calls = append(calls, modelcore.ToolCall{ID: id, Name: "subagent", Arguments: `{"task":"work","background":true}`})
+	}
+	parent := runtimeAttempt(t, f, x, 1, modelcore.Message{Role: "assistant", ToolCalls: calls})
+	var requests []core.ChildRequest
+	for _, call := range parent.Calls {
+		permit, err := svc.PrepareDispatch(ctx, x.Ref, call.ID)
+		if err != nil || permit.Kind != "execute" {
+			t.Fatal(permit.Kind, err)
+		}
+		requests = append(requests, core.ChildRequest{Parent: call, Background: true, Content: []core.TextBlock{{Type: "text", Text: "work"}}})
+	}
+	first, err := svc.CreateChild(ctx, requests[0])
+	if err != nil || !first.Created {
+		t.Fatal("first", err)
+	}
+	waiting, err := svc.CreateChild(ctx, requests[1])
+	if err != nil || waiting.Created || waiting.Startup != nil {
+		t.Fatal("second child did not wait", err)
+	}
+	finish := func(child core.ChildClaim) {
+		runtimeAttempt(t, f, child.Execution, 1, modelcore.Message{Role: "assistant", Content: "done"})
+		if _, err := svc.EndChild(ctx, child.Execution.Ref, core.ChildEnd{End: core.RunEnd{Status: core.Succeeded}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finish(first)
+	second, err := svc.CreateChild(ctx, requests[1])
+	if err != nil || !second.Created {
+		t.Fatal("slot not released", err)
+	}
+	finish(second)
+	if err = f.Store.db.GetContext(ctx, &n, "SELECT budget_used->>'$.children' FROM agent_run WHERE id=?", uint64(x.Ref.RunID)); err != nil || n != 2 {
+		t.Fatal("unexpected cumulative children", n, err)
+	}
+	runtimeAttempt(t, f, x, 2, modelcore.Message{Role: "assistant", Content: "done"})
+	runtimeEnd(t, f, x)
 }
