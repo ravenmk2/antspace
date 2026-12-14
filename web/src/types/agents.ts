@@ -516,7 +516,14 @@ export interface RunSummary {
   tool_call_count: number;
   usage_completeness: "complete" | "partial" | "unknown";
 }
+export interface OutputSpeed {
+  tokens_per_second: number | null;
+  covered_call_count: number;
+  call_count: number;
+}
+
 export interface RunDetail extends RunSummary {
+  output_speed: OutputSpeed;
   origin_kind: AgentInput["origin_kind"];
   actor_ref: ActorRef;
   source_ref: InputSource;
@@ -726,6 +733,7 @@ export interface UsageReport {
   generated_at: string;
 }
 export interface SessionUsageReport extends UsageTotals {
+  output_speed: OutputSpeed;
   run_count: number;
   step_count: number;
   context: {

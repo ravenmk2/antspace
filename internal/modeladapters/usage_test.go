@@ -54,14 +54,41 @@ func TestSSEUsageKeepsRawAndNormalizedFactsSeparate(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if chat.Usage.RawNumericFields["prompt_tokens"] != 20 || chat.Usage.RawNumericFields["prompt_cache_hit_tokens"] != 12 {
+	if chat.DecodeDurationUS == nil || chat.Usage.RawNumericFields["prompt_tokens"] != 20 || chat.Usage.RawNumericFields["prompt_cache_hit_tokens"] != 12 {
 		t.Fatal("chat stream dropped raw usage")
 	}
 	messages, e := decodeMessages(t.Context(), strings.NewReader(messagesToolStream), emit)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if messages.Usage.RawNumericFields["input_tokens"] != 5 || messages.Usage.RawNumericFields["output_tokens"] != 7 || messages.Usage.InputTokens == nil || *messages.Usage.InputTokens != 20 {
+	if messages.DecodeDurationUS == nil || messages.Usage.RawNumericFields["input_tokens"] != 5 || messages.Usage.RawNumericFields["output_tokens"] != 7 || messages.Usage.InputTokens == nil || *messages.Usage.InputTokens != 20 {
 		t.Fatal("messages stream confused uncached and total input")
+	}
+}
+
+func TestDecodeTimerIgnoresEmptyFragments(t *testing.T) {
+	for _, delta := range []modelcore.Delta{{Kind: "text", Text: "x"}, {Kind: "reasoning", Text: "r"}, {Kind: "tool_call", Name: "echo"}, {Kind: "tool_call", Text: "{}"}} {
+		var timer decodeTimer
+		emit := timer.observe(func(modelcore.Delta) error { return nil })
+		for _, empty := range []modelcore.Delta{{Kind: "text"}, {Kind: "reasoning"}, {Kind: "tool_call", DraftCallID: "draft-0"}} {
+			if err := emit(empty); err != nil || timer.elapsed() != nil {
+				t.Fatal("empty delta started clock", err)
+			}
+		}
+		if err := emit(delta); err != nil || timer.elapsed() == nil {
+			t.Fatal("content missing timing", delta, err)
+		}
+	}
+}
+
+func TestDecodeSpeedRequiresTerminalFrameAndFinalUsage(t *testing.T) {
+	emit := func(modelcore.Delta) error { return nil }
+	messages, err := decodeMessages(t.Context(), strings.NewReader(strings.Replace(messagesToolStream, `"usage":{"output_tokens":7}`, `"usage":{}`, 1)), emit)
+	if err != nil || messages.DecodeDurationUS != nil {
+		t.Fatal("provisional output counted", err)
+	}
+	chat, err := decodeChat(t.Context(), strings.NewReader(strings.Split(chatToolStream, "data: [DONE]")[0]), emit)
+	if err == nil || chat.DecodeDurationUS != nil {
+		t.Fatal("truncated stream counted")
 	}
 }

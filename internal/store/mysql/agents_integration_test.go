@@ -428,7 +428,8 @@ func agentSimpleExecution(t *testing.T, f *agentIntegrationFixture, session uint
 	_, e = svc.FreezeAttempt(ctx, claim.Execution.Ref, draft)
 	modelsExpectCode(t, e, "ATTEMPT_ALREADY_STARTED")
 	inTokens, outTokens := int64(20), int64(8)
-	outcome := agentcore.AttemptResult{Permit: frozen.Permit, Outcome: agentcore.AttemptOutcome{Response: modelcore.Response{Message: modelcore.Message{Role: "assistant", Content: "执行完成。"}, Usage: modelcore.Usage{InputTokens: &inTokens, OutputTokens: &outTokens, NormalizationVersion: "test-v1"}, FinishReason: "stop", ReturnedModel: "agent-test"}}}
+	decodeUS := uint64(250000)
+	outcome := agentcore.AttemptResult{Permit: frozen.Permit, Outcome: agentcore.AttemptOutcome{Response: modelcore.Response{Message: modelcore.Message{Role: "assistant", Content: "执行完成。"}, DecodeDurationUS: &decodeUS, Usage: modelcore.Usage{InputTokens: &inTokens, OutputTokens: &outTokens, NormalizationVersion: "test-v1"}, FinishReason: "stop", ReturnedModel: "agent-test"}}}
 	commit, e := svc.CompleteAttempt(ctx, claim.Execution.Ref, outcome)
 	if e != nil || commit.AssistantSeq == 0 {
 		t.Fatal("complete", e)
@@ -436,6 +437,14 @@ func agentSimpleExecution(t *testing.T, f *agentIntegrationFixture, session uint
 	replayed, e := svc.CompleteAttempt(ctx, claim.Execution.Ref, outcome)
 	if e != nil || replayed.AssistantSeq != commit.AssistantSeq {
 		t.Fatal("attempt replay", e)
+	}
+	measured, e := svc.GetRun(ctx, raw, uint64(claim.Execution.Ref.RunID))
+	if e != nil {
+		t.Fatal(e)
+	}
+	speed := measured.Data.(a.RunDetail).OutputSpeed
+	if speed.Calls != 1 || speed.Covered != 1 || speed.TokensPerSecond == nil || *speed.TokensPerSecond != 32 {
+		t.Fatal("replayed attempt speed", speed)
 	}
 	ended, e := svc.EndRoot(ctx, claim.Execution.Ref, agentcore.RunEnd{Status: agentcore.Succeeded})
 	if e != nil || len(ended.Ranges) == 0 {

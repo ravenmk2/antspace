@@ -5,7 +5,7 @@ import {
 } from "@/components/ui/popover";
 import { Button } from "@/components/button";
 import { useApiQuery } from "@/hooks/use-api";
-import type { SessionUsageReport } from "@/types/agents";
+import type { OutputSpeed, SessionUsageReport } from "@/types/agents";
 import { agentRoot } from "../data/agent-api";
 
 export function tokenPercent(
@@ -32,6 +32,14 @@ const percent = (value: number | null) =>
   value === null
     ? "—"
     : `${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}%`;
+
+export function formatOutputSpeed(speed?: OutputSpeed) {
+  if (speed?.tokens_per_second == null) return "—";
+  const rate = `${speed.tokens_per_second.toFixed(1)} tok/s`;
+  return speed.covered_call_count === speed.call_count
+    ? rate
+    : `${rate}（${speed.covered_call_count} / ${speed.call_count} 次调用）`;
+}
 
 export function ContextUsage({ sessionId }: { sessionId: string }) {
   const query = useApiQuery<SessionUsageReport>(
@@ -157,6 +165,10 @@ export function ContextUsage({ sessionId }: { sessionId: string }) {
               <dd className="text-right">{data?.run_count ?? "—"}</dd>
               <dt>已结束步骤</dt>
               <dd className="text-right">{data?.step_count ?? "—"}</dd>
+              <dt>会话输出速度</dt>
+              <dd className="text-right">
+                {formatOutputSpeed(data?.output_speed)}
+              </dd>
               <dt>估算依据</dt>
               <dd className="text-right">
                 {context?.measurement_source === "usage_adjusted"

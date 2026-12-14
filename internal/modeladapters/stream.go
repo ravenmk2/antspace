@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ravenmk2/antspace/internal/modelcore"
 )
@@ -94,10 +95,10 @@ func putStable(fields map[string]json.RawMessage, key string, raw json.RawMessag
 	fields[key] = append(json.RawMessage(nil), raw...)
 	return nil
 }
-func mergeUsage(u *modelcore.Usage, raw json.RawMessage, protocol modelcore.Protocol) {
+func mergeUsage(u *modelcore.Usage, raw json.RawMessage, protocol modelcore.Protocol) (reportedOutput bool) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil {
-		return
+		return false
 	}
 	u.RawNumericFields = modelcore.FilterRawUsage(protocol, u.RawNumericFields)
 	for _, path := range modelcore.RawUsageFields(protocol) {
@@ -114,6 +115,9 @@ func mergeUsage(u *modelcore.Usage, raw json.RawMessage, protocol modelcore.Prot
 		var count int64
 		if len(value) > 0 && string(value) != "null" && json.Unmarshal(value, &count) == nil && count >= 0 {
 			u.RawNumericFields[path] = count
+			if path == "completion_tokens" || path == "output_tokens" {
+				reportedOutput = true
+			}
 		}
 	}
 	counter := func(key string) *int64 {
@@ -148,6 +152,29 @@ func mergeUsage(u *modelcore.Usage, raw json.RawMessage, protocol modelcore.Prot
 		}
 		u.NormalizationVersion = "messages-v1-total-input"
 	}
+	return reportedOutput
+}
+
+// decodeTimer measures the observed stream, excluding the wait for first content.
+type decodeTimer struct {
+	first time.Time
+}
+
+func (t *decodeTimer) observe(emit modelcore.Emit) modelcore.Emit {
+	return func(delta modelcore.Delta) error {
+		if t.first.IsZero() && (delta.Text != "" || delta.Name != "") {
+			t.first = time.Now()
+		}
+		return emit(delta)
+	}
+}
+
+func (t *decodeTimer) elapsed() *uint64 {
+	if t.first.IsZero() {
+		return nil
+	}
+	us := uint64(time.Since(t.first).Microseconds())
+	return &us
 }
 
 type chatCall struct {
@@ -158,11 +185,14 @@ type chatCall struct {
 
 func decodeChat(ctx context.Context, reader io.Reader, emit modelcore.Emit) (modelcore.Response, error) {
 	result := modelcore.Response{}
+	var timer decodeTimer
+	emit = timer.observe(emit)
 	fields := map[string]json.RawMessage{"role": json.RawMessage(`"assistant"`)}
 	var calls []*chatCall
 	blockByKind := map[string]int{}
 	nextBlock := 0
 	finished := false
+	finalOutputKnown := false
 	blockFor := func(kind string) int {
 		if n, ok := blockByKind[kind]; ok {
 			return n
@@ -176,6 +206,9 @@ func decodeChat(ctx context.Context, reader io.Reader, emit modelcore.Emit) (mod
 		if string(data) == "[DONE]" {
 			if !finished {
 				return false, modelcore.ErrIncompleteStream
+			}
+			if finalOutputKnown {
+				result.DecodeDurationUS = timer.elapsed()
 			}
 			return true, nil
 		}
@@ -201,7 +234,10 @@ func decodeChat(ctx context.Context, reader io.Reader, emit modelcore.Emit) (mod
 			}
 			result.ReturnedModel = frame.Model
 		}
-		mergeUsage(&result.Usage, frame.Usage, modelcore.ChatCompletions)
+		reportedOutput := mergeUsage(&result.Usage, frame.Usage, modelcore.ChatCompletions)
+		if reportedOutput && (finished || len(frame.Choices) == 1 && frame.Choices[0].Finish != nil) {
+			finalOutputKnown = true
+		}
 		if len(frame.Choices) == 0 {
 			return false, nil
 		}

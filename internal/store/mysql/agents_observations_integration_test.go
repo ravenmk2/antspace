@@ -63,6 +63,7 @@ func agentObservationQueries(t *testing.T, f *agentIntegrationFixture) {
 	if report.Context.Window == 0 || report.Context.Input == nil || report.Cache.Calls == 0 || report.Cache.Covered != 0 || report.Cache.Read != nil {
 		t.Fatalf("session context and unknown cache: %+v", report)
 	}
+	t.Run("weighted output speed", func(t *testing.T) { agentSpeedCoverage(t, f, session, run) })
 	t.Run("paired cache coverage", func(t *testing.T) { agentCacheCoverage(t, f, session) })
 	from, to := time.Now().UTC().Add(-24*time.Hour), time.Now().UTC().Add(time.Minute)
 	for _, group := range []string{"day", "agent", "model", "provider", "agent_type"} {
@@ -147,5 +148,61 @@ func agentCacheCoverage(t *testing.T, f *agentIntegrationFixture, session uint64
 	cache, _, _, err := repo.SessionUsageMetrics(session)
 	if err != nil || cache.Calls+1 != base.Calls {
 		t.Fatal("title included in cache metrics", cache, err)
+	}
+}
+
+func agentSpeedCoverage(t *testing.T, f *agentIntegrationFixture, session, run uint64) {
+	tx, err := f.Store.db.BeginTxx(f.Context, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	repo := (&identityTx{ctx: f.Context, tx: tx}).Agents().(*agentsTx)
+	// Give existing rows historical (unknown) timing, including the source call.
+	if _, err = tx.ExecContext(f.Context, "UPDATE agent_model_call SET decode_duration_us=NULL WHERE session_id=?", session); err != nil {
+		t.Fatal(err)
+	}
+	assertSpeed := func(runID uint64, covered uint64, want *float64) uint64 {
+		t.Helper()
+		got, err := repo.GenerationOutputSpeed(session, runID)
+		if err != nil || got.Covered != covered || (got.TokensPerSecond == nil) != (want == nil) || (want != nil && *got.TokensPerSecond != *want) {
+			t.Fatal("speed", got, err)
+		}
+		return got.Calls
+	}
+	base := assertSpeed(run, 0, nil)
+	sessionBase := assertSpeed(0, 0, nil)
+	calls, err := repo.RunModelCalls(run)
+	if err != nil || len(calls) == 0 {
+		t.Fatal("fixture calls", err)
+	}
+	call := calls[0]
+	call.Purpose = "generation"
+	call.Status = "completed"
+	us := uint64(2_000_000)
+	tokens := uint64(100)
+	call.DecodeDurationUS, call.OutputTokens = &us, &tokens
+	insert := func() {
+		t.Helper()
+		call.AttemptNo++
+		if err := repo.InsertModelCall(&call); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call.StepNo = 11000
+	insert()
+	us, tokens = 6_000_000, 180
+	insert()
+	call.OutputTokens = nil
+	for range 101 {
+		insert()
+	}
+	call.Status = "running"
+	insert()
+	call.Status, call.Purpose = "completed", "compaction"
+	insert()
+	want := 35.0
+	if assertSpeed(run, 2, &want) != base+103 || assertSpeed(0, 2, &want) != sessionBase+103 {
+		t.Fatal("generation coverage includes another purpose or live call")
 	}
 }

@@ -159,6 +159,7 @@ type ModelCallRow struct {
 	ResponseEventSeq      *uint64         `db:"response_event_seq"`
 	InputTokens           *uint64         `db:"input_tokens"`
 	OutputTokens          *uint64         `db:"output_tokens"`
+	DecodeDurationUS      *uint64         `db:"decode_duration_us"`
 	CacheReadTokens       *uint64         `db:"cache_read_tokens"`
 	CacheWriteTokens      *uint64         `db:"cache_write_tokens"`
 	UsageRaw              json.RawMessage `db:"usage_raw"`

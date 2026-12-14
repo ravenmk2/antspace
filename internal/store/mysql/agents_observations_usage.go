@@ -9,6 +9,22 @@ import (
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
 )
 
+func (t *agentsTx) GenerationOutputSpeed(sessionID, runID uint64) (a.OutputSpeed, error) {
+	const paired = "decode_duration_us > 0 AND output_tokens IS NOT NULL"
+	query := `SELECT COUNT(*) AS calls, COUNT(CASE WHEN ` + paired + ` THEN 1 END) AS covered,
+ 1e6 * SUM(CASE WHEN ` + paired + ` THEN output_tokens END) /
+ SUM(CASE WHEN ` + paired + ` THEN decode_duration_us END) AS tokens_per_second
+ FROM agent_model_call WHERE session_id=? AND purpose='generation' AND status NOT IN ('preparing','running')`
+	args := []any{sessionID}
+	if runID != 0 {
+		query += " AND run_id=?"
+		args = append(args, runID)
+	}
+	var speed a.OutputSpeed
+	err := t.tx.GetContext(t.ctx, &speed, query, args...)
+	return speed, err
+}
+
 func (t *agentsTx) SessionActivity(id uint64) (a.SessionActivity, error) {
 	var result a.SessionActivity
 	err := t.tx.GetContext(t.ctx, &result, `SELECT COUNT(*) AS runs,

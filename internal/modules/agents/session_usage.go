@@ -35,7 +35,14 @@ type ContextUsage struct {
 	Stale             bool       `json:"stale"`
 }
 
+type OutputSpeed struct {
+	TokensPerSecond *float64 `json:"tokens_per_second" db:"tokens_per_second"`
+	Covered         uint64   `json:"covered_call_count" db:"covered"`
+	Calls           uint64   `json:"call_count" db:"calls"`
+}
+
 type SessionUsageReport struct {
+	OutputSpeed OutputSpeed `json:"output_speed"`
 	UsageTotals
 	SessionActivity
 	Context ContextUsage `json:"context"`

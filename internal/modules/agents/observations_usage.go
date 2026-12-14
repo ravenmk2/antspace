@@ -55,6 +55,7 @@ type RunMetadataRow struct {
 	OwnerID *uint64 `db:"owner_user_id"`
 }
 type usageRepository interface {
+	GenerationOutputSpeed(sessionID, runID uint64) (OutputSpeed, error)
 	SessionActivity(uint64) (SessionActivity, error)
 	Usage(UsageQuery) (UsageTotals, []UsageBucket, error)
 	SessionUsageMetrics(uint64) (CacheUsage, *ModelCallRow, uint64, error)
@@ -145,7 +146,11 @@ func (s *Service) SessionUsage(ctx context.Context, raw string, id uint64) (*Res
 		if e != nil {
 			return e
 		}
-		out.Data = SessionUsageReport{UsageTotals: totals, SessionActivity: activity, Context: context, Cache: cache}
+		speed, e := repo.GenerationOutputSpeed(id, 0)
+		if e != nil {
+			return e
+		}
+		out.Data = SessionUsageReport{OutputSpeed: speed, UsageTotals: totals, SessionActivity: activity, Context: context, Cache: cache}
 		return nil
 	})
 }

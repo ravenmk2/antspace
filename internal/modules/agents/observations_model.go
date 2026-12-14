@@ -30,6 +30,7 @@ type ObservationRepository interface {
 	ToolPage(uint64, ObservationQuery) ([]ToolCallRow, int, error)
 	InteractionPage(uint64, ObservationQuery) ([]InteractionRow, int, error)
 	RunCounts(uint64) (RunCounts, error)
+	GenerationOutputSpeed(sessionID, runID uint64) (OutputSpeed, error)
 }
 
 func observationsFor(tx identity.Tx) (ObservationRepository, error) {
@@ -59,6 +60,7 @@ type RunSummary struct {
 	UsageCompleteness string     `json:"usage_completeness"`
 }
 type RunDetail struct {
+	OutputSpeed OutputSpeed `json:"output_speed"`
 	RunSummary
 	Origin    string                 `json:"origin_kind"`
 	Actor     agentcore.ActorRef     `json:"actor_ref"`

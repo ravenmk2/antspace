@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/popover";
 import type { ModelCallMetadata, RunDetail } from "@/types/agents";
 import { agentRoot } from "../data/agent-api";
-import { tokenPercent } from "./context-usage";
+import { formatOutputSpeed, tokenPercent } from "./context-usage";
 
 const tokenFields = [
   "input_tokens",
@@ -88,6 +88,7 @@ export function TurnUsage({
       return {
         ...summarizeTurnUsage([...calls.values()]),
         steps: run.data.step_count,
+        speed: run.data.output_speed,
       };
     },
   });
@@ -121,6 +122,7 @@ export function TurnUsage({
                     ["模型调用", `${usage.count} 次`],
                     ["输入（含缓存）", format(usage.input_tokens)],
                     ["输出", format(usage.output_tokens)],
+                    ["本轮输出速度", formatOutputSpeed(usage.speed)],
                     ["缓存读取", format(usage.cache_read_tokens)],
                     ["缓存写入", format(usage.cache_write_tokens)],
                     [

@@ -797,6 +797,11 @@ it.each([false, true])(
       url.endsWith("/usage")
         ? response({
             run_count: 4,
+            output_speed: {
+              tokens_per_second: 35,
+              covered_call_count: 2,
+              call_count: 3,
+            },
             step_count: 12,
             input_tokens: "30000",
             output_tokens: "1000",
@@ -837,6 +842,7 @@ it.each([false, true])(
       screen.getByRole("progressbar", { name: "上下文已用" }),
     ).toHaveAttribute("aria-valuenow", stale ? "5" : "30");
     expect(screen.getByText("2 / 3 次")).toBeVisible();
+    expect(screen.getByText("35.0 tok/s（2 / 3 次调用）")).toBeVisible();
     expect(screen.getByText("会话轮数").nextElementSibling).toHaveTextContent(
       "4",
     );
@@ -861,7 +867,15 @@ it("loads turn statistics on hover, separates retries from ended steps, and reus
           },
         })),
       );
-    if (url === "/agents/runs/20") return response({ step_count: 1 });
+    if (url === "/agents/runs/20")
+      return response({
+        step_count: 1,
+        output_speed: {
+          tokens_per_second: 0,
+          covered_call_count: 2,
+          call_count: 2,
+        },
+      });
   };
   const { user } = mount(<TurnUsage sessionId="10" runId="20" />);
   expect(mock).not.toHaveBeenCalled();
@@ -870,6 +884,7 @@ it("loads turn statistics on hover, separates retries from ended steps, and reus
   expect(trigger).toHaveTextContent("");
   await user.hover(trigger);
   expect(await screen.findByText("2,000")).toBeVisible();
+  expect(screen.getByText("0.0 tok/s")).toBeVisible();
   expect(
     screen.getByText("输入（含缓存）").nextElementSibling,
   ).toHaveTextContent("2,000");

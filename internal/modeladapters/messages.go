@@ -18,8 +18,11 @@ type messageBlock struct {
 
 func decodeMessages(ctx context.Context, reader io.Reader, emit modelcore.Emit) (modelcore.Response, error) {
 	result := modelcore.Response{}
+	var timer decodeTimer
+	emit = timer.observe(emit)
 	var blocks []*messageBlock
 	started, finished := false, false
+	finalOutputKnown := false
 	err := readSSE(ctx, reader, func(data []byte) (bool, error) {
 		var frame struct {
 			Type    string                     `json:"type"`
@@ -197,10 +200,15 @@ func decodeMessages(ctx context.Context, reader io.Reader, emit modelcore.Emit) 
 			}
 			result.FinishReason = finish
 			finished = true
-			mergeUsage(&result.Usage, frame.Usage, modelcore.AnthropicMessages)
+			// message_start can report a provisional output count. Pair the
+			// duration only with a count actually reported in the final delta.
+			finalOutputKnown = mergeUsage(&result.Usage, frame.Usage, modelcore.AnthropicMessages)
 		case "message_stop":
 			if !finished {
 				return false, modelcore.ErrIncompleteStream
+			}
+			if finalOutputKnown {
+				result.DecodeDurationUS = timer.elapsed()
 			}
 			return true, nil
 		default:

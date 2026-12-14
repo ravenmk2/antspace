@@ -149,10 +149,11 @@ type Usage struct {
 }
 
 type Response struct {
-	Message       Message
-	Usage         Usage
-	ReturnedModel string
-	FinishReason  string
+	DecodeDurationUS *uint64
+	Message          Message
+	Usage            Usage
+	ReturnedModel    string
+	FinishReason     string
 }
 
 // Delta is transient display only. ArgumentsText is a fragment, never executable.

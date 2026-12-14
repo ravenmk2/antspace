@@ -538,6 +538,7 @@ func (s *Service) CompleteAttempt(ctx context.Context, ref agentcore.ExecutionRe
 		from := x.Session.LastSeq + 1
 		reason := modelOutcomeReason(outcome)
 		message := outcome.Response.Message
+		call.DecodeDurationUS = outcome.Response.DecodeDurationUS
 		recordModelUsage(x.Run, call, outcome.Response.Usage)
 		if reason != "" {
 			observed := outcome.Response.Message.ToolCalls
