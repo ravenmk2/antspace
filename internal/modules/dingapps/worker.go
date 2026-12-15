@@ -137,33 +137,32 @@ func (s *Service) own(ctx context.Context, id uint64, log *slog.Logger) {
 	})
 }
 func (s *Service) connect(ctx context.Context, b bot, log *slog.Logger) {
-	status := func(value string, code *string) error {
-		return s.work(ctx, func(_ identity.Tx, q *sqlx.Tx) error {
-			_, e := q.ExecContext(ctx, "UPDATE dingtalk_app_bot SET connection_status=?,last_error_code=?,last_connected_at=IF(?='online',UTC_TIMESTAMP(3),last_connected_at) WHERE app_id=? AND lease_token=?", value, code, value, b.ID, b.Token)
+	status := func(value, code string) error {
+		if code != "" {
+			log.Warn("DingTalk stream reconnecting", "app", b.ID, "code", code)
+		}
+		err := s.work(ctx, func(_ identity.Tx, q *sqlx.Tx) error {
+			_, e := q.ExecContext(ctx, "UPDATE dingtalk_app_bot SET connection_status=?,last_error_code=NULLIF(?,''),last_connected_at=IF(?='online',UTC_TIMESTAMP(3),last_connected_at) WHERE app_id=? AND lease_token=?", value, code, value, b.ID, b.Token)
 			return e
 		})
+		if err != nil && ctx.Err() == nil {
+			log.Warn("DingTalk stream status unavailable", "app", b.ID, "code", safeCode(err))
+		}
+		return err
 	}
-	for ctx.Err() == nil {
-		c, e := s.credential(b)
-		if e == nil {
-			e = s.Transport.stream(ctx, c, func() error { return status("online", nil) }, func(m message) error {
-				err := s.receive(ctx, b, m)
-				if err != nil {
-					log.Warn("DingTalk callback not accepted", "app", b.ID, "code", safeCode(err))
-				}
-				return err
-			})
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		code := "STREAM_DISCONNECTED"
-		if e != nil {
-			code = "STREAM_CONNECT_FAILED"
-		}
-		_ = status("reconnecting", &code)
-		pause(ctx, 5*time.Second)
+	c, err := s.credential(b)
+	if err != nil {
+		_ = status("offline", "STREAM_CREDENTIAL_FAILED")
+		return
 	}
+	stream := s.Transport.newStream(c, status, func(ctx context.Context, m message) error {
+		err := s.receive(ctx, b, m)
+		if err != nil {
+			log.Warn("DingTalk callback not accepted", "app", b.ID, "code", safeCode(err))
+		}
+		return err
+	})
+	stream.run(ctx)
 }
 func safeCode(e error) string {
 	var h *httpx.Error

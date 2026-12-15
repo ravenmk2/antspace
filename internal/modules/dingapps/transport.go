@@ -17,12 +17,11 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const topic = "/v1.0/im/bot/messages/get"
-
 type Transport struct {
-	Base   string
-	HTTP   *http.Client
-	Dialer *websocket.Dialer
+	Base      string
+	HTTP      *http.Client
+	Dialer    *websocket.Dialer
+	keepAlive time.Duration
 }
 
 func NewTransport() *Transport {
@@ -31,7 +30,7 @@ func NewTransport() *Transport {
 			return http.ErrUseLastResponse
 		}
 		return nil
-	}}, Dialer: websocket.DefaultDialer}
+	}}, Dialer: websocket.DefaultDialer, keepAlive: 60 * time.Second}
 }
 
 type apiMetadata struct {
@@ -288,67 +287,4 @@ func firstCode(code, alt string) string {
 		return code
 	}
 	return alt
-}
-
-func (t *Transport) stream(ctx context.Context, c credential, online func() error, receive func(message) error) error {
-	var gw struct{ Endpoint, Ticket string }
-	if _, e := t.post(ctx, "/v1.0/gateway/connections/open", "", map[string]any{"clientId": c.Client, "clientSecret": c.Secret, "subscriptions": []map[string]string{{"type": "CALLBACK", "topic": topic}}, "ua": "AntSpace"}, &gw); e != nil {
-		return e
-	}
-	u, e := url.Parse(gw.Endpoint)
-	if e != nil || gw.Ticket == "" || u.Host == "" || (u.Scheme != "wss" && !strings.HasPrefix(t.Base, "http://127.0.0.1:")) {
-		return errors.New("invalid stream endpoint")
-	}
-	q := u.Query()
-	q.Set("ticket", gw.Ticket)
-	u.RawQuery = q.Encode()
-	conn, resp, e := t.Dialer.DialContext(ctx, u.String(), nil)
-	if resp != nil && resp.Body != nil {
-		_ = resp.Body.Close()
-	}
-	if e != nil {
-		return e
-	}
-	defer func() { _ = conn.Close() }()
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stop()
-	conn.SetReadLimit(2 << 20)
-	if e = online(); e != nil {
-		return e
-	}
-	for {
-		var f struct {
-			Type, Data string
-			Headers    map[string]string
-		}
-		if e = conn.SetReadDeadline(time.Now().Add(2 * time.Minute)); e != nil {
-			return e
-		}
-		if e = conn.ReadJSON(&f); e != nil {
-			return e
-		}
-		data := "{}"
-		status := 200
-		switch {
-		case f.Type == "SYSTEM" && f.Headers["topic"] == "disconnect":
-			return nil
-		case f.Type == "SYSTEM" && f.Headers["topic"] == "ping":
-			data = f.Data
-		case f.Type == "CALLBACK" && f.Headers["topic"] == topic:
-			var m message
-			if json.Unmarshal([]byte(f.Data), &m) != nil {
-				status = 400
-			} else if receive(m) != nil {
-				status = 500
-			}
-		default:
-			continue
-		}
-		if e = conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); e != nil {
-			return e
-		}
-		if e = conn.WriteJSON(map[string]any{"code": status, "headers": map[string]string{"messageId": f.Headers["messageId"], "contentType": "application/json"}, "message": http.StatusText(status), "data": data}); e != nil {
-			return e
-		}
-	}
 }
