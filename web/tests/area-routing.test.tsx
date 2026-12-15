@@ -134,7 +134,11 @@ it("keeps workspace and personal settings navigation through credential routes a
   expect(
     await screen.findByRole("link", { name: "设置首选凭据" }),
   ).toHaveAttribute("href", "/account/integrations");
-  await userEvent.click(within(nav).getByRole("link", { name: "服务连接" }));
+  // Both the legacy section and the destination render the same heading.
+  await act(async () => {
+    await userEvent.click(within(nav).getByRole("link", { name: "服务连接" }));
+  });
+  expect(router.state.location.pathname).toBe("/account/integrations");
   expect(
     await screen.findByRole("heading", { name: "个人服务连接" }),
   ).toBeVisible();
