@@ -8,9 +8,16 @@ import (
 	a "github.com/ravenmk2/antspace/internal/modules/agents"
 )
 
+const pendingCandidateSource = `FROM agent_session s JOIN agent d ON d.id=s.agent_id
+    JOIN agent_input i ON i.session_id=s.id AND i.status='pending'
+    WHERE s.session_kind='root' AND s.archived_at IS NULL AND s.queue_paused=0
+      AND s.active_run_id IS NULL AND s.active_compaction_id IS NULL AND d.enabled=1
+      AND (i.queue_deadline_at IS NULL OR i.queue_deadline_at>UTC_TIMESTAMP(3))
+      AND NOT EXISTS(SELECT 1 FROM agent_input older WHERE older.session_id=s.id AND older.status='pending' AND older.queue_order<i.queue_order)`
+
 func (t *agentsTx) PendingCandidates(after uint64, limit int) ([]a.PendingCandidate, error) {
 	rows := []a.PendingCandidate{}
-	e := t.tx.SelectContext(t.ctx, &rows, `SELECT s.id AS session_id,i.id AS input_id FROM agent_session s JOIN agent d ON d.id=s.agent_id JOIN agent_input i ON i.session_id=s.id AND i.status='pending' WHERE s.id>? AND s.session_kind='root' AND s.archived_at IS NULL AND s.queue_paused=0 AND s.active_run_id IS NULL AND s.active_compaction_id IS NULL AND d.enabled=1 AND (i.queue_deadline_at IS NULL OR i.queue_deadline_at>UTC_TIMESTAMP(3)) AND NOT EXISTS(SELECT 1 FROM agent_input older WHERE older.session_id=s.id AND older.status='pending' AND older.queue_order<i.queue_order) ORDER BY s.id LIMIT ?`, after, limit)
+	e := t.tx.SelectContext(t.ctx, &rows, `SELECT s.id AS session_id,i.id AS input_id `+pendingCandidateSource+` AND s.id>? ORDER BY s.id LIMIT ?`, after, limit)
 	return rows, e
 }
 func (t *agentsTx) ActiveRoots(agent uint64) (int, error) {

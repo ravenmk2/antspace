@@ -314,6 +314,8 @@ export function Conversation({
         pending.keys.add("configuration");
       if (type.startsWith("input/") || type === "queue/state")
         pending.keys.add("queue");
+      if (type === "tool/reconciled" || type === "run/settled")
+        pending.keys.add("run");
       if (
         type.startsWith("tool/") ||
         type.startsWith("assistant/") ||

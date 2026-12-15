@@ -114,6 +114,9 @@ func (t *agentsTx) InsertLease(v *a.CloudLeaseRow) error {
 
 func (t *agentsTx) SaveLease(v *a.CloudLeaseRow) error {
 	t.owner.markWork(workqueue.Cloud)
+	if v.ReleasedAt != nil {
+		t.owner.markWork(workqueue.Deadlines)
+	}
 	if e := t.syncSandboxLease(v); e != nil {
 		return e
 	}

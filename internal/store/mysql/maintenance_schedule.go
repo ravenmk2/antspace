@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/ravenmk2/antspace/internal/modules/agents"
 	"github.com/ravenmk2/antspace/internal/platform/workqueue"
 )
 
@@ -37,12 +38,22 @@ func (s *Store) WorkerDelay(ctx context.Context, k workqueue.Kind, epoch string)
 		args = []any{epoch}
 		query = `SELECT MIN(IF(executor_epoch<>? OR status IN ('outcome_unknown','cancelled'),UTC_TIMESTAMP(3),deadline_at)) FROM agent_file_operation WHERE finished_at IS NULL`
 	case workqueue.Candidates:
-		query = `SELECT IF(EXISTS(SELECT 1 FROM agent_input WHERE status='pending'),UTC_TIMESTAMP(3),NULL)`
+		var ready bool
+		if err := s.db.GetContext(ctx, &ready, "SELECT EXISTS(SELECT 1 "+pendingCandidateSource+")"); err != nil {
+			return 0, err
+		}
+		if ready {
+			return time.Second, nil
+		}
+		return workqueue.AuditInterval, nil
 	case workqueue.Deadlines:
+		args = []any{int64(agents.GitLabVerificationTimeout / time.Second)}
+		// Finished runs wait for a committed release or reconciliation. They
+		// have no deadline of their own. Startup and idle audits also discover them.
 		query = `SELECT MIN(due) FROM (
    SELECT MIN(LEAST(COALESCE(deadline_at,stop_deadline_at),COALESCE(stop_deadline_at,deadline_at))) due FROM agent_run WHERE root_run_id IS NULL AND finished_at IS NULL
-   UNION ALL SELECT UTC_TIMESTAMP(3) WHERE EXISTS(SELECT 1 FROM agent_run WHERE root_run_id IS NULL AND settled_at IS NULL AND finished_at IS NOT NULL)
    UNION ALL SELECT MIN(c.deadline_at)+INTERVAL 15 SECOND FROM agent_model_call c JOIN agent_run r ON r.id=c.root_run_id WHERE r.finished_at IS NULL AND c.status='running'
+   UNION ALL SELECT MIN(c.finished_at)+INTERVAL ? SECOND FROM agent_tool_call c WHERE ` + pendingGitLabWrite + `
    UNION ALL SELECT MIN(queue_deadline_at) FROM agent_input WHERE status='pending'
    UNION ALL SELECT MIN(wait_deadline_at) FROM agent_interaction WHERE (kind='question' AND status='waiting') OR (kind='approval' AND status='pending')) pending`
 	default:

@@ -71,8 +71,21 @@ export const reasonNames: Record<string, string> = {
   MODEL_STREAM_INCOMPLETE: "模型响应流未完整结束，未执行其中的工具调用",
   OUTPUT_LIMIT_EXCEEDED: "达到输出上限",
   TOOL_GROUP_INCOMPLETE: "工具结果尚未完整结算",
+  GITLAB_WRITE_VERIFICATION_TIMEOUT:
+    "5 分钟内未能确认写入结果。操作可能已生效，请先在 GitLab 中核对，再决定是否重试。",
   COMPACTION_INTERRUPTED: "上下文压缩已中断",
 };
+
+export function reconciliationLabel(status: string) {
+  return (
+    {
+      succeeded: "已核实结束",
+      failed: "已核实失败",
+      cancelled: "已确认停止",
+      verification_timeout: "核实超时",
+    }[status] ?? "结果未知"
+  );
+}
 
 export function runtimeReason(reason: string | null | undefined) {
   return reason ? (reasonNames[reason] ?? `诊断标识：${reason}`) : "";

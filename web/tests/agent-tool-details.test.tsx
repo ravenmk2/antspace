@@ -223,6 +223,40 @@ it("updates a reconciled tool in place without reopening it or showing the stale
   expect(node.result!.data.status).toBe("outcome_unknown");
 });
 
+it("labels a GitLab verification timeout without suggesting the write failed", async () => {
+  const node = tool(
+    "papi_call",
+    { api: "gitlab.issue.note.create", args: {} },
+    "unknown",
+  );
+  node.result!.data.status = "outcome_unknown";
+  node.result!.data.executed = null;
+  node.result!.data.outcome.certainty = "unknown";
+  node.reconciliation = {
+    schema_version: 1,
+    seq: "3",
+    occurred_at: "2026-11-14T00:05:00Z",
+    run_id: "1",
+    event_type: "tool/reconciled",
+    data: {
+      tool_call_id: node.id,
+      observed_status: "verification_timeout",
+      executed: null,
+      reason: "GITLAB_WRITE_VERIFICATION_TIMEOUT",
+      observed_at: "2026-11-14T00:05:00Z",
+      evidence_summary: "deadline_expired_without_evidence",
+    },
+  };
+  render(<ToolEvent {...node} sessionId="1" onIssue={vi.fn()} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: /核实超时/ }));
+  await user.click(screen.getByRole("button", { name: "核实超时说明" }));
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(
+    "操作可能已生效",
+  );
+  expect(screen.queryByText(/已核实失败/)).not.toBeInTheDocument();
+});
+
 it.each(["failed", "outcome_unknown", "truncated", "mcp"] as const)(
   "does not present %s file input as a successful write",
   async (kind) => {

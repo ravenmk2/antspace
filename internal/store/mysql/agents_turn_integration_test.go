@@ -9,7 +9,17 @@ import (
 	"github.com/ravenmk2/antspace/internal/modelcore"
 	a "github.com/ravenmk2/antspace/internal/modules/agents"
 	"github.com/ravenmk2/antspace/internal/platform/cryptox"
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
 )
+
+func takeWake(signal workqueue.Signal) bool {
+	select {
+	case <-signal:
+		return true
+	default:
+		return false
+	}
+}
 
 func claimQueuedTurn(t *testing.T, f *agentIntegrationFixture, session, input uint64) core.ExecutionContext {
 	t.Helper()
@@ -44,14 +54,83 @@ func runtimeTurnLifecycle(t *testing.T, f *agentIntegrationFixture, agent uint64
 		if err := f.Store.db.GetContext(ctx, &pending, "SELECT COUNT(*) FROM agent_run WHERE id=? AND finished_at IS NOT NULL AND settled_at IS NULL", uint64(x.Ref.RunID)); err != nil || pending != 1 {
 			t.Fatal("worker did not retain slot", err)
 		}
+		due := f.Store.WorkSignal(workqueue.Deadlines)
+		takeWake(due)
 		if err := svc.WorkerStopped(ctx, x.Ref); err != nil {
 			t.Fatal(err)
+		}
+		if !takeWake(due) {
+			t.Fatal("worker release did not wake settlement")
 		}
 		if _, err := svc.ConvergeDue(ctx, time.Now().UTC(), 100); err != nil {
 			t.Fatal(err)
 		}
 		if err := f.Store.db.GetContext(ctx, &pending, "SELECT COUNT(*) FROM agent_run WHERE id=? AND settled_at IS NULL", uint64(x.Ref.RunID)); err != nil || pending != 0 {
 			t.Fatal("stopped worker did not release slot", err)
+		}
+	})
+	t.Run("settlement_batches_skip_blocked_families", func(t *testing.T) {
+		var roots []core.ExecutionRef
+		for range 3 {
+			x := runtimeClaim(t, f, runtimeSession(t, f, agent).Configuration.ID, "await worker")
+			if err := svc.WorkerStarted(ctx, x.Ref); err != nil {
+				t.Fatal(err)
+			}
+			runtimeEnd(t, f, x)
+			roots = append(roots, x.Ref)
+		}
+		due := f.Store.WorkSignal(workqueue.Deadlines)
+		takeWake(due)
+		for _, ref := range roots[1:] {
+			if err := svc.WorkerStopped(ctx, ref); err != nil {
+				t.Fatal(err)
+			}
+		}
+		process := workqueue.Processing(ctx, workqueue.Deadlines)
+		for _, ref := range roots[1:] {
+			if !takeWake(due) {
+				t.Fatal("lost a ready batch after coalesced releases")
+			}
+			commits, err := svc.ConvergeDue(process, time.Now().UTC(), 1)
+			if err != nil || len(commits) != 1 || len(commits[0].Ranges) != 1 || commits[0].Ranges[0].SessionID != ref.SessionID {
+				t.Fatal("blocked family displaced a ready one", commits, err)
+			}
+		}
+		if takeWake(due) {
+			t.Fatal("blocked family requeued itself")
+		}
+		if err := svc.WorkerStopped(ctx, roots[0]); err != nil {
+			t.Fatal(err)
+		}
+		// Simulate losing the notification before a restart or audit.
+		takeWake(due)
+		if commits, err := svc.ConvergeDue(process, time.Now().UTC(), 1); err != nil || len(commits) != 1 || len(commits[0].Ranges) != 1 || commits[0].Ranges[0].SessionID != roots[0].SessionID {
+			t.Fatal("audit missed the released worker", commits, err)
+		}
+	})
+	t.Run("child_tool_blocks_family_until_reconciled", func(t *testing.T) {
+		root := runtimeClaim(t, f, runtimeSession(t, f, agent).Configuration.ID, "delegate")
+		parent := commandDeclare(t, f, root, 1, "subagent", `{"task":"work"}`)
+		child, err := svc.CreateChild(ctx, core.ChildRequest{Parent: parent, Content: []core.TextBlock{{Type: "text", Text: "work"}}})
+		if err != nil || !child.Created {
+			t.Fatal("child creation", err)
+		}
+		call := commandDeclare(t, f, child.Execution, 1, "echo", `{}`)
+		if _, err = svc.EndRoot(ctx, root.Ref, core.RunEnd{Status: core.Cancelled}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = svc.ConvergeDue(ctx, time.Now().UTC(), 100); err != nil {
+			t.Fatal(err)
+		}
+		var pending int
+		if err = f.Store.db.GetContext(ctx, &pending, "SELECT COUNT(*) FROM agent_run WHERE (id=? OR root_run_id=?) AND settled_at IS NULL", root.Ref.RunID, root.Ref.RunID); err != nil || pending != 2 {
+			t.Fatal("unresolved child tool released the family", pending, err)
+		}
+		if _, err = svc.RecordReconciliation(ctx, core.ReconciliationEvidence{Ref: child.Execution.Ref, CallID: call.ID, ObservedStatus: "cancelled", ObservedAt: time.Now().UTC()}); err != nil {
+			t.Fatal(err)
+		}
+		if commits, err := svc.ConvergeDue(ctx, time.Now().UTC(), 100); err != nil || len(commits) != 1 || len(commits[0].Ranges) != 2 {
+			t.Fatal("child reconciliation did not settle both sessions", commits, err)
 		}
 	})
 	t.Run("fifo", func(t *testing.T) {
@@ -192,12 +271,32 @@ func runtimeTurnLifecycle(t *testing.T, f *agentIntegrationFixture, agent uint64
 		if err != nil || claim.Claimed {
 			t.Fatalf("unknown physical execution released session: %v", err)
 		}
+		for _, kind := range []workqueue.Kind{workqueue.Deadlines, workqueue.Candidates} {
+			if delay, err := svc.WorkerDelay(ctx, kind); err != nil || delay <= time.Second {
+				t.Fatalf("queue %d keeps polling a blocked session: delay %s, error %v", kind, delay, err)
+			}
+		}
+		due, ready := svc.WorkSignal(workqueue.Deadlines), svc.WorkSignal(workqueue.Candidates)
+		takeWake(due)
+		takeWake(ready)
+		if _, err = svc.ConvergeDue(ctx, time.Now().UTC(), 100); err != nil || takeWake(due) || takeWake(ready) {
+			t.Fatal("idle audit wrote a blocked run or woke its queued input", err)
+		}
 		no := false
 		if _, err = svc.RecordReconciliation(ctx, core.ReconciliationEvidence{Ref: x.Ref, CallID: attempt.Calls[0].ID, ObservedStatus: "cancelled", Executed: &no, ObservedAt: time.Now().UTC()}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = svc.ConvergeDue(ctx, time.Now().UTC(), 100); err != nil {
+		if !takeWake(due) || takeWake(ready) {
+			t.Fatal("reconciliation must wake settlement before admitting queued input")
+		}
+		if _, err = svc.ConvergeDue(workqueue.Processing(ctx, workqueue.Deadlines), time.Now().UTC(), 100); err != nil {
 			t.Fatal(err)
+		}
+		if !takeWake(ready) {
+			t.Fatal("settlement did not wake the queued input")
+		}
+		if delay, err := svc.WorkerDelay(ctx, workqueue.Candidates); err != nil || delay != time.Second {
+			t.Fatal("runnable input lost its retry timer", delay, err)
 		}
 		next := claimQueuedTurn(t, f, session.Configuration.ID, queued.Data.(a.InputAccepted).InputID)
 		runtimeEnd(t, f, next)

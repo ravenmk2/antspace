@@ -152,6 +152,9 @@ func (t *agentsTx) InsertToolCall(v *a.ToolCallRow) error {
 	return modelID(r, e, &v.ID)
 }
 func (t *agentsTx) SaveToolCall(v *a.ToolCallRow) error {
+	if v.ResultEventSeq != nil {
+		t.owner.markWork(workqueue.Deadlines)
+	}
 	_, e := t.named("UPDATE agent_tool_call SET `session_id`=:session_id,`run_id`=:run_id,`root_run_id`=:root_run_id,`model_call_id`=:model_call_id,`step_no`=:step_no,`call_ordinal`=:call_ordinal,`provider_call_id`=:provider_call_id,`tool_key`=:tool_key,`tool_binding_id`=:tool_binding_id,`mcp_binding_id`=:mcp_binding_id,`mcp_server_id`=:mcp_server_id,`mcp_tool_name`=:mcp_tool_name,`skill_version_id`=:skill_version_id,`execution_class`=:execution_class,`status`=:status,`arguments_event_seq`=:arguments_event_seq,`arguments_hash`=:arguments_hash,`tool_definition_snapshot`=:tool_definition_snapshot,`budget_reservation`=:budget_reservation,`budget_settlement`=:budget_settlement,`authorization_snapshot`=:authorization_snapshot,`agent_config_version`=:agent_config_version,`resource_config_version`=:resource_config_version,`interaction_id`=:interaction_id,`dispatch_token`=:dispatch_token,`execution_ref`=:execution_ref,`remote_identity_ref`=:remote_identity_ref,`executor_epoch`=:executor_epoch,`fence_version`=:fence_version,`result_event_seq`=:result_event_seq,`error_code`=:error_code,`executed`=:executed,`reconciled_outcome`=:reconciled_outcome,`last_reconciled_seq`=:last_reconciled_seq,`created_at`=:created_at,`deadline_at`=:deadline_at,`dispatch_started_at`=:dispatch_started_at,`started_at`=:started_at,`finished_at`=:finished_at,`updated_at`=:updated_at WHERE id=:id", v)
 	return e
 }
@@ -295,6 +298,9 @@ func (t *agentsTx) InsertFileOperation(v *a.FileOperationRow) error {
 }
 func (t *agentsTx) SaveFileOperation(v *a.FileOperationRow) error {
 	t.owner.markWork(workqueue.Files)
+	if v.FinishedAt != nil {
+		t.owner.markWork(workqueue.Deadlines)
+	}
 	_, e := t.named("UPDATE agent_file_operation SET `tool_call_id`=:tool_call_id,`content_session_id`=:content_session_id,`root_run_id`=:root_run_id,`kind`=:kind,`operation_token`=:operation_token,`status`=:status,`binding_id`=:binding_id,`cloud_computer_id`=:cloud_computer_id,`binding_fence_version`=:binding_fence_version,`backend_generation`=:backend_generation,`sandbox_instance_id`=:sandbox_instance_id,`storage_generation`=:storage_generation,`volume_id`=:volume_id,`executor_epoch`=:executor_epoch,`fence_version`=:fence_version,`request_hash`=:request_hash,`intent`=:intent,`commit_receipt`=:commit_receipt,`error_code`=:error_code,`created_at`=:created_at,`deadline_at`=:deadline_at,`finished_at`=:finished_at,`updated_at`=:updated_at WHERE id=:id", v)
 	return e
 }
@@ -341,6 +347,9 @@ func (t *agentsTx) InsertResourceReference(v *a.ResourceReferenceRow) error {
 	return modelID(r, e, &v.ID)
 }
 func (t *agentsTx) SaveResourceReference(v *a.ResourceReferenceRow) error {
+	if v.ResourceKind == "local_worker" && v.ReleasedAt != nil {
+		t.owner.markWork(workqueue.Deadlines)
+	}
 	_, e := t.named("UPDATE agent_resource_reference SET `holder_kind`=:holder_kind,`holder_id`=:holder_id,`resource_kind`=:resource_kind,`resource_id`=:resource_id,`state`=:state,`executor_epoch`=:executor_epoch,`fence_version`=:fence_version,`created_at`=:created_at,`updated_at`=:updated_at,`last_verified_at`=:last_verified_at,`released_at`=:released_at,`release_reason`=:release_reason,`release_evidence`=:release_evidence WHERE id=:id", v)
 	return e
 }

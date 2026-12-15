@@ -443,7 +443,8 @@ type StateRepository interface {
 	InsertInput(*InputRow) error
 	SaveInput(*InputRow) error
 	Run(uint64, bool) (*RunRow, error)
-	UnsettledRoots(int) ([]RunRow, error)
+	SettlementCandidates(int) ([]RunRow, error)
+	DueGitLabVerifications(time.Time, int) ([]ToolCallRow, error)
 	RootPhysicalPending(uint64) (bool, error)
 	RunContext(uint64) (*RunContextRow, error)
 	InsertRunContext(*RunContextRow) error

@@ -18,6 +18,7 @@ import type {
 } from "@/types/agents";
 import { useEffect, useState } from "react";
 import { agentRoot } from "../data/agent-api";
+import { reconciliationLabel } from "../data/runtime-reasons";
 import { WorkspaceFilesDrawer } from "../sandbox/workspace-files";
 import { runtimeReason } from "./timeline";
 
@@ -329,20 +330,27 @@ function RunDetailView({
               <summary className="cursor-pointer text-sm">
                 {tool.tool_key}
                 <span className="ml-3 text-xs text-muted">
-                  步骤 {tool.step} · {toolStatuses[tool.status]}
+                  步骤 {tool.step} ·{" "}
+                  {tool.reconciliation
+                    ? reconciliationLabel(tool.reconciliation.status)
+                    : toolStatuses[tool.status]}
                 </span>
               </summary>
               <pre className="mt-3 max-h-72 overflow-auto rounded-lg bg-surface-subtle p-3 text-xs">
                 {JSON.stringify(tool.arguments, null, 2)}
               </pre>
               <p className="mt-2 text-xs text-muted">
-                {tool.executed === null
-                  ? "是否执行尚未核实"
-                  : tool.executed
-                    ? "已派发执行"
-                    : "尚未执行"}
+                {tool.reconciliation?.status === "verification_timeout"
+                  ? runtimeReason("GITLAB_WRITE_VERIFICATION_TIMEOUT")
+                  : tool.reconciliation
+                    ? "已收到后续核实结果"
+                    : tool.executed === null
+                      ? "是否执行尚未核实"
+                      : tool.executed
+                        ? "已派发执行"
+                        : "尚未执行"}
                 {tool.outcome.reason &&
-                  ` · ${runtimeReason(tool.outcome.reason)}`}
+                  ` · ${tool.reconciliation ? "原始结果 · " : ""}${runtimeReason(tool.outcome.reason)}`}
               </p>
             </details>
           ))}

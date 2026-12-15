@@ -6,6 +6,7 @@ import (
 
 	"github.com/ravenmk2/antspace/internal/agentcore"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
 )
 
 // Logical completion fences callbacks immediately. The session activity slot is
@@ -19,8 +20,7 @@ func settleFamily(st StateRepository, root *RunRow, sessions map[uint64]*Session
 		return err
 	}
 	if pending {
-		root.UpdatedAt = now
-		return st.SaveRun(root)
+		return nil
 	}
 	if err = st.ReleaseRootSkills(root.ID, now); err != nil {
 		return err
@@ -59,14 +59,14 @@ func (s *Service) settleCompletedRoots(ctx context.Context, limit int) ([]agentc
 	var candidates []RunRow
 	err := s.background(ctx, func(_ identity.Tx, _ Repository, st StateRepository) error {
 		var err error
-		candidates, err = st.UnsettledRoots(limit)
+		candidates, err = st.SettlementCandidates(limit + 1)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	out := []agentcore.CommitReceipt{}
-	for _, candidate := range candidates {
+	for _, candidate := range candidates[:min(limit, len(candidates))] {
 		err = s.background(ctx, func(_ identity.Tx, _ Repository, st StateRepository) error {
 			rootSession, err := st.Session(candidate.SessionID, true)
 			if err != nil {
@@ -123,6 +123,11 @@ func (s *Service) settleCompletedRoots(ctx context.Context, limit int) ([]agentc
 		if err != nil {
 			return out, err
 		}
+	}
+	// Queue notifications coalesce. Drain another ready batch even if all
+	// releases committed before this pass, without polling blocked families.
+	if len(candidates) > limit {
+		s.WorkSignal(workqueue.Deadlines).Notify()
 	}
 	return out, nil
 }

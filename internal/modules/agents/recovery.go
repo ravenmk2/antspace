@@ -54,14 +54,11 @@ func (s *Service) ConvergeDue(ctx context.Context, now time.Time, limit int) ([]
 	if limit < 1 || limit > 1000 {
 		return nil, httpx.Invalid("limit", "invalid_range")
 	}
-	settled, err := s.settleCompletedRoots(ctx, limit)
-	if err != nil {
-		return out, err
-	}
-	out = append(out, settled...)
 	var roots []RunRow
 	var inputs []InputRow
 	var interactions []InteractionRow
+	var verifications []ToolCallRow
+	cutoff := now.Add(-GitLabVerificationTimeout)
 	e := s.background(ctx, func(_ identity.Tx, _ Repository, st StateRepository) error {
 		var e error
 		roots, e = st.DueRoots(now, limit)
@@ -73,11 +70,31 @@ func (s *Service) ConvergeDue(ctx context.Context, now time.Time, limit int) ([]
 			return e
 		}
 		interactions, e = st.DueInteractions(now, limit)
+		if e != nil {
+			return e
+		}
+		verifications, e = st.DueGitLabVerifications(cutoff, limit)
 		return e
 	})
 	if e != nil {
 		return nil, e
 	}
+	// This worker suppresses its own notifications. Apply expired verifications
+	// before checking which families can settle in the same pass.
+	for _, row := range verifications {
+		receipt, err := s.expireGitLabVerification(ctx, row, cutoff)
+		if err != nil {
+			return out, err
+		}
+		if len(receipt.Ranges) > 0 {
+			out = append(out, receipt)
+		}
+	}
+	settled, err := s.settleCompletedRoots(ctx, limit)
+	if err != nil {
+		return out, err
+	}
+	out = append(out, settled...)
 	for _, row := range roots {
 		end := agentcore.RunEnd{Status: agentcore.Interrupted, Reason: "model_attempt_expired"}
 		if !beforeDeadline(now, row.DeadlineAt) {

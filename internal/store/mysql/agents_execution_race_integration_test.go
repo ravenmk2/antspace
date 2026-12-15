@@ -54,6 +54,7 @@ func runtimeExecutionRace(t *testing.T, f *agentIntegrationFixture, agent uint64
 			session := runtimeSession(t, f, agent)
 			id := session.Configuration.ID
 			x := runtimeClaim(t, f, id, "execution lookup race")
+			var queued uint64
 			store := &executionRaceStore{Store: f.Store}
 			store.beforeLock = func() error {
 				switch change {
@@ -65,7 +66,10 @@ func runtimeExecutionRace(t *testing.T, f *agentIntegrationFixture, agent uint64
 					_, err = f.Agents.PatchSessionConfiguration(f.Context, f.AdminToken, id, config.Tag, a.SessionPatch{Title: a.Field[string]{Set: true, Value: "Renamed during execution lookup"}})
 					return err
 				case "queued_input":
-					_, err := f.Agents.SubmitInput(f.Context, f.AdminToken, id, cryptox.ID(), a.InputCreate{Content: []core.TextBlock{{Type: "text", Text: "next turn"}}})
+					result, err := f.Agents.SubmitInput(f.Context, f.AdminToken, id, cryptox.ID(), a.InputCreate{Content: []core.TextBlock{{Type: "text", Text: "next turn"}}})
+					if err == nil {
+						queued = result.Data.(a.InputAccepted).InputID
+					}
 					return err
 				case "stop":
 					_, err := f.Agents.StopRun(f.Context, f.AdminToken, uint64(x.Ref.RunID), cryptox.ID(), a.StopRunWrite{})
@@ -90,6 +94,9 @@ func runtimeExecutionRace(t *testing.T, f *agentIntegrationFixture, agent uint64
 					t.Fatalf("metadata change interrupted frozen execution: %v", err)
 				}
 				runtimeEnd(t, f, x)
+				if change == "queued_input" {
+					runtimeEnd(t, f, claimQueuedTurn(t, f, id, queued))
+				}
 			}
 		})
 	}

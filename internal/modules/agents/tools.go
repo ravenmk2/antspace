@@ -558,9 +558,47 @@ func (s *Service) LookupCompletion(ctx context.Context, id agentcore.ID) (agentc
 	})
 	return out, e
 }
+
+const (
+	GitLabVerificationTimeout = 5 * time.Minute
+	verificationTimeout       = "verification_timeout"
+)
+
+// Expiry ends the wait, not the uncertainty about the remote write. A later
+// verified observation can still be recorded under its own semantic key.
+func (s *Service) expireGitLabVerification(ctx context.Context, candidate ToolCallRow, cutoff time.Time) (agentcore.CommitReceipt, error) {
+	var out agentcore.CommitReceipt
+	err := s.background(ctx, func(_ identity.Tx, _ Repository, st StateRepository) error {
+		out = agentcore.CommitReceipt{}
+		session, err := st.Session(candidate.SessionID, true)
+		if err != nil {
+			return err
+		}
+		if session == nil {
+			return integrity()
+		}
+		call, err := st.ToolCall(candidate.ID, true)
+		if err != nil {
+			return err
+		}
+		if call == nil || call.SessionID != session.ID || call.ResultEventSeq == nil || call.FinishedAt == nil {
+			return integrity()
+		}
+		// The dispatch permission and original result are immutable. Only a
+		// reconciliation can have overtaken discovery while waiting on the lock.
+		if call.Status != "outcome_unknown" || call.ReconciledOutcome != nil || call.FinishedAt.After(cutoff) {
+			return nil
+		}
+		out, err = saveReconciliation(st, session, call, verificationTimeout, nil, "GITLAB_WRITE_VERIFICATION_TIMEOUT", call.FinishedAt.Add(GitLabVerificationTimeout))
+		return err
+	})
+	return out, err
+}
+
 func (s *Service) RecordReconciliation(ctx context.Context, evidence agentcore.ReconciliationEvidence) (agentcore.CommitReceipt, error) {
 	var out agentcore.CommitReceipt
 	e := s.background(ctx, func(_ identity.Tx, _ Repository, st StateRepository) error {
+		out = agentcore.CommitReceipt{}
 		v, e := st.Session(uint64(evidence.Ref.SessionID), true)
 		if e != nil {
 			return e
@@ -586,25 +624,34 @@ func (s *Service) RecordReconciliation(ctx context.Context, evidence agentcore.R
 		if evidence.Executed == nil && evidence.ObservedStatus != "cancelled" {
 			return httpx.Invalid("executed", "required")
 		}
-		if row.ReconciledOutcome != nil {
+		if row.ReconciledOutcome != nil && *row.ReconciledOutcome != verificationTimeout {
 			return nil
 		}
-		now := time.Now().UTC().Truncate(time.Millisecond)
-		seq, e := appendEvent(st, v, &row.RunID, "tool/reconciled", "tool-reconciled:"+strconv.FormatUint(row.ID, 10), map[string]any{"tool_call_id": agentcore.ID(row.ID), "observed_status": evidence.ObservedStatus, "executed": evidence.Executed, "reason": evidence.Reason, "observed_at": evidence.ObservedAt, "evidence_summary": "verified_adapter_observation"}, nil, now)
-		if e != nil {
-			return e
-		}
-		row.ReconciledOutcome = &evidence.ObservedStatus
-		row.LastReconciledSeq = &seq
-		row.UpdatedAt = now
-		if e = st.SaveToolCall(row); e != nil {
-			return e
-		}
-		if e = st.SaveSession(v); e != nil {
-			return e
-		}
-		out = eventReceipt(v.ID, seq, seq)
-		return nil
+		out, e = saveReconciliation(st, v, row, evidence.ObservedStatus, evidence.Executed, evidence.Reason, evidence.ObservedAt)
+		return e
 	})
 	return out, e
+}
+
+func saveReconciliation(st StateRepository, session *SessionRow, call *ToolCallRow, status string, executed *bool, reason string, observedAt time.Time) (agentcore.CommitReceipt, error) {
+	key, summary := "tool-reconciled:", "verified_adapter_observation"
+	if status == verificationTimeout {
+		key, summary = "tool-verification-timeout:", "deadline_expired_without_evidence"
+	}
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	seq, err := appendEvent(st, session, &call.RunID, "tool/reconciled", key+strconv.FormatUint(call.ID, 10), map[string]any{
+		"tool_call_id": agentcore.ID(call.ID), "observed_status": status, "executed": executed,
+		"reason": reason, "observed_at": observedAt, "evidence_summary": summary,
+	}, nil, now)
+	if err != nil {
+		return agentcore.CommitReceipt{}, err
+	}
+	call.ReconciledOutcome, call.LastReconciledSeq, call.UpdatedAt = &status, &seq, now
+	if err = st.SaveToolCall(call); err != nil {
+		return agentcore.CommitReceipt{}, err
+	}
+	if err = st.SaveSession(session); err != nil {
+		return agentcore.CommitReceipt{}, err
+	}
+	return eventReceipt(session.ID, seq, seq), nil
 }

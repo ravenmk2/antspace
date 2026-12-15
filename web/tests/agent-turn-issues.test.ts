@@ -157,6 +157,40 @@ it("does not call unknown physical work recovered when the run succeeds or settl
   );
 });
 
+it("distinguishes verification timeout from a confirmed failure and accepts late evidence", () => {
+  const timeout: Event<"tool/reconciled"> = {
+    ...end,
+    seq: "8",
+    event_type: "tool/reconciled",
+    data: {
+      tool_call_id: "t1",
+      observed_status: "verification_timeout",
+      executed: null,
+      reason: "GITLAB_WRITE_VERIFICATION_TIMEOUT",
+      observed_at: time,
+      evidence_summary: "deadline_expired_without_evidence",
+    },
+  };
+  const events = [tool, end, timeout];
+  expect(project(events).get("20")![0]).toMatchObject({
+    state: "failed",
+    summary: "写入结果核实超时",
+    reasons: [expect.stringContaining("操作可能已生效")],
+  });
+  const verified = {
+    ...timeout,
+    seq: "9",
+    data: {
+      ...timeout.data,
+      observed_status: "succeeded",
+      executed: true,
+      reason: "physical_execution_ended",
+      evidence_summary: "verified_adapter_observation",
+    },
+  };
+  expect(project([...events, verified]).get("20")![0].state).toBe("recovered");
+});
+
 it("keeps a recovered attempt from hiding a later unrelated terminal failure", () => {
   const issues = project([
     failed,

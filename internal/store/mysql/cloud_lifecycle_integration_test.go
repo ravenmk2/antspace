@@ -14,6 +14,7 @@ import (
 	"github.com/ravenmk2/antspace/internal/modules/identity"
 	"github.com/ravenmk2/antspace/internal/papi"
 	"github.com/ravenmk2/antspace/internal/platform/cryptox"
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
 	sb "github.com/ravenmk2/antspace/internal/sandboxcore"
 )
 
@@ -501,14 +502,17 @@ func cloudUnknownCommentIntegration(t *testing.T, f *agentIntegrationFixture, cl
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = host.EndRoot(ctx, x.Ref, core.RunEnd{Status: core.Failed, Reason: "comment_unconfirmed"}); err != nil {
-		t.Fatal(err)
-	}
+	runtimeEnd(t, f, x)
 	cloud.Epoch = "replacement-cloud-worker"
+	due := f.Store.WorkSignal(workqueue.Deadlines)
+	takeWake(due)
 	for range 2 {
 		if err = cloud.ProcessPending(ctx, 50); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if !takeWake(due) {
+		t.Fatal("cloud lease release did not wake settlement")
 	}
 	// Reuse the same computer with a finite run. Both types of lease must
 	// release on reconciliation, independently of the configured deadline.
@@ -556,6 +560,9 @@ func cloudUnknownCommentIntegration(t *testing.T, f *agentIntegrationFixture, cl
 	if err != nil || !verified {
 		t.Fatal("uncertain repository initialization lost its lease", err)
 	}
+	t.Run("gitlab_verification_deadline", func(t *testing.T) {
+		verifyGitLabDeadline(t, f, x, call, setup)
+	})
 	if _, err = host.RecordReconciliation(ctx, core.ReconciliationEvidence{Ref: next.Ref, CallID: setup.ID, ObservedStatus: "failed", Executed: new(true), Reason: "physical_execution_ended", ObservedAt: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
@@ -566,4 +573,71 @@ func cloudUnknownCommentIntegration(t *testing.T, f *agentIntegrationFixture, cl
 	if err != nil || !verified {
 		t.Fatal("reconciled repository initialization still holds the computer", err)
 	}
+}
+
+func verifyGitLabDeadline(t *testing.T, f *agentIntegrationFixture, x core.ExecutionContext, call, sandbox core.PreparedToolCall) {
+	ctx := workqueue.Processing(f.Context, workqueue.Deadlines)
+	var finished time.Time
+	if err := f.Store.db.GetContext(ctx, &finished, "SELECT finished_at FROM agent_tool_call WHERE id=?", call.ID); err != nil {
+		t.Fatal(err)
+	}
+	deadline := finished.Add(5 * time.Minute)
+	until := time.Until(deadline)
+	if delay, err := f.Agents.WorkerDelay(ctx, workqueue.Deadlines); err != nil || delay > until {
+		t.Fatal("worker would sleep past the GitLab verification deadline", delay, until, err)
+	}
+	check := func(at time.Time, outcome string, settled bool, events int) {
+		t.Helper()
+		if _, err := f.Agents.ConvergeDue(ctx, at, 100); err != nil {
+			t.Fatal(err)
+		}
+		var ok bool
+		err := f.Store.db.GetContext(ctx, &ok, `SELECT c.status='outcome_unknown' AND c.executed IS NULL
+			AND COALESCE(c.reconciled_outcome,'')=? AND r.status='succeeded' AND (r.settled_at IS NOT NULL)=?
+			AND (s.active_run_id IS NULL)=?
+			AND (SELECT COUNT(*) FROM agent_event WHERE run_id=r.id AND event_type='tool/reconciled')=?
+			AND (SELECT COUNT(*) FROM agent_event WHERE run_id=r.id AND event_type='run/settled')=?
+			FROM agent_tool_call c JOIN agent_run r ON r.id=c.root_run_id JOIN agent_session s ON s.id=r.session_id
+			WHERE c.id=?`, outcome, settled, settled, events, settled, call.ID)
+		if err != nil || !ok {
+			t.Fatalf("unexpected GitLab state at %s, want outcome %q, settled %t, events %d: %v", at, outcome, settled, events, err)
+		}
+	}
+	check(deadline.Add(-time.Millisecond), "", false, 0)
+	t.Run("settled_history_is_untouched", func(t *testing.T) {
+		// Simulate historical releases in a transaction isolated from the live case.
+		tx, err := f.Store.db.BeginTxx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err = tx.ExecContext(ctx, "UPDATE agent_run SET settled_at=finished_at WHERE id=?", x.Ref.RunID); err != nil {
+			t.Fatal(err)
+		}
+		st := &agentsTx{ctx: ctx, tx: tx}
+		rows, err := st.DueGitLabVerifications(finished, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if row.ID == uint64(call.ID) {
+				t.Fatal("already settled run selected for verification timeout")
+			}
+		}
+	})
+	check(deadline, "verification_timeout", true, 1)
+	check(deadline.Add(time.Hour), "verification_timeout", true, 1)
+	var safe bool
+	err := f.Store.db.GetContext(ctx, &safe, `SELECT c.reconciled_outcome IS NULL AND l.released_at IS NULL
+		FROM agent_tool_call c JOIN agent_cloud_computer_lease l ON l.root_run_id=c.root_run_id WHERE c.id=?`, sandbox.ID)
+	if err != nil || !safe {
+		t.Fatal("GitLab timeout also expired an unresolved sandbox call", err)
+	}
+	evidence := core.ReconciliationEvidence{Ref: x.Ref, CallID: call.ID, ObservedStatus: "succeeded", Executed: new(true), ObservedAt: deadline.Add(time.Hour)}
+	for range 2 {
+		if _, err := f.Agents.RecordReconciliation(ctx, evidence); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(deadline.Add(2*time.Hour), "succeeded", true, 2)
 }

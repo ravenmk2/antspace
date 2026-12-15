@@ -109,6 +109,18 @@ export function turnIssues(records: DurableRecord[], nodes: PresentedNode[]) {
       const execution = tool.taskStatus ?? data?.sandbox_execution;
       const reconciled = tool.reconciliation?.data;
       const status = reconciled?.observed_status ?? data?.status ?? tool.status;
+      if (reconciled?.observed_status === "verification_timeout") {
+        add(run, {
+          id: `tool:${tool.id}`,
+          toolId: tool.id,
+          source: "GitLab",
+          state: "failed",
+          summary: "写入结果核实超时",
+          reasons: [runtimeReason(reconciled.reason)],
+          count: 1,
+        });
+        continue;
+      }
       const unknown =
         !reconciled &&
         (data?.outcome.certainty === "unknown" ||

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Circle, CircleCheck, LoaderCircle, X } from "lucide-react";
 import { StatusHint, StatusNote } from "./status-hint";
 import { diagnosticLines, diagnosticReason } from "../data/diagnostics";
+import { reconciliationLabel, runtimeReason } from "../data/runtime-reasons";
 import { isPapiTool, toolIconActive, toolSummary } from "../data/tool-summary";
 import {
   toolNeedsAttention,
@@ -103,6 +104,8 @@ export function ToolEvent({
       : snapshot;
   const child = report ?? result?.data.child_result;
   const started = result?.data.child_started;
+  const timedOut =
+    reconciliation?.data.observed_status === "verification_timeout";
   const failed = reconciliation
     ? reconciliation.data.observed_status === "failed"
     : child?.status === "failed" ||
@@ -176,11 +179,7 @@ export function ToolEvent({
         : reconciliation
           ? reconciliation.data.executed === false
             ? "确认未执行"
-            : ({
-                succeeded: "已核实结束",
-                failed: "已核实失败",
-                cancelled: "已确认停止",
-              }[reconciliation.data.observed_status] ?? "已核实结束")
+            : reconciliationLabel(reconciliation.data.observed_status)
           : undefined;
   const label = rejected
     ? `${rejected.interrupted ? "生成已中断" : rejected.diagnostic?.code === "MODEL_TOOL_ARGUMENTS_SCHEMA_MISMATCH" ? "参数校验失败" : "调用未完成"} · 未执行`
@@ -305,6 +304,7 @@ export function ToolEvent({
                 name === "exec_cred" ||
                 rejected ||
                 running ||
+                timedOut ||
                 (attention && !onIssue))
                 ? ` · ${label}`
                 : ""}
@@ -459,6 +459,11 @@ export function ToolEvent({
                 verifiedStatus={verifiedStatus}
                 diagnosticsInHeader={Boolean(onIssue)}
               />
+            )}
+            {timedOut && (
+              <StatusNote label="核实超时">
+                {runtimeReason(reconciliation.data.reason)}
+              </StatusNote>
             )}
             {!onIssue &&
               !reconciliation &&

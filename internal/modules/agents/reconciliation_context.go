@@ -33,7 +33,18 @@ func appendReconciliationContext(st StateRepository, session *SessionRow, runID 
 				Reason     string       `json:"reason"`
 				ObservedAt time.Time    `json:"observed_at"`
 			}
-			if row.SessionID != session.ID || row.EventType != "tool/reconciled" || json.Unmarshal(stored.Public, &evidence) != nil || evidence.ToolCallID == 0 || evidence.Status != "succeeded" && evidence.Status != "failed" && evidence.Status != "cancelled" {
+			if row.SessionID != session.ID || row.EventType != "tool/reconciled" || json.Unmarshal(stored.Public, &evidence) != nil || evidence.ToolCallID == 0 {
+				return integrity()
+			}
+			summary := "Updated tool execution result"
+			switch evidence.Status {
+			case "succeeded", "failed", "cancelled":
+			case verificationTimeout:
+				if evidence.Executed != nil || evidence.Reason != "GITLAB_WRITE_VERIFICATION_TIMEOUT" {
+					return integrity()
+				}
+				summary = "GitLab write verification timed out. The result remains unknown. Check GitLab before repeating this write"
+			default:
 				return integrity()
 			}
 			call, err := st.ToolCall(uint64(evidence.ToolCallID), false)
@@ -43,14 +54,14 @@ func appendReconciliationContext(st StateRepository, session *SessionRow, runID 
 			if call == nil || call.SessionID != session.ID || call.ResultEventSeq == nil || row.RunID == nil || call.RunID != *row.RunID {
 				return integrity()
 			}
-			fact := agentcore.ContextFact{Kind: "tool-reconciliation", Form: "notice", SourceEventSeq: agentcore.Seq(row.Seq), ToolCallID: evidence.ToolCallID, Summary: "Updated tool execution result"}
+			fact := agentcore.ContextFact{Kind: "tool-reconciliation", Form: "notice", SourceEventSeq: agentcore.Seq(row.Seq), ToolCallID: evidence.ToolCallID, Summary: summary}
 			update, err := json.Marshal(map[string]any{
 				"provider_call_id": call.ProviderCallID, "tool": call.ToolKey, "original_status": "outcome_unknown", "observed_status": evidence.Status, "executed": evidence.Executed,
 			})
 			if err != nil {
 				return err
 			}
-			if err = appendContextMessage(st, session, runID, "reconciliation-context:"+strconv.FormatUint(row.Seq, 10), fact, "Updated tool execution result:\n"+string(update), now); err != nil {
+			if err = appendContextMessage(st, session, runID, "reconciliation-context:"+strconv.FormatUint(row.Seq, 10), fact, summary+":\n"+string(update), now); err != nil {
 				return err
 			}
 		}

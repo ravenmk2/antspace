@@ -182,6 +182,30 @@ func TestReconciliationAdmissionPreservesPrefixAndSurvivesCompaction(t *testing.
 	}
 }
 
+func TestGitLabVerificationTimeoutKeepsWriteUncertainInContext(t *testing.T) {
+	m := &contextIntegrityMemory{calls: map[uint64]*ToolCallRow{}}
+	session, run := &SessionRow{ID: 1}, uint64(3)
+	call := &ToolCallRow{ID: 2, SessionID: 1, RunID: run, ProviderCallID: "note", ToolKey: "papi_call", ResultEventSeq: new(uint64(1))}
+	m.calls[call.ID] = call
+	now := time.Now().UTC()
+	_, err := appendEvent(m, session, &run, "tool/reconciled", "", map[string]any{
+		"tool_call_id": agentcore.ID(call.ID), "observed_status": verificationTimeout,
+		"executed": nil, "reason": "GITLAB_WRITE_VERIFICATION_TIMEOUT", "observed_at": now,
+	}, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = appendReconciliationContext(m, session, run, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, messages := integrityMessages(t, m, session)
+	if len(messages) != 1 || !strings.Contains(messages[0].Content, "result remains unknown") || !strings.Contains(messages[0].Content, `"executed":null`) {
+		t.Fatal("verification timeout lost uncertainty or appeared twice", messages)
+	}
+}
+
 func TestGenerationLimitFactReplaysOnlyTextWithProvenance(t *testing.T) {
 	m := &contextIntegrityMemory{calls: map[uint64]*ToolCallRow{}}
 	session := &SessionRow{ID: 1}
