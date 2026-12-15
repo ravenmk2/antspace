@@ -11,6 +11,7 @@ vi.mock("@/app/auth", () => ({
       id: "1",
       username: "founder",
       display_name: "创始人",
+      avatar: { url: "/avatar.png" },
       role: "admin",
       is_founder: true,
     },
@@ -46,6 +47,10 @@ it.each(["/admin"])(
     );
     const navigation = container.querySelector(".sidebar-navigation");
     expect(navigation).toHaveAttribute("data-compact", "true");
+    const trigger = screen.getByRole("button", { name: "用户菜单，创始人" });
+    const avatar = screen.getByRole("img", { name: "创始人的头像" });
+    expect(trigger).toHaveClass("size-11", "p-1.5");
+    expect(avatar).toHaveClass("size-8", "max-w-none", "rounded-full");
     expect(
       screen.queryByRole("button", { name: "管理关注项目" }),
     ).not.toBeInTheDocument();
@@ -63,6 +68,7 @@ it.each(["/admin"])(
     await waitFor(() =>
       expect(navigation).toHaveAttribute("data-compact", "false"),
     );
+    expect(avatar).toHaveClass("size-9", "rounded-full");
     expect(
       localStorage.getItem(
         `antspace.${route === "/admin" ? "console" : "workspace"}.sidebar-collapsed`,

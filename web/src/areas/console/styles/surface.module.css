@@ -221,17 +221,6 @@
     overflow: hidden;
     transition: padding 200ms ease;
   }
-  .scope
-    :global(.sidebar-navigation[data-compact="true"] > :has(.sidebar-user)) {
-    padding-inline: 8px;
-  }
-  .scope :global(.sidebar-navigation[data-compact="true"] .sidebar-user) {
-    width: 44px;
-    min-height: 44px;
-    justify-content: center;
-    margin-inline: auto;
-    padding: 6px;
-  }
   .scope :global(.sidebar-navigation .project-switcher) {
     overflow: hidden;
     min-height: 52px;
