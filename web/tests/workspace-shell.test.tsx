@@ -180,7 +180,7 @@ it("keeps a fixed icon rail with six menus and no conversation sidebar on the wo
   expect(
     screen.queryByRole("complementary", { name: "对话导航" }),
   ).not.toBeInTheDocument();
-  expect(container.querySelector(".workspace-brand img")).toHaveClass("size-7");
+  expect(container.querySelector(".workspace-brand img")).toHaveClass("size-8");
 });
 
 it("does not restore project task links on product branch routes", () => {

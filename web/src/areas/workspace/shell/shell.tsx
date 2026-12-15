@@ -141,14 +141,18 @@ export function Shell() {
         onClick={close}
       >
         {compact ? (
-          <img src="/logo-inverse.svg" alt="" className="size-7" />
+          <img src="/logo-inverse.svg" alt="" className="size-8 shrink-0" />
         ) : (
           <>
-            <img src="/logo.svg" alt="" className="size-7 dark:hidden" />
+            <img
+              src="/logo.svg"
+              alt=""
+              className="size-8 shrink-0 dark:hidden"
+            />
             <img
               src="/logo-inverse.svg"
               alt=""
-              className="hidden size-7 dark:block"
+              className="hidden size-8 shrink-0 dark:block"
             />
           </>
         )}
