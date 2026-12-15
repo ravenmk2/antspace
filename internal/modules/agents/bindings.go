@@ -127,8 +127,12 @@ func (s *Service) validateModelBinding(v *models.RuntimeModel, w ModelBindingWri
 	if e = s.Models.ValidateParameters(v.ProviderType, v.Protocol, raw); e != nil {
 		return nil, e
 	}
-	if _, e = modelcore.EffectiveOutputTokens(params, v.MaxOutput); e != nil {
+	output, e := modelcore.EffectiveOutputTokens(params, v.MaxOutput)
+	if e != nil {
 		return nil, httpx.Invalid("items.generation_parameters.max_output_tokens", "invalid_range")
+	}
+	if w.ContextWindowLimit != nil && *w.ContextWindowLimit <= output || v.ContextWindow > 0 && output >= v.ContextWindow {
+		return nil, httpx.Invalid("items.context_window_limit", "must_exceed_output")
 	}
 	return params, nil
 }
@@ -167,6 +171,9 @@ func (s *Service) PutModelBindings(ctx context.Context, raw string, id uint64, t
 		rows := []ModelBinding{}
 		for i, item := range w.Items {
 			view := views[ids[i]]
+			if item.ContextWindowLimit != nil && *item.ContextWindowLimit > view.ContextWindow {
+				return httpx.Invalid("items.context_window_limit", "invalid_range")
+			}
 			params, e := s.validateModelBinding(view, item)
 			if e != nil {
 				return e
@@ -185,7 +192,7 @@ func (s *Service) PutModelBindings(ctx context.Context, raw string, id uint64, t
 			if e != nil {
 				return e
 			}
-			rows = append(rows, ModelBinding{AgentID: id, ModelID: ids[i], ThinkingOptions: item.ThinkingOptions, ThinkingJSON: thinking, DefaultThinking: item.DefaultThinking, GenerationParameters: parameters, SortOrder: i})
+			rows = append(rows, ModelBinding{AgentID: id, ModelID: ids[i], ThinkingOptions: item.ThinkingOptions, ThinkingJSON: thinking, DefaultThinking: item.DefaultThinking, GenerationParameters: parameters, ContextWindowLimit: item.ContextWindowLimit, SortOrder: i})
 		}
 		v, e := s.bindingDefinition(r, id, "model-bindings", tag)
 		if e != nil {
@@ -283,7 +290,10 @@ func (s *Service) PutModelBindings(ctx context.Context, raw string, id uint64, t
 func modelWrites(rows []ModelBinding) []ModelBindingWrite {
 	out := []ModelBindingWrite{}
 	for _, row := range rows {
-		out = append(out, ModelBindingWrite{strconv.FormatUint(row.ModelID, 10), row.ThinkingOptions, row.DefaultThinking, row.GenerationParameters})
+		out = append(out, ModelBindingWrite{
+			ModelID: strconv.FormatUint(row.ModelID, 10), ThinkingOptions: row.ThinkingOptions, DefaultThinking: row.DefaultThinking,
+			GenerationParameters: row.GenerationParameters, ContextWindowLimit: row.ContextWindowLimit,
+		})
 	}
 	return out
 }

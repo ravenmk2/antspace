@@ -41,6 +41,25 @@ func TestContextPressureTracksUsageAdditionsAndReplacement(t *testing.T) {
 	}
 }
 
+func TestContextBudgetUsesAssistantWindow(t *testing.T) {
+	limit := uint64(131072)
+	model := LockedModel{ContextWindow: 1048576, ContextWindowLimit: &limit, MaxOutputTokens: 256000, Parameters: map[string]json.RawMessage{"max_output_tokens": json.RawMessage(`8192`)}}
+	budget, err := ResolveContextBudget(model)
+	want := ContextBudget{Window: 131072, Output: 8192, Limit: 122880, Headroom: 12288, Threshold: 104857, Retain: 19660}
+	if err != nil || budget != want {
+		t.Fatal(budget, err)
+	}
+	model.ContextWindow = 65536
+	budget, err = ResolveContextBudget(model)
+	if err != nil || budget.Window != 65536 || budget.Threshold != 51610 {
+		t.Fatal("model cap ignored", budget, err)
+	}
+	limit = 8192
+	if _, err := ResolveContextBudget(model); err == nil {
+		t.Fatal("no capacity for input")
+	}
+}
+
 func TestContextBudgetUsesRequestOutputAndScalesHeadroom(t *testing.T) {
 	model := LockedModel{ContextWindow: 1000000, MaxOutputTokens: 128000, Parameters: map[string]json.RawMessage{"max_output_tokens": json.RawMessage(`8192`)}}
 	b, err := ResolveContextBudget(model)

@@ -21,17 +21,27 @@ import { ResourcePicker } from "./resource-picker";
 import {
   GenerationFields,
   generationDraft,
-  generationParameters,
+  bindingParameters,
 } from "@/features/agents/resources/generation-parameters";
-type DraftBinding = Omit<ModelBindingWrite, "generation_parameters"> & {
+type DraftBinding = Omit<
+  ModelBindingWrite,
+  "generation_parameters" | "context_window_limit"
+> & {
   generation: ReturnType<typeof generationDraft>;
 };
 function draftFrom(data: ModelBindings) {
   return {
     items: data.items.map(
-      ({ generation_parameters, ...item }): DraftBinding => ({
+      ({
+        generation_parameters,
+        context_window_limit,
+        ...item
+      }): DraftBinding => ({
         ...item,
-        generation: generationDraft(generation_parameters),
+        generation: generationDraft(
+          generation_parameters,
+          context_window_limit,
+        ),
       }),
     ),
     defaultModelId:
@@ -161,10 +171,7 @@ function ModelBindingsForm({
         model_definition_id: item.model_definition_id,
         thinking_options: item.thinking_options,
         default_thinking: item.default_thinking,
-        generation_parameters: generationParameters(
-          generation,
-          details[index].data?.data.max_output_tokens,
-        ),
+        ...bindingParameters(generation, details[index].data?.data),
       }));
       const selected = items.find(
         (item) => item.model_definition_id === draft.defaultModelId,
@@ -379,12 +386,13 @@ function ModelBindingsForm({
                       <GenerationSummary
                         draft={item.generation}
                         modelLimit={model?.max_output_tokens}
+                        modelWindow={model?.context_window}
                       />
                     ) : (
                       <GenerationFields
                         draft={item.generation}
                         readOnly={false}
-                        modelLimit={model?.max_output_tokens}
+                        model={model}
                         structuredOutput={
                           model?.declared_capabilities.structured_output ===
                           "supported"
@@ -441,9 +449,11 @@ function ModelBindingsForm({
 function GenerationSummary({
   draft,
   modelLimit,
+  modelWindow,
 }: {
   draft: DraftBinding["generation"];
   modelLimit?: number;
+  modelWindow?: number;
 }) {
   const format =
     draft.format === "json_schema"
@@ -462,6 +472,15 @@ function GenerationSummary({
         <div>
           <dt>Top P</dt>
           <dd>{draft.top_p || "提供商默认"}</dd>
+        </div>
+        <div>
+          <dt>助手上下文窗口（Token）</dt>
+          <dd>
+            {draft.windowLimit ||
+              (modelWindow
+                ? `模型上限（${modelWindow.toLocaleString()}）`
+                : "模型上限")}
+          </dd>
         </div>
         <div>
           <dt>单次最大输出（Token）</dt>

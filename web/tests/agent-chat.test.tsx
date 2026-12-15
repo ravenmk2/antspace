@@ -806,7 +806,8 @@ it.each([false, true])(
             input_tokens: "30000",
             output_tokens: "1000",
             context: {
-              window_tokens: "128000",
+              window_tokens: "1048576",
+              effective_window_tokens: "128000",
               reserved_output_tokens: "8192",
               projected_tokens: stale ? "6400" : "38400",
               estimated_tokens: "36000",
@@ -835,6 +836,12 @@ it.each([false, true])(
     );
     expect(await screen.findByText("80%")).toBeVisible();
     expect(screen.getByText("缓存命中 80%")).toBeVisible();
+    expect(
+      screen.getByText("有效上下文窗口").nextElementSibling,
+    ).toHaveTextContent("128,000");
+    expect(
+      screen.getByText("模型上下文上限").nextElementSibling,
+    ).toHaveTextContent("1,048,576");
     expect(
       screen.getByText("最近请求缓存命中").nextElementSibling,
     ).toHaveTextContent("0%");

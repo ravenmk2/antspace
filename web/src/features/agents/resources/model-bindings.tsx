@@ -23,17 +23,27 @@ import { ResourcePicker } from "@/features/agents/resources/resource-picker";
 import {
   GenerationFields,
   generationDraft,
-  generationParameters,
+  bindingParameters,
 } from "@/features/agents/resources/generation-parameters";
-type DraftBinding = Omit<ModelBindingWrite, "generation_parameters"> & {
+type DraftBinding = Omit<
+  ModelBindingWrite,
+  "generation_parameters" | "context_window_limit"
+> & {
   generation: ReturnType<typeof generationDraft>;
 };
 function draftFrom(data: ModelBindings) {
   return {
     items: data.items.map(
-      ({ generation_parameters, ...item }): DraftBinding => ({
+      ({
+        generation_parameters,
+        context_window_limit,
+        ...item
+      }): DraftBinding => ({
         ...item,
-        generation: generationDraft(generation_parameters),
+        generation: generationDraft(
+          generation_parameters,
+          context_window_limit,
+        ),
       }),
     ),
     defaultModelId:
@@ -163,10 +173,7 @@ function ModelBindingsForm({
         model_definition_id: item.model_definition_id,
         thinking_options: item.thinking_options,
         default_thinking: item.default_thinking,
-        generation_parameters: generationParameters(
-          generation,
-          details[index].data?.data.max_output_tokens,
-        ),
+        ...bindingParameters(generation, details[index].data?.data),
       }));
       const selected = items.find(
         (item) => item.model_definition_id === draft.defaultModelId,
@@ -365,7 +372,7 @@ function ModelBindingsForm({
                   <GenerationFields
                     draft={item.generation}
                     readOnly={readOnly}
-                    modelLimit={model?.max_output_tokens}
+                    model={model}
                     structuredOutput={
                       model?.declared_capabilities.structured_output ===
                       "supported"

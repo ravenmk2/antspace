@@ -59,6 +59,7 @@ CREATE TABLE `agent_model_binding` (
     thinking_options JSON NOT NULL,
     default_thinking VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,
     generation_parameters JSON NOT NULL,
+    context_window_limit INT UNSIGNED NULL,
     sort_order INT UNSIGNED NOT NULL,
     created_at DATETIME(3) NOT NULL,
     updated_at DATETIME(3) NOT NULL,

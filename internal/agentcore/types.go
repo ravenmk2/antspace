@@ -108,20 +108,21 @@ type Policy struct {
 }
 
 type LockedModel struct {
-	SchemaVersion   int                        `json:"schema_version"`
-	ProviderID      ID                         `json:"provider_id"`
-	DefinitionID    ID                         `json:"model_definition_id"`
-	BindingID       ID                         `json:"binding_id"`
-	ProviderType    modelcore.ProviderType     `json:"provider_type"`
-	Protocol        modelcore.Protocol         `json:"protocol"`
-	RemoteModelID   string                     `json:"remote_model_id"`
-	ThinkingKey     string                     `json:"thinking_option_key"`
-	Parameters      map[string]json.RawMessage `json:"parameters"`
-	Connection      json.RawMessage            `json:"connection"` // typed, non-secret host snapshot
-	Capabilities    modelcore.Capabilities     `json:"capabilities"`
-	ContextWindow   uint64                     `json:"context_window"`
-	MaxOutputTokens uint64                     `json:"max_output_tokens"`
-	SelectionHash   string                     `json:"selection_hash"`
+	SchemaVersion      int                        `json:"schema_version"`
+	ProviderID         ID                         `json:"provider_id"`
+	DefinitionID       ID                         `json:"model_definition_id"`
+	BindingID          ID                         `json:"binding_id"`
+	ProviderType       modelcore.ProviderType     `json:"provider_type"`
+	Protocol           modelcore.Protocol         `json:"protocol"`
+	RemoteModelID      string                     `json:"remote_model_id"`
+	ThinkingKey        string                     `json:"thinking_option_key"`
+	Parameters         map[string]json.RawMessage `json:"parameters"`
+	Connection         json.RawMessage            `json:"connection"` // typed, non-secret host snapshot
+	Capabilities       modelcore.Capabilities     `json:"capabilities"`
+	ContextWindow      uint64                     `json:"context_window"`
+	ContextWindowLimit *uint64                    `json:"context_window_limit,omitempty"`
+	MaxOutputTokens    uint64                     `json:"max_output_tokens"`
+	SelectionHash      string                     `json:"selection_hash"`
 }
 
 type Session struct {

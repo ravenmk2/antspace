@@ -126,6 +126,7 @@ export interface ModelBindingWrite {
   thinking_options: string[];
   default_thinking: string;
   generation_parameters: JsonObject;
+  context_window_limit: number | null;
 }
 export interface ModelBinding extends ModelBindingWrite {
   id: string;
@@ -738,6 +739,7 @@ export interface SessionUsageReport extends UsageTotals {
   step_count: number;
   context: {
     window_tokens: string;
+    effective_window_tokens: string;
     reserved_output_tokens: string;
     projected_tokens: string | null;
     estimated_tokens: string | null;

@@ -602,6 +602,7 @@ it("discloses the bound model generation values without an editable form", async
           {
             id: "19",
             model_definition_id: "27",
+            context_window_limit: 16384,
             thinking_options: [],
             generation_parameters: {
               temperature: 0,
@@ -616,6 +617,8 @@ it("discloses the bound model generation values without an editable form", async
       return response({
         name: "推理模型",
         model_id: "reason",
+        context_window: 1048576,
+        max_output_tokens: 8192,
         thinking_options: [],
         declared_capabilities: {},
       });
@@ -625,9 +628,55 @@ it("discloses the bound model generation values without an editable form", async
   expect(screen.getByText("默认模型")).toBeVisible();
   expect(screen.queryByRole("textbox")).toBeNull();
   await user.click(screen.getByText("生成参数"));
+  expect(screen.getByText("16384")).toBeVisible();
   expect(screen.getByText("4200")).toBeVisible();
   expect(screen.getByText("0")).toBeVisible();
   expect(screen.getByText("done")).toBeVisible();
+});
+it("previews and saves the assistant window separately from provider parameters", async () => {
+  const model = {
+    id: "19",
+    model_definition_id: "27",
+    default_thinking: "",
+    thinking_options: [],
+    generation_parameters: {},
+    context_window_limit: null,
+  };
+  override = async (path) => {
+    if (path.endsWith("/model-bindings"))
+      return response({ items: [model], default_model_binding_id: "19" });
+    if (path.endsWith("/models/definitions/27"))
+      return response({
+        name: "推理模型",
+        model_id: "reason",
+        context_window: 1048576,
+        max_output_tokens: 8192,
+        thinking_options: [],
+        declared_capabilities: {},
+      });
+  };
+  const { user } = mount("/admin/agents/4?tab=models&view=edit");
+  const field = await screen.findByLabelText("助手上下文窗口（Token）");
+  await user.type(field, "8192");
+  expect(
+    await screen.findByText(/单次最大输出必须小于助手上下文窗口/),
+  ).toBeVisible();
+  await user.clear(field);
+  await user.type(field, "131072");
+  expect(
+    await screen.findByText(/预计自动压缩阈值 104,857 Token/),
+  ).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "保存本分区" }));
+  await waitFor(() =>
+    expect(
+      mocked.mock.calls.find(
+        ([path, options]) =>
+          path.endsWith("/model-bindings") && options?.method === "PUT",
+      )?.[1]?.body,
+    ).toMatchObject({
+      items: [{ context_window_limit: 131072, generation_parameters: {} }],
+    }),
+  );
 });
 it("keeps the skill search when returning from version selection and only binds the chosen version", async () => {
   override = async (path, options) => {

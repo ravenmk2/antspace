@@ -21,6 +21,9 @@ type ContextBudget struct {
 func ResolveContextBudget(model LockedModel) (ContextBudget, error) {
 	out, err := modelcore.EffectiveOutputTokens(model.Parameters, model.MaxOutputTokens)
 	b := ContextBudget{Window: model.ContextWindow, Output: out}
+	if model.ContextWindowLimit != nil {
+		b.Window = min(b.Window, *model.ContextWindowLimit)
+	}
 	if err != nil {
 		return b, err
 	}

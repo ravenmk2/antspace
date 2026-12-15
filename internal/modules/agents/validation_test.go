@@ -95,6 +95,12 @@ func TestModelSelectionHashUsesEffectiveRoute(t *testing.T) {
 	if e != nil || first.SelectionHash == third.SelectionHash {
 		t.Fatal("effective parameter change not detected", e)
 	}
+	limit := uint64(4096)
+	b.ContextWindowLimit = &limit
+	limited, _, err := s.resolveModel(v, b, "")
+	if err != nil || limited.SelectionHash == third.SelectionHash || limited.ContextWindow != 8192 || limited.ContextWindowLimit == nil || *limited.ContextWindowLimit != limit || limited.Parameters["context_window_limit"] != nil {
+		t.Fatal("assistant window must be frozen separately from generation parameters", err)
+	}
 	other := ModelBinding{ID: 4, AgentID: 7, ModelID: b.ModelID, GenerationParameters: json.RawMessage(`{"max_output_tokens":128}`)}
 	independent, _, err := s.resolveModel(v, other, "")
 	if err != nil || string(independent.Parameters["max_output_tokens"]) != "128" || independent.Parameters["temperature"] != nil || string(third.Parameters["temperature"]) != "0.2" || third.Parameters["max_output_tokens"] != nil {

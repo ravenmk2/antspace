@@ -172,6 +172,7 @@ type ModelBindingWrite struct {
 	ThinkingOptions      []string        `json:"thinking_options"`
 	DefaultThinking      string          `json:"default_thinking"`
 	GenerationParameters json.RawMessage `json:"generation_parameters"`
+	ContextWindowLimit   *uint64         `json:"context_window_limit"`
 }
 type ModelBindingsWrite struct {
 	Items           []ModelBindingWrite `json:"items"`
@@ -185,6 +186,7 @@ type ModelBinding struct {
 	ThinkingOptions      []string        `db:"-" json:"thinking_options"`
 	DefaultThinking      string          `db:"default_thinking" json:"default_thinking"`
 	GenerationParameters json.RawMessage `db:"generation_parameters" json:"generation_parameters"`
+	ContextWindowLimit   *uint64         `db:"context_window_limit" json:"context_window_limit"`
 	ThinkingJSON         json.RawMessage `db:"thinking_options" json:"-"`
 	SortOrder            int             `db:"sort_order" json:"-"`
 	CreatedAt            time.Time       `db:"created_at" json:"-"`

@@ -28,13 +28,29 @@ func runtimeThinkingSelection(t *testing.T, f *agentIntegrationFixture) {
 		t.Fatal(err)
 	}
 	model := strconv.FormatUint(modelID, 10)
-	_, err = f.Agents.PutModelBindings(f.Context, f.AdminToken, agent.ID, bindings.Tag, a.ModelBindingsWrite{Items: []a.ModelBindingWrite{{ModelID: model, ThinkingOptions: []string{"low", "high"}, DefaultThinking: "low", GenerationParameters: json.RawMessage(`{"temperature":0.2,"response_format":{"type":"json_object"}}`)}}, DefaultModelID: model, DefaultThinking: "low"})
+	write := a.ModelBindingsWrite{Items: []a.ModelBindingWrite{{ModelID: model, ThinkingOptions: []string{"low", "high"}, DefaultThinking: "low", GenerationParameters: json.RawMessage(`{"temperature":0.2,"response_format":{"type":"json_object"}}`)}}, DefaultModelID: model, DefaultThinking: "low"}
+	for _, invalid := range []uint64{0, 4096, 32769} {
+		write.Items[0].ContextWindowLimit = &invalid
+		_, err = f.Agents.PutModelBindings(f.Context, f.AdminToken, agent.ID, bindings.Tag, write)
+		modelsExpectCode(t, err, "VALIDATION_FAILED")
+	}
+	limit := uint64(24576)
+	write.Items[0].ContextWindowLimit = &limit
+	saved, err := f.Agents.PutModelBindings(f.Context, f.AdminToken, agent.ID, bindings.Tag, write)
 	if err != nil {
 		t.Fatal(err)
 	}
 	session := runtimeSession(t, f, agent.ID)
 	id := session.Configuration.ID
 	x := runtimeClaim(t, f, id, "start with low effort")
+	if x.Model.ContextWindowLimit == nil || *x.Model.ContextWindowLimit != limit {
+		t.Fatal("assistant window not persisted")
+	}
+	write.Items[0].ContextWindowLimit = nil
+	cleared, err := f.Agents.PutModelBindings(f.Context, f.AdminToken, agent.ID, saved.Tag, write)
+	if err != nil || cleared.Data.(map[string]any)["items"].([]a.ModelBinding)[0].ContextWindowLimit != nil {
+		t.Fatal("failed to clear assistant window", err)
+	}
 	config, err := f.Agents.GetSessionConfiguration(f.Context, f.AdminToken, id)
 	if err != nil {
 		t.Fatal(err)
@@ -92,6 +108,9 @@ func runtimeThinkingSelection(t *testing.T, f *agentIntegrationFixture) {
 		t.Fatal(err)
 	}
 	pressure := usage.Data.(a.SessionUsageReport).Context
+	if pressure.Window != 32768 || pressure.EffectiveWindow != limit || pressure.Threshold == nil || *pressure.Threshold != 18432 || pressure.InputLimit == nil || *pressure.InputLimit != 20480 {
+		t.Fatal("usage did not reflect frozen window", pressure)
+	}
 	if pressure.Projected == nil || pressure.Estimated == nil || *pressure.Projected != *pressure.Estimated+100 || pressure.MeasurementSource != "usage_adjusted" {
 		t.Fatal("UI used next-turn thinking instead of active frozen request", pressure)
 	}
@@ -100,7 +119,7 @@ func runtimeThinkingSelection(t *testing.T, f *agentIntegrationFixture) {
 		t.Fatal("prepare child", err)
 	}
 	child, err := f.Agents.CreateChild(f.Context, core.ChildRequest{Parent: commit.Calls[0], Content: []core.TextBlock{{Type: "text", Text: "verify inherited thinking"}}})
-	if err != nil || !child.Created || child.Execution.Model.ThinkingKey != "low" {
+	if err != nil || !child.Created || child.Execution.Model.ThinkingKey != "low" || child.Execution.Model.ContextWindowLimit == nil || *child.Execution.Model.ContextWindowLimit != limit {
 		t.Fatal("child did not inherit the active run", err)
 	}
 	childDetail, err := f.Agents.GetSession(f.Context, f.AdminToken, uint64(child.Execution.Ref.SessionID))
@@ -120,7 +139,7 @@ func runtimeThinkingSelection(t *testing.T, f *agentIntegrationFixture) {
 	if json.Unmarshal(next.Model.Parameters["response_format"], &format) != nil || format.Type != "json_object" || next.Model.Capabilities.StructuredOutput != modelcore.Supported {
 		t.Fatal("structured output lost after switching thinking")
 	}
-	if next.Model.ThinkingKey != "high" || string(next.Model.Parameters["reasoning_effort"]) != `"vendor-high"` || next.Model.RemoteModelID != x.Model.RemoteModelID || string(next.Model.Connection) != string(x.Model.Connection) || string(next.Model.Parameters["temperature"]) != "0.2" {
+	if next.Model.ContextWindowLimit == nil || *next.Model.ContextWindowLimit != limit || next.Model.ThinkingKey != "high" || string(next.Model.Parameters["reasoning_effort"]) != `"vendor-high"` || next.Model.RemoteModelID != x.Model.RemoteModelID || string(next.Model.Connection) != string(x.Model.Connection) || string(next.Model.Parameters["temperature"]) != "0.2" {
 		t.Fatal("next run did not preserve model and apply thinking")
 	}
 	runtimeEnd(t, f, next)

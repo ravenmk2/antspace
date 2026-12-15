@@ -49,14 +49,12 @@ export function ContextUsage({ sessionId }: { sessionId: string }) {
   const data = query.data?.data,
     context = data?.context,
     cache = data?.cache;
-  const occupancy = tokenPercent(
-    context?.projected_tokens,
-    context?.window_tokens,
-    true,
-  );
+  const windowTokens =
+    context?.effective_window_tokens ?? context?.window_tokens;
+  const occupancy = tokenPercent(context?.projected_tokens, windowTokens, true);
   const threshold = tokenPercent(
     context?.compaction_threshold_tokens,
-    context?.window_tokens,
+    windowTokens,
   );
   const hit = tokenPercent(context?.cache_read_tokens, context?.input_tokens);
   const totalHit = tokenPercent(cache?.cache_read_tokens, cache?.input_tokens);
@@ -139,7 +137,7 @@ export function ContextUsage({ sessionId }: { sessionId: string }) {
                 {context?.projected_tokens == null
                   ? "—"
                   : `~${count(context.projected_tokens)}`}{" "}
-                / {count(context?.window_tokens)} tok
+                / {count(windowTokens)} tok
               </div>
               <div
                 role="progressbar"
@@ -177,6 +175,10 @@ export function ContextUsage({ sessionId }: { sessionId: string }) {
                     ? "内容估算"
                     : "未提供"}
               </dd>
+              <dt>有效上下文窗口</dt>
+              <dd className="text-right">{count(windowTokens)}</dd>
+              <dt>模型上下文上限</dt>
+              <dd className="text-right">{count(context?.window_tokens)}</dd>
               <dt>自动压缩阈值</dt>
               <dd className="text-right">
                 {percent(threshold)} /{" "}

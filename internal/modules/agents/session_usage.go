@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/ravenmk2/antspace/internal/agentcore"
-	"github.com/ravenmk2/antspace/internal/modelcore"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
 )
 
@@ -27,6 +26,7 @@ type ContextUsage struct {
 	Headroom          *uint64    `json:"headroom_tokens,string"`
 	MeasurementSource string     `json:"measurement_source"`
 	Window            uint64     `json:"window_tokens,string"`
+	EffectiveWindow   uint64     `json:"effective_window_tokens,string"`
 	ReservedOutput    uint64     `json:"reserved_output_tokens,string"`
 	Input             *uint64    `json:"input_tokens,string"`
 	CacheRead         *uint64    `json:"cache_read_tokens,string"`
@@ -62,11 +62,11 @@ func sessionContextUsage(session *SessionRow, latest *ModelCallRow, summarySeq u
 			return result, integrity()
 		}
 		result.Window = model.ContextWindow
-		var err error
-		result.ReservedOutput, err = modelcore.EffectiveOutputTokens(model.Parameters, model.MaxOutputTokens)
+		budget, err := agentcore.ResolveContextBudget(model.LockedModel)
 		if err != nil {
 			return result, err
 		}
+		result.applyBudget(budget)
 	}
 	if latest == nil {
 		return result, nil
@@ -93,6 +93,11 @@ func sessionContextUsage(session *SessionRow, latest *ModelCallRow, summarySeq u
 	return result, nil
 }
 
+func (result *ContextUsage) applyBudget(budget agentcore.ContextBudget) {
+	result.EffectiveWindow, result.ReservedOutput = budget.Window, budget.Output
+	result.Threshold, result.InputLimit, result.Headroom = &budget.Threshold, &budget.Limit, &budget.Headroom
+}
+
 func (s *Service) projectContextUsage(tx identity.Tx, st StateRepository, session *SessionRow, result *ContextUsage) error {
 	if session.ModelLockedAt == nil {
 		return nil
@@ -101,11 +106,6 @@ func (s *Service) projectContextUsage(tx identity.Tx, st StateRepository, sessio
 	if json.Unmarshal(session.LockedModelConfig, &model) != nil {
 		return integrity()
 	}
-	budget, err := agentcore.ResolveContextBudget(model.LockedModel)
-	if err != nil {
-		return err
-	}
-	result.Threshold, result.InputLimit, result.Headroom = &budget.Threshold, &budget.Limit, &budget.Headroom
 	manifest, facts, err := loadSurface(st, session)
 	if err != nil {
 		return err
@@ -115,12 +115,11 @@ func (s *Service) projectContextUsage(tx identity.Tx, st StateRepository, sessio
 		return err
 	}
 	model.Parameters = request.Parameters
-	budget, err = agentcore.ResolveContextBudget(model.LockedModel)
+	budget, err := agentcore.ResolveContextBudget(model.LockedModel)
 	if err != nil {
 		return err
 	}
-	result.ReservedOutput = budget.Output
-	result.Threshold, result.InputLimit, result.Headroom = &budget.Threshold, &budget.Limit, &budget.Headroom
+	result.applyBudget(budget)
 	anchor, err := s.contextAnchor(st, session)
 	if err != nil {
 		return err

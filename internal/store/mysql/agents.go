@@ -25,7 +25,7 @@ type agentsTx struct {
 func (t *identityTx) Agents() a.Repository { return &agentsTx{ctx: t.ctx, tx: t.tx, owner: t} }
 
 const agentDefinitionColumns = "agent.id,agent.code,agent.name,agent.description,agent.greeting,agent.agent_type,agent.executor_kind,agent.use_policy,agent.scope_kind,agent.scope_id,agent.robot_user_id,agent.enabled,agent.system_prompt,agent.config_schema_version,agent.default_model_binding_id,agent.runtime_policy,agent.config_version,agent.row_version,agent.created_by_user_id,agent.created_at,agent.updated_at,agent.deleted_at,CASE WHEN agent.executor_kind='chat_user' THEN 'personal' ELSE COALESCE((SELECT b.cloud_computer_mode FROM cloud_computer_spec_binding b WHERE b.agent_id=agent.id),'') END AS cloud_computer_mode,(SELECT b.pool_capacity FROM cloud_computer_spec_binding b WHERE b.agent_id=agent.id) AS pool_capacity"
-const agentModelBindingColumns = "id,agent_id,model_definition_id,thinking_options,COALESCE(default_thinking,'') AS default_thinking,generation_parameters,sort_order,created_at,updated_at,removed_at"
+const agentModelBindingColumns = "id,agent_id,model_definition_id,thinking_options,COALESCE(default_thinking,'') AS default_thinking,generation_parameters,context_window_limit,sort_order,created_at,updated_at,removed_at"
 
 func (t *agentsTx) DefinitionByPath(project uint64, path resourcecode.Locator) (*a.Definition, error) {
 	condition := "scope_kind='project' AND scope_id=?"
@@ -183,7 +183,7 @@ func (t *agentsTx) SaveModelBindings(id uint64, rows []a.ModelBinding, now time.
 		v.AgentID = id
 		v.CreatedAt = now
 		v.UpdatedAt = now
-		_, e := t.named("INSERT INTO agent_model_binding(agent_id,model_definition_id,thinking_options,default_thinking,generation_parameters,sort_order,created_at,updated_at) VALUES(:agent_id,:model_definition_id,:thinking_options,NULLIF(:default_thinking,''),:generation_parameters,:sort_order,:created_at,:updated_at) ON DUPLICATE KEY UPDATE thinking_options=VALUES(thinking_options),default_thinking=VALUES(default_thinking),generation_parameters=VALUES(generation_parameters),sort_order=VALUES(sort_order),removed_at=NULL,updated_at=VALUES(updated_at)", v)
+		_, e := t.named("INSERT INTO agent_model_binding(agent_id,model_definition_id,thinking_options,default_thinking,generation_parameters,context_window_limit,sort_order,created_at,updated_at) VALUES(:agent_id,:model_definition_id,:thinking_options,NULLIF(:default_thinking,''),:generation_parameters,:context_window_limit,:sort_order,:created_at,:updated_at) ON DUPLICATE KEY UPDATE thinking_options=VALUES(thinking_options),default_thinking=VALUES(default_thinking),generation_parameters=VALUES(generation_parameters),context_window_limit=VALUES(context_window_limit),sort_order=VALUES(sort_order),removed_at=NULL,updated_at=VALUES(updated_at)", v)
 		if e != nil {
 			return e
 		}
