@@ -77,6 +77,12 @@ func (s *Service) definition(v *Definition) error {
 	if v.SchemaVersion != 1 || json.Unmarshal(v.CapabilitiesJSON, &v.Capabilities) != nil || json.Unmarshal(v.LevelsJSON, &v.ThinkingLevels) != nil || json.Unmarshal(v.MappingJSON, &v.ThinkingMapping) != nil {
 		return integrity()
 	}
+	if len(v.PricingJSON) > 0 && json.Unmarshal(v.PricingJSON, &v.Pricing) != nil {
+		return integrity()
+	}
+	if v.Pricing != nil && v.Pricing.Rules == nil {
+		v.Pricing.Rules = []PriceRule{}
+	}
 	v.Capabilities.defaultStructuredOutput()
 	var err error
 	v.Thinking, err = s.resolveThinking(v.ProviderType, v.Protocol, v.ThinkingLevels, v.ThinkingMapping)
@@ -479,7 +485,7 @@ func (s *Service) CreateDefinition(ctx context.Context, raw string, w Definition
 		if w.Enabled.Null {
 			return httpx.Invalid("enabled", "invalid_format")
 		}
-		d := &Definition{IconKey: w.IconKey, ProviderID: id, RemoteModelID: w.RemoteModelID, Name: strings.TrimSpace(w.Name), Description: w.Description, Protocol: w.Protocol, Enabled: true, Capabilities: w.Capabilities, ContextWindow: w.ContextWindow, MaxOutput: w.MaxOutput, ProviderType: p.Type, ThinkingLevels: w.ThinkingLevels, ThinkingMapping: w.ThinkingMapping, SchemaVersion: 1, RowVersion: 1, ConfigVersion: 1, Creator: a.User.ID}
+		d := &Definition{Pricing: w.Pricing, IconKey: w.IconKey, ProviderID: id, RemoteModelID: w.RemoteModelID, Name: strings.TrimSpace(w.Name), Description: w.Description, Protocol: w.Protocol, Enabled: true, Capabilities: w.Capabilities, ContextWindow: w.ContextWindow, MaxOutput: w.MaxOutput, ProviderType: p.Type, ThinkingLevels: w.ThinkingLevels, ThinkingMapping: w.ThinkingMapping, SchemaVersion: 1, RowVersion: 1, ConfigVersion: 1, Creator: a.User.ID}
 		if w.Enabled.Set {
 			d.Enabled = w.Enabled.Value
 		}
@@ -512,6 +518,13 @@ func encodeDefinition(d *Definition) error {
 	if e != nil {
 		return e
 	}
+	d.PricingJSON = nil
+	if d.Pricing != nil {
+		d.PricingJSON, e = json.Marshal(d.Pricing)
+		if e != nil {
+			return e
+		}
+	}
 	d.MappingJSON, e = json.Marshal(d.ThinkingMapping)
 	return e
 }
@@ -527,13 +540,19 @@ func (s *Service) PatchDefinition(ctx context.Context, raw string, id uint64, ta
 		if e = checkTag(tag, s.tag("definition", id, d.RowVersion)); e != nil {
 			return e
 		}
-		if !w.IconKey.Set && !w.Name.Set && !w.Description.Set && !w.Enabled.Set && !w.Capabilities.Set && !w.ContextWindow.Set && !w.MaxOutput.Set && !w.ThinkingLevels.Set && !w.ThinkingMapping.Set {
+		if !w.IconKey.Set && !w.Name.Set && !w.Description.Set && !w.Enabled.Set && !w.Capabilities.Set && !w.ContextWindow.Set && !w.MaxOutput.Set && !w.ThinkingLevels.Set && !w.ThinkingMapping.Set && !w.Pricing.Set {
 			return httpx.Invalid("body", "empty_patch")
 		}
 		if w.Name.Null || w.Description.Null || w.Enabled.Null || w.Capabilities.Null || w.ContextWindow.Null || w.MaxOutput.Null || w.ThinkingLevels.Null || w.ThinkingMapping.Null {
 			return httpx.Invalid("body", "null_not_allowed")
 		}
 		old := *d
+		if w.Pricing.Set {
+			d.Pricing = nil
+			if !w.Pricing.Null {
+				d.Pricing = &w.Pricing.Value
+			}
+		}
 		if w.IconKey.Set {
 			d.IconKey = nil
 			if !w.IconKey.Null {

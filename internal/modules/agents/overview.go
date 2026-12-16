@@ -10,6 +10,7 @@ import (
 )
 
 type OverviewPeriod struct {
+	CostSummary
 	Start      string  `json:"start"`
 	End        string  `json:"end"`
 	Input      *string `db:"input_tokens" json:"input_tokens"`
@@ -107,6 +108,9 @@ func (s *Service) OverviewStats(ctx context.Context, raw string) (*Result, error
 		if err != nil {
 			return err
 		}
+		stats.Today.normalizeCost()
+		stats.Week.normalizeCost()
+		stats.Month.normalizeCost()
 		stats.GeneratedAt, stats.Timezone = now, snap.Values.Timezone
 		stats.Today.Start = today.Format(time.DateOnly)
 		stats.Today.End = stats.Today.Start

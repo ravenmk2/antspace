@@ -15,10 +15,14 @@ import {
   agentQuery,
 } from "@/features/agents/data/agent-api";
 import { formatCompactNumber, formatDate } from "@/lib/utils";
+import type { UsageTotals } from "@/types/agents";
 import { SessionPanel, type SessionOverview } from "./overview-sessions";
 import styles from "./overview.module.css";
 
-interface Period {
+interface Period extends Pick<
+  UsageTotals,
+  "estimated_cost" | "priced_call_count"
+> {
   start: string;
   end: string;
   input_tokens: string | null;
@@ -32,6 +36,39 @@ interface Stats {
   today: Period;
   week: Period;
   month: Period;
+}
+function PeriodCost({ period }: { period: Period }) {
+  if (!period.model_call_count) return "¥0.00";
+  const cost = period.estimated_cost;
+  const amount = Number(cost?.amount);
+  const partial = cost && period.priced_call_count < period.model_call_count;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={<span tabIndex={0} />}
+        delay={200}
+        className="cursor-help"
+      >
+        {cost
+          ? amount > 0 && amount < 0.01
+            ? "<¥0.01"
+            : "¥" +
+              amount.toLocaleString("zh-CN", {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })
+          : "—"}
+        {partial && (
+          <span className="ml-1 text-xs font-normal text-muted">部分</span>
+        )}
+      </TooltipTrigger>
+      <TooltipContent>
+        {cost
+          ? `¥${cost.amount} · 已估算 ${period.priced_call_count} / ${period.model_call_count} 次调用`
+          : "缺少计费规则或完整用量，暂时无法估算。"}
+      </TooltipContent>
+    </Tooltip>
+  );
 }
 function PeriodCard({
   title,
@@ -80,7 +117,7 @@ function PeriodCard({
           [
             ["输入 Token", tokens(period.input_tokens)],
             ["输出 Token", tokens(period.output_tokens)],
-            ["模型请求", period.model_call_count.toLocaleString("zh-CN")],
+            ["估算费用", <PeriodCost key="cost" period={period} />],
           ] as const
         ).map(([label, value]) => (
           <div key={label}>

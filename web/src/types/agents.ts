@@ -709,6 +709,7 @@ export type AttentionItem =
       latest_result: RunResultRef;
     };
 export interface UsageTotals {
+  priced_call_count: number;
   model_call_count: number;
   completed_call_count: number;
   failed_call_count: number;
@@ -722,7 +723,6 @@ export interface UsageTotals {
   estimated_cost: {
     amount: string;
     currency: string;
-    pricing_version: string;
   } | null;
 }
 export interface UsageReport {
@@ -780,6 +780,7 @@ export interface RunMetadata {
   can_open_content: boolean;
 }
 export interface ModelCallMetadata {
+  estimated_cost: UsageTotals["estimated_cost"];
   diagnostic?: DiagnosticDetail | null;
   id: string;
   session_id: string;

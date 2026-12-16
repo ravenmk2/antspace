@@ -13,6 +13,7 @@ CREATE TABLE `model_definition` (
     capability_schema_version INT UNSIGNED NOT NULL DEFAULT 1,
     thinking_levels JSON NOT NULL,
     thinking_mapping JSON NOT NULL,
+    pricing JSON NULL,
     context_window_tokens INT UNSIGNED NULL,
     max_output_tokens INT UNSIGNED NULL,
     row_version BIGINT UNSIGNED NOT NULL DEFAULT 1,

@@ -21,11 +21,13 @@ func (t *agentsTx) OverviewUsage(today, week, month, until time.Time) (a.Overvie
 		start time.Time
 	}{{"today", today}, {"week", week}, {"month", month}} {
 		calls = append(calls,
+			"CAST(SUM(IF(created_at>=? AND cost_currency='CNY',estimated_cost,NULL)) AS CHAR) AS `"+p.name+".cost_cny`",
+			"COUNT(IF(created_at>=? AND cost_currency='CNY',estimated_cost,NULL)) AS `"+p.name+".priced`",
 			"COUNT(IF(created_at>=?,1,NULL)) AS `"+p.name+".calls`",
 			"COUNT(IF(created_at>=? AND usage_completeness<>'complete',1,NULL)) AS `"+p.name+".incomplete`",
 			"CAST(SUM(IF(created_at>=?,input_tokens,NULL)) AS CHAR) AS `"+p.name+".input_tokens`",
 			"CAST(SUM(IF(created_at>=?,output_tokens,NULL)) AS CHAR) AS `"+p.name+".output_tokens`")
-		args = append(args, p.start, p.start, p.start, p.start)
+		args = append(args, p.start, p.start, p.start, p.start, p.start, p.start)
 	}
 	query := "SELECT " + strings.Join(calls, ",") + `
  FROM agent_model_call WHERE created_at>=? AND created_at<?`

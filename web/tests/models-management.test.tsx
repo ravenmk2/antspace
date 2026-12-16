@@ -96,6 +96,7 @@ const provider: ModelProvider = {
   updated_at: "2026-11-09T00:00:00Z",
 };
 const model: ModelDefinition = {
+  pricing: null,
   icon_key: null,
   id: "12",
   provider_id: "3",
@@ -678,6 +679,78 @@ it("adds selected discovered models one at a time with explicit limits", async (
     max_output_tokens: 8192,
     declared_capabilities: { tool_calling: "unsupported" },
   });
+});
+
+it("loads dollar rates and explicitly clears pricing when disabled", async () => {
+  let body: unknown;
+  override = async (path, options) => {
+    if (!path.endsWith("/definitions/12")) return;
+    if (options.method === "PATCH") {
+      body = options.body;
+      return response(model, '"model-v2"');
+    }
+    return response(
+      {
+        ...model,
+        pricing: {
+          currency: "USD",
+          cny_per_usd: "7.1",
+          timezone: "UTC",
+          base: { input: "1", output: "2" },
+          rules: [],
+        },
+      },
+      '"model-v1"',
+    );
+  };
+  const { user } = setup("/admin/models/3");
+  await user.click(await screen.findByRole("button", { name: "工具模型" }));
+  await user.click(await screen.findByRole("tab", { name: "计费规则" }));
+  expect(screen.getByLabelText(/每美元折合人民币/)).toHaveValue("7.1");
+  await user.click(screen.getByRole("switch", { name: "估算模型费用" }));
+  await user.click(screen.getByRole("button", { name: "保存修改" }));
+  await waitFor(() => expect(body).toMatchObject({ pricing: null }));
+});
+
+it("edits model pricing and validates conditional rates before saving", async () => {
+  let body: unknown;
+  override = async (path, options) => {
+    if (path.endsWith("/definitions/12") && options.method === "PATCH") {
+      body = options.body;
+      return response({ ...model, ...(options.body as object) }, '"model-v2"');
+    }
+  };
+  const { user } = setup("/admin/models/3");
+  await user.click(await screen.findByRole("button", { name: "工具模型" }));
+  await user.click(await screen.findByRole("tab", { name: "计费规则" }));
+  await user.click(screen.getByRole("switch", { name: "估算模型费用" }));
+  await user.type(screen.getByRole("textbox", { name: /^输入/ }), "2");
+  await user.type(screen.getByRole("textbox", { name: /^输出/ }), "6");
+  await user.type(screen.getByRole("textbox", { name: "缓存读取" }), "0.25");
+  await user.click(screen.getByRole("button", { name: "添加条件规则" }));
+  await user.click(screen.getByRole("button", { name: "保存修改" }));
+  expect(await screen.findByText(/请设置星期/)).toBeVisible();
+  expect(body).toBeUndefined();
+  await user.type(screen.getByLabelText(/单次输入超过/), "32000");
+  const rate = within(screen.getByRole("group", { name: "规则 1" })).getByRole(
+    "textbox",
+    { name: /^输出/ },
+  );
+  await user.clear(rate);
+  await user.type(rate, "8");
+  await user.click(screen.getByRole("button", { name: "保存修改" }));
+  await waitFor(() =>
+    expect(body).toMatchObject({
+      pricing: {
+        currency: "CNY",
+        timezone: "Asia/Shanghai",
+        base: { input: "2", output: "6", cache_read: "0.25" },
+        rules: [
+          { days: "all", above_input_tokens: 32000, rates: { output: "8" } },
+        ],
+      },
+    }),
+  );
 });
 
 it("selects unified thinking levels without editable keys or duplicate generation controls", async () => {

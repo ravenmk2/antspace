@@ -9,6 +9,7 @@ import {
   Wrench,
   Braces,
   Radio,
+  Coins,
 } from "lucide-react";
 import { Button } from "@/components/button";
 import {
@@ -28,6 +29,8 @@ import { useFormErrors } from "@/hooks/use-form";
 import { useUnsaved } from "@/hooks/use-unsaved";
 import { ApiError } from "@/api/client";
 import { ModelIconField } from "./model-icon";
+import { ModelPricingEditor } from "./model-pricing";
+import { pricingError } from "./pricing-validation";
 import { Tabs } from "@/components/layout";
 import type { ApiResponse } from "@/api/client";
 import type {
@@ -70,6 +73,7 @@ function modelDraft(
       type.protocols.find((item) => item.available)?.protocol ??
       ("chat_completions" as ModelProtocol),
     enabled: model?.enabled ?? true,
+    pricing: model?.pricing ?? null,
     context_window: model ? String(model.context_window) : "",
     max_output_tokens: model ? String(model.max_output_tokens) : "",
     capabilities:
@@ -203,6 +207,7 @@ function ModelForm({
   const [draft, setDraft] = useState(baseline);
   const [section, setSection] = useState("basic");
   function revealField(field: string) {
+    if (field === "pricing") return setSection("pricing");
     setSection(
       field.startsWith("thinking")
         ? "thinking"
@@ -262,6 +267,8 @@ function ModelForm({
     event.preventDefault();
     if (pending || command.uncertain) return;
     const issues: Record<string, string> = {};
+    const invalidPrice = pricingError(draft.pricing);
+    if (invalidPrice) issues.pricing = invalidPrice;
     if (!draft.name.trim()) issues.name = "请输入模型名称";
     if ([...draft.name.trim()].length > 100)
       issues.name = "名称不能超过 100 个字符";
@@ -325,6 +332,7 @@ function ModelForm({
       max_output_tokens: Number(draft.max_output_tokens),
       thinking_levels: draft.thinking_levels,
       thinking_mapping: mapping,
+      pricing: draft.pricing,
     };
     if (initial) void save.save(body);
     else
@@ -411,6 +419,15 @@ function ModelForm({
                 <>
                   <Brain className="mr-2 size-4" />
                   思考档位
+                </>
+              ),
+            },
+            {
+              value: "pricing",
+              label: (
+                <>
+                  <Coins className="mr-2 size-4" />
+                  计费规则
                 </>
               ),
             },
@@ -685,6 +702,17 @@ function ModelForm({
                 })}
               </div>
             </Section>
+          </div>
+          <div
+            role="tabpanel"
+            aria-label="计费规则"
+            hidden={section !== "pricing"}
+          >
+            <ModelPricingEditor
+              value={draft.pricing}
+              onChange={(value) => update("pricing", value)}
+              error={errors.fields.pricing}
+            />
           </div>
           {!provider.enabled && (
             <Notice tone="warning">

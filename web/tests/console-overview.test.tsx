@@ -20,6 +20,8 @@ const today = {
   input_tokens: null,
   output_tokens: null,
   model_call_count: 0,
+  priced_call_count: 0,
+  estimated_cost: null,
   incomplete_call_count: 0,
 };
 const week = {
@@ -35,6 +37,8 @@ const month = {
   start: "2026-12-01",
   end: "2026-12-31",
   model_call_count: 1234,
+  priced_call_count: 2,
+  estimated_cost: { amount: "1234.56780000", currency: "CNY" },
   incomplete_call_count: 1,
   output_tokens: null,
 };
@@ -59,13 +63,19 @@ const failure = {
   finished_at: "2026-12-12T02:59:20Z",
   reason_code: "MODEL_REQUEST_TIMEOUT",
 };
-function mount() {
+function mount(monthData = month) {
   const urls: string[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const url = String(input);
     urls.push(url);
     const result = url.endsWith("/stats")
-      ? { today, week, month, timezone: "Asia/Shanghai", generated_at }
+      ? {
+          today,
+          week,
+          month: monthData,
+          timezone: "Asia/Shanghai",
+          generated_at,
+        }
       : {
           active: [active],
           active_total: 1,
@@ -120,23 +130,41 @@ it("keeps calendar dates and distinguishes absent usage from zero", async () => 
   const urls = mount();
   const current = within(await screen.findByRole("region", { name: "今日" }));
   expect(current.getByText("2026-12-12")).toBeVisible();
-  expect(screen.getAllByText("模型请求")).toHaveLength(3);
-  expect(current.getAllByText("0")).toHaveLength(3);
+  expect(screen.queryByText("模型请求")).not.toBeInTheDocument();
+  expect(screen.getAllByText("估算费用")).toHaveLength(3);
+  expect(current.getAllByText("0")).toHaveLength(2);
+  expect(current.getByText("¥0.00")).toBeVisible();
   const weekly = within(screen.getByRole("region", { name: "本周" }));
   expect(weekly.getByText("2026-12-07 至 2026-12-13")).toBeVisible();
   expect(weekly.getByText("9,007")).toHaveTextContent("9,007 万亿");
   expect(weekly.getByText("1,012")).toBeVisible();
-  expect(weekly.getByText("2")).toBeVisible();
+  expect(weekly.getByText("—")).toBeVisible();
   const monthly = within(screen.getByRole("region", { name: "本月" }));
   expect(monthly.getByText("2026-12")).toBeVisible();
   expect(monthly.getByText("—")).toBeVisible();
   expect(monthly.getByText("部分用量未知")).toBeVisible();
-  expect(monthly.getByText("1,234")).toBeVisible();
+  expect(monthly.getByText("¥1,234.57")).toHaveTextContent("部分");
+  await userEvent.setup().hover(monthly.getByText("¥1,234.57"));
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(
+    "已估算 2 / 1234 次调用",
+  );
   await userEvent.setup().click(screen.getByRole("button", { name: "刷新" }));
   await waitFor(() =>
     expect(urls.filter((x) => x.includes("/overview/"))).toHaveLength(4),
   );
 });
+it("distinguishes sub-cent costs from free calls", async () => {
+  mount({
+    ...month,
+    estimated_cost: { amount: "0.00000001", currency: "CNY" },
+    priced_call_count: month.model_call_count,
+  });
+  const cost = await screen.findByText("<¥0.01");
+  await userEvent.setup().hover(cost);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("¥0.00000001");
+  expect(screen.queryByText("部分")).not.toBeInTheDocument();
+});
+
 it("reveals exact large token counts on hover and keyboard focus", async () => {
   const user = userEvent.setup();
   mount();

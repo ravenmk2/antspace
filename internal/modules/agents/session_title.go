@@ -429,17 +429,7 @@ func (s *Service) finishSessionTitle(ctx context.Context, work titleWork, respon
 		if reason == "TITLE_INTERRUPTED" {
 			call.Status, row.Status = "interrupted", "interrupted"
 		}
-		call.InputTokens, call.OutputTokens = usageNumber(response.Usage.InputTokens), usageNumber(response.Usage.OutputTokens)
-		call.CacheReadTokens, call.CacheWriteTokens = usageNumber(response.Usage.CacheReadTokens), usageNumber(response.Usage.CacheWriteTokens)
-		call.UsageRaw, _ = json.Marshal(modelcore.FilterRawUsage(modelcore.Protocol(call.Protocol), response.Usage.RawNumericFields))
-		if call.InputTokens != nil && call.OutputTokens != nil {
-			call.UsageCompleteness = "complete"
-		} else if call.InputTokens != nil || call.OutputTokens != nil {
-			call.UsageCompleteness = "partial"
-		}
-		if response.Usage.NormalizationVersion != "" {
-			call.UsageSemanticsVersion = &response.Usage.NormalizationVersion
-		}
+		recordModelUsage(nil, call, response.Usage)
 		if response.ReturnedModel != "" {
 			call.ResponseModelID = &response.ReturnedModel
 		}

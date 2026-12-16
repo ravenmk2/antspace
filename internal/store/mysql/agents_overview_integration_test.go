@@ -7,6 +7,7 @@ import (
 	core "github.com/ravenmk2/antspace/internal/agentcore"
 	"github.com/ravenmk2/antspace/internal/modelcore"
 	a "github.com/ravenmk2/antspace/internal/modules/agents"
+	m "github.com/ravenmk2/antspace/internal/modules/models"
 )
 
 func runtimeOverview(t *testing.T, f *agentIntegrationFixture, agent uint64) {
@@ -30,6 +31,22 @@ func runtimeOverview(t *testing.T, f *agentIntegrationFixture, agent uint64) {
 	before := stats()
 	id := runtimeSession(t, f, agent).Configuration.ID
 	first := runtimeClaim(t, f, id, "private overview title")
+	modelID := uint64(first.Model.DefinitionID)
+	changePrice := func(price m.Field[m.Pricing]) {
+		t.Helper()
+		current, err := f.Models.GetDefinition(ctx, raw, modelID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		updated, err := f.Models.PatchDefinition(ctx, raw, modelID, current.Tag, m.DefinitionPatch{Pricing: price})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if updated.Tag == current.Tag || updated.Data.(*m.Definition).ConfigVersion != current.Data.(*m.Definition).ConfigVersion {
+			t.Fatal("price must change the edit version without invalidating the route")
+		}
+	}
+	changePrice(m.Field[m.Pricing]{Set: true, Value: m.Pricing{Currency: "CNY", Timezone: "UTC", Base: m.Rates{Input: "2", Output: "6"}}})
 	if stats().Today.Calls != before.Today.Calls {
 		t.Fatal("counted a model request before the first attempt")
 	}
@@ -46,6 +63,7 @@ func runtimeOverview(t *testing.T, f *agentIntegrationFixture, agent uint64) {
 		t.Fatalf("failed session: %+v", failed)
 	}
 	second := runtimeClaim(t, f, id, "follow up")
+	changePrice(m.Field[m.Pricing]{Set: true, Null: true})
 	for _, row := range sessions(true).Recent {
 		if row.SessionID == id {
 			t.Fatal("stale failure shown while another turn is running")
@@ -63,6 +81,24 @@ func runtimeOverview(t *testing.T, f *agentIntegrationFixture, agent uint64) {
 		}
 	}
 	after := stats()
+	if after.Today.Priced != before.Today.Priced+1 || after.Today.Cost == nil || after.Today.Cost.Amount != "0.00010000" || after.Today.Cost.Currency != "CNY" {
+		t.Fatalf("unexpected cost after removing price: %+v", after.Today)
+	}
+	from, to := time.Now().Add(-time.Hour).UTC(), time.Now().Add(time.Hour).UTC()
+	report, err := svc.UsageReport(ctx, raw, a.UsageQuery{SessionID: id, GroupBy: "model", From: &from, To: &to})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := report.Data.(map[string]any)
+	buckets := data["items"].([]a.UsageBucket)
+	if len(buckets) != 1 {
+		t.Fatalf("unexpected model buckets: %+v", buckets)
+	}
+	for _, totals := range []a.UsageTotals{data["totals"].(a.UsageTotals), buckets[0].Totals} {
+		if totals.Calls != 2 || totals.Priced != 1 || totals.Cost == nil || totals.Cost.Amount != "0.00010000" {
+			t.Fatalf("unexpected cost summary: %+v", totals)
+		}
+	}
 	if after.Today.Calls != before.Today.Calls+2 || after.Week.Calls != before.Week.Calls+2 || after.Month.Calls != before.Month.Calls+2 {
 		t.Fatal("expected both model requests in the same session", before, after)
 	}
@@ -85,7 +121,8 @@ func runtimeOverview(t *testing.T, f *agentIntegrationFixture, agent uint64) {
 		t.Fatal(err)
 	}
 	totals, err := repo.OverviewUsage(start, start.AddDate(0, 0, -2), start, start.Add(time.Hour))
-	if err != nil || totals.Today.Calls != 1 || totals.Week.Calls != 2 || totals.Month.Calls != 1 ||
+	if err != nil || totals.Today.CNY != nil || totals.Week.CNY == nil || *totals.Week.CNY != "0.00010000" || totals.Month.Priced != 0 ||
+		totals.Today.Calls != 1 || totals.Week.Calls != 2 || totals.Month.Calls != 1 ||
 		totals.Today.Input == nil || *totals.Today.Input != "20" || totals.Week.Output == nil || *totals.Week.Output != "20" {
 		t.Fatal("boundary totals", totals, err)
 	}

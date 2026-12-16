@@ -125,6 +125,8 @@ type Capabilities struct {
 }
 type ThinkingOption = modelcore.ThinkingOption
 type Definition struct {
+	Pricing         *Pricing                   `db:"-" json:"pricing"`
+	PricingJSON     json.RawMessage            `db:"pricing" json:"-"`
 	ThinkingLevels  []string                   `db:"-" json:"thinking_levels"`
 	ThinkingMapping map[string]json.RawMessage `db:"-" json:"thinking_mapping"`
 	IconKey         *string                    `db:"icon_key" json:"icon_key"`
@@ -165,6 +167,7 @@ type DefinitionSummary struct {
 }
 
 type DefinitionCreate struct {
+	Pricing         *Pricing                   `json:"pricing"`
 	ThinkingLevels  []string                   `json:"thinking_levels"`
 	ThinkingMapping map[string]json.RawMessage `json:"thinking_mapping"`
 	IconKey         *string                    `json:"icon_key"`
@@ -179,6 +182,7 @@ type DefinitionCreate struct {
 	MaxOutput       uint64                     `json:"max_output_tokens"`
 }
 type DefinitionPatch struct {
+	Pricing         Field[Pricing]                    `json:"pricing"`
 	ThinkingLevels  Field[[]string]                   `json:"thinking_levels"`
 	ThinkingMapping Field[map[string]json.RawMessage] `json:"thinking_mapping"`
 	IconKey         Field[string]                     `json:"icon_key"`

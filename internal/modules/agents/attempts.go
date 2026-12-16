@@ -406,7 +406,8 @@ func recordModelUsage(run *RunRow, call *ModelCallRow, usage modelcore.Usage) {
 	} else if call.InputTokens != nil || call.OutputTokens != nil {
 		call.UsageCompleteness = "partial"
 	}
-	if call.UsageCompleteness != "complete" {
+	recordModelCost(call, usage.RawNumericFields)
+	if run != nil && call.UsageCompleteness != "complete" {
 		run.UsageCompleteness = call.UsageCompleteness
 	}
 }

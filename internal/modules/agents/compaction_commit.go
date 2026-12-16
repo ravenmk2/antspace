@@ -230,20 +230,7 @@ func (s *Service) summarizeImageAttempt(ctx context.Context, record agentcore.Co
 				return err
 			}
 		} else {
-			call.UsageRaw, _ = json.Marshal(modelcore.FilterRawUsage(modelcore.Protocol(call.Protocol), response.Usage.RawNumericFields))
-			call.InputTokens = usageNumber(response.Usage.InputTokens)
-			call.OutputTokens = usageNumber(response.Usage.OutputTokens)
-			call.CacheReadTokens = usageNumber(response.Usage.CacheReadTokens)
-			call.CacheWriteTokens = usageNumber(response.Usage.CacheWriteTokens)
-			if call.InputTokens != nil && call.OutputTokens != nil {
-				call.UsageCompleteness = "complete"
-			} else if call.InputTokens != nil || call.OutputTokens != nil {
-				call.UsageCompleteness = "partial"
-			}
-			if response.Usage.NormalizationVersion != "" {
-				value := response.Usage.NormalizationVersion
-				call.UsageSemanticsVersion = &value
-			}
+			recordModelUsage(nil, call, response.Usage)
 		}
 		if row.ID != *call.CompactionID {
 			return integrity()

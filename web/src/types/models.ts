@@ -72,7 +72,29 @@ export interface ModelSummary {
   declared_capabilities: ModelCapabilities;
   version: string;
 }
+export interface ModelRates {
+  input: string;
+  output: string;
+  cache_read?: string;
+  cache_write?: string;
+  cache_write_1h?: string;
+}
+export interface PriceRule {
+  days: "all" | "weekdays" | "weekends";
+  start: string;
+  end: string;
+  above_input_tokens: number;
+  rates: ModelRates;
+}
+export interface ModelPricing {
+  currency: "CNY" | "USD";
+  cny_per_usd?: string;
+  timezone: string;
+  base: ModelRates;
+  rules: PriceRule[];
+}
 export interface ModelDefinition extends ModelSummary {
+  pricing: ModelPricing | null;
   description: string;
   context_window: number;
   max_output_tokens: number;

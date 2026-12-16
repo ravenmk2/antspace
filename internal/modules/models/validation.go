@@ -169,6 +169,9 @@ func (c *Capabilities) defaultStructuredOutput() {
 }
 
 func (s *Service) validateDefinition(p *Provider, d *Definition) error {
+	if !d.Pricing.valid() {
+		return httpx.Invalid("pricing", "invalid_format")
+	}
 	if e := validateIcon(d.IconKey); e != nil {
 		return e
 	}

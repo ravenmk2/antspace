@@ -126,7 +126,9 @@ func agentUsageWhere(q a.UsageQuery, call bool) (string, []any) {
 	return strings.Join(parts, " AND "), args
 }
 
-const agentUsageFields = `COUNT(*) AS calls,COALESCE(SUM(c.status='completed'),0) AS completed,COALESCE(SUM(c.status IN ('failed','cancelled','interrupted')),0) AS failed,CAST(SUM(c.input_tokens) AS CHAR) AS input_tokens,CAST(SUM(c.output_tokens) AS CHAR) AS output_tokens,CAST(SUM(c.cache_read_tokens) AS CHAR) AS cache_read_tokens,CAST(SUM(c.cache_write_tokens) AS CHAR) AS cache_write_tokens,COALESCE(SUM(c.input_tokens IS NOT NULL OR c.output_tokens IS NOT NULL OR c.cache_read_tokens IS NOT NULL OR c.cache_write_tokens IS NOT NULL),0) AS known_calls,COALESCE(SUM(c.input_tokens IS NULL AND c.output_tokens IS NULL AND c.cache_read_tokens IS NULL AND c.cache_write_tokens IS NULL),0) AS unknown_calls,COALESCE(SUM(c.usage_completeness='complete'),0) AS complete_calls`
+const agentUsageFields = `COUNT(*) AS calls,
+CAST(SUM(IF(c.cost_currency='CNY',c.estimated_cost,NULL)) AS CHAR) AS cost_cny,
+COUNT(IF(c.cost_currency='CNY',c.estimated_cost,NULL)) AS priced,COALESCE(SUM(c.status='completed'),0) AS completed,COALESCE(SUM(c.status IN ('failed','cancelled','interrupted')),0) AS failed,CAST(SUM(c.input_tokens) AS CHAR) AS input_tokens,CAST(SUM(c.output_tokens) AS CHAR) AS output_tokens,CAST(SUM(c.cache_read_tokens) AS CHAR) AS cache_read_tokens,CAST(SUM(c.cache_write_tokens) AS CHAR) AS cache_write_tokens,COALESCE(SUM(c.input_tokens IS NOT NULL OR c.output_tokens IS NOT NULL OR c.cache_read_tokens IS NOT NULL OR c.cache_write_tokens IS NOT NULL),0) AS known_calls,COALESCE(SUM(c.input_tokens IS NULL AND c.output_tokens IS NULL AND c.cache_read_tokens IS NULL AND c.cache_write_tokens IS NULL),0) AS unknown_calls,COALESCE(SUM(c.usage_completeness='complete'),0) AS complete_calls`
 
 func (t *agentsTx) Usage(q a.UsageQuery) (a.UsageTotals, []a.UsageBucket, error) {
 	where, args := agentUsageWhere(q, true)
@@ -145,7 +147,7 @@ func (t *agentsTx) Usage(q a.UsageQuery) (a.UsageTotals, []a.UsageBucket, error)
 	}
 	// sqlx nested dotted aliases keep aggregate fields reusable as one DTO.
 	fields := agentUsageFields
-	for _, name := range []string{"calls", "completed", "failed", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "known_calls", "unknown_calls", "complete_calls"} {
+	for _, name := range []string{"cost_cny", "priced", "calls", "completed", "failed", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "known_calls", "unknown_calls", "complete_calls"} {
 		fields = strings.ReplaceAll(fields, " AS "+name, " AS `totals."+name+"`")
 	}
 	e := t.tx.SelectContext(t.ctx, &buckets, "SELECT "+group+" AS bucket_key,"+fields+from+" GROUP BY "+group+" ORDER BY bucket_key LIMIT 501", args...)

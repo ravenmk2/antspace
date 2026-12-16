@@ -59,7 +59,7 @@ export function UsageSummary({ value }: { value: UsageTotals }) {
       </dl>
       <p className="text-xs text-muted">
         {value.estimated_cost
-          ? `估算费用 ${value.estimated_cost.amount} ${value.estimated_cost.currency}（价格版本 ${value.estimated_cost.pricing_version}）；不是供应商账单。`
+          ? `估算费用 ${value.estimated_cost.amount} ${value.estimated_cost.currency}（已估算 ${value.priced_call_count} / ${value.model_call_count} 次调用）。实际费用以供应商账单为准。`
           : "费用估算未提供。"}
       </p>
     </div>
@@ -181,6 +181,12 @@ export function ModelCallList({
             {[
               ["请求模型", selected.requested_model],
               ["返回模型", selected.returned_model ?? "未提供"],
+              [
+                "估算费用",
+                selected.estimated_cost
+                  ? `${selected.estimated_cost.amount} ${selected.estimated_cost.currency}`
+                  : "未估算",
+              ],
               ["状态", callStatus[selected.status]],
               ["思考选项", selected.thinking_option_key],
               ["输入 Token", tokenValue(selected.usage.input_tokens)],

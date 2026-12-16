@@ -123,6 +123,14 @@ func (t *agentsTx) ModelCall(id uint64, lock bool) (*a.ModelCallRow, error) {
 	return v, e
 }
 func (t *agentsTx) InsertModelCall(v *a.ModelCallRow) error {
+	// Freeze the current price per attempt, independently of the session's locked route.
+	err := t.tx.GetContext(t.ctx, &v.PricingSnapshot, "SELECT COALESCE(pricing,CAST('null' AS JSON)) FROM model_definition WHERE id=? AND provider_id=?", v.ModelDefinitionID, v.ProviderID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if string(v.PricingSnapshot) == "null" {
+		v.PricingSnapshot = nil
+	}
 	t.owner.markWork(workqueue.Deadlines)
 	r, e := t.named("INSERT INTO agent_model_call(`session_id`,`run_id`,`root_run_id`,`compaction_id`,`step_no`,`attempt_no`,`purpose`,`status`,`provider_id`,`model_definition_id`,`protocol`,`requested_model_id`,`response_model_id`,`thinking`,`request_config`,`surface_manifest`,`request_hash`,`capability_snapshot`,`budget_reservation`,`budget_settlement`,`provider_request_id`,`executor_epoch`,`fence_version`,`response_event_seq`,`input_tokens`,`output_tokens`,`decode_duration_us`,`cache_read_tokens`,`cache_write_tokens`,`usage_raw`,`usage_semantics_version`,`usage_completeness`,`estimated_cost`,`cost_currency`,`pricing_snapshot`,`error_code`,`created_at`,`started_at`,`deadline_at`,`finished_at`) VALUES(:session_id,:run_id,:root_run_id,:compaction_id,:step_no,:attempt_no,:purpose,:status,:provider_id,:model_definition_id,:protocol,:requested_model_id,:response_model_id,:thinking,:request_config,:surface_manifest,:request_hash,:capability_snapshot,:budget_reservation,:budget_settlement,:provider_request_id,:executor_epoch,:fence_version,:response_event_seq,:input_tokens,:output_tokens,:decode_duration_us,:cache_read_tokens,:cache_write_tokens,:usage_raw,:usage_semantics_version,:usage_completeness,:estimated_cost,:cost_currency,:pricing_snapshot,:error_code,:created_at,:started_at,:deadline_at,:finished_at)", v)
 	return modelID(r, e, &v.ID)
