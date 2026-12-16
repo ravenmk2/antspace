@@ -10,6 +10,7 @@ import {
 import type { ModelCallMetadata, RunDetail } from "@/types/agents";
 import { agentRoot } from "../data/agent-api";
 import { formatOutputSpeed, tokenPercent } from "./context-usage";
+import { costRows, summarizeCallCosts } from "./usage-cost";
 
 const tokenFields = [
   "input_tokens",
@@ -47,7 +48,7 @@ export function summarizeTurnUsage(calls: ModelCallMetadata[]) {
   );
   return {
     ...totals,
-    count: calls.length,
+    ...summarizeCallCosts(calls),
     covered: covered.length,
     cacheHit: tokenPercent(cacheRead.toString(), cacheInput.toString()),
     partial: calls.some((call) => call.usage_completeness !== "complete"),
@@ -105,7 +106,10 @@ export function TurnUsage({
         >
           <ChartNoAxesColumn aria-hidden />
         </PopoverTrigger>
-        <PopoverContent side="top" className="w-72 space-y-3">
+        <PopoverContent
+          side="top"
+          className="w-72 max-h-(--available-height) overflow-y-auto space-y-3"
+        >
           <h3 className="text-sm font-medium">本轮用量</h3>
           {query.isError ? (
             <button type="button" onClick={() => void query.refetch()}>
@@ -119,7 +123,8 @@ export function TurnUsage({
                 <dl className="agent-turn-usage-details">
                   {[
                     ["已结束步骤", String(usage.steps)],
-                    ["模型调用", `${usage.count} 次`],
+                    ["模型调用", `${usage.model_call_count} 次`],
+                    ...costRows(usage, "本轮估算费用"),
                     ["输入（含缓存）", format(usage.input_tokens)],
                     ["输出", format(usage.output_tokens)],
                     ["本轮输出速度", formatOutputSpeed(usage.speed)],
@@ -129,7 +134,10 @@ export function TurnUsage({
                       "缓存命中",
                       usage.cacheHit == null ? "—" : `${usage.cacheHit}%`,
                     ],
-                    ["缓存统计覆盖", `${usage.covered} / ${usage.count} 次`],
+                    [
+                      "缓存统计覆盖",
+                      `${usage.covered} / ${usage.model_call_count} 次`,
+                    ],
                   ].map(([label, value]) => (
                     <div key={label}>
                       <dt>{label}</dt>

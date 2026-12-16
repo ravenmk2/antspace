@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import {
   Popover,
   PopoverContent,
@@ -7,6 +8,7 @@ import { Button } from "@/components/button";
 import { useApiQuery } from "@/hooks/use-api";
 import type { OutputSpeed, SessionUsageReport } from "@/types/agents";
 import { agentRoot } from "../data/agent-api";
+import { costRows } from "./usage-cost";
 
 export function tokenPercent(
   numerator: string | null | undefined,
@@ -108,7 +110,7 @@ export function ContextUsage({ sessionId }: { sessionId: string }) {
       <PopoverContent
         side="top"
         align="start"
-        className="w-80 max-w-[calc(100vw-2rem)] rounded-2xl space-y-3"
+        className="w-80 max-w-[calc(100vw-2rem)] max-h-(--available-height) overflow-y-auto rounded-2xl space-y-3"
       >
         <h3 className="text-sm font-medium">会话统计</h3>
         {query.isError ? (
@@ -167,7 +169,14 @@ export function ContextUsage({ sessionId }: { sessionId: string }) {
               <dd className="text-right">
                 {formatOutputSpeed(data?.output_speed)}
               </dd>
-              <dt>估算依据</dt>
+              {data &&
+                costRows(data, "会话估算费用").map(([label, value]) => (
+                  <Fragment key={label}>
+                    <dt>{label}</dt>
+                    <dd className="text-right">{value}</dd>
+                  </Fragment>
+                ))}
+              <dt>上下文估算依据</dt>
               <dd className="text-right">
                 {context?.measurement_source === "usage_adjusted"
                   ? "实际用量 + 内容增减估算"

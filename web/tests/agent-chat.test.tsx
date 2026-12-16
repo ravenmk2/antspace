@@ -790,6 +790,32 @@ it("calculates token ratios without converting large counts to imprecise numbers
   expect(tokenPercent("101", "100")).toBeNull();
   expect(tokenPercent("101", "100", true)).toBe(101);
 });
+it("shows session cost in the workspace independently of token completeness", async () => {
+  override = (url) =>
+    url.endsWith("/usage")
+      ? response({
+          usage_completeness: "complete",
+          model_call_count: 2,
+          priced_call_count: 0,
+          estimated_cost: null,
+          input_tokens: "200",
+          output_tokens: "20",
+          cache_read_tokens: null,
+          cache_write_tokens: null,
+        })
+      : undefined;
+  const { user } = mount(<AgentSessionPage />);
+  await user.click(
+    await screen.findByRole("button", { name: "打开会话工作区" }),
+  );
+  await user.click(await screen.findByRole("tab", { name: "上下文" }));
+  expect(
+    (await screen.findByText("会话估算费用")).nextElementSibling,
+  ).toHaveTextContent("—");
+  expect(screen.getByText("计费覆盖").nextElementSibling).toHaveTextContent(
+    "0 / 2 次",
+  );
+});
 it.each([false, true])(
   "shows session cache ratio and projected context progress after compaction: %s",
   async (stale) => {
@@ -797,6 +823,9 @@ it.each([false, true])(
       url.endsWith("/usage")
         ? response({
             run_count: 4,
+            model_call_count: 5,
+            priced_call_count: 4,
+            estimated_cost: { amount: "0.01234000", currency: "CNY" },
             output_speed: {
               tokens_per_second: 35,
               covered_call_count: 2,
@@ -850,6 +879,12 @@ it.each([false, true])(
     ).toHaveAttribute("aria-valuenow", stale ? "5" : "30");
     expect(screen.getByText("2 / 3 次")).toBeVisible();
     expect(screen.getByText("35.0 tok/s（2 / 3 次调用）")).toBeVisible();
+    expect(
+      screen.getByText("会话估算费用").nextElementSibling,
+    ).toHaveTextContent("¥0.01234（部分）");
+    expect(screen.getByText("计费覆盖").nextElementSibling).toHaveTextContent(
+      "4 / 5 次",
+    );
     expect(screen.getByText("会话轮数").nextElementSibling).toHaveTextContent(
       "4",
     );
@@ -865,6 +900,7 @@ it("loads turn statistics on hover, separates retries from ended steps, and reus
       return response(
         [1, 2].map((id) => ({
           id: String(id),
+          estimated_cost: { amount: "0.00000001", currency: "CNY" },
           usage_completeness: "complete",
           usage: {
             input_tokens: "1000",
@@ -892,6 +928,12 @@ it("loads turn statistics on hover, separates retries from ended steps, and reus
   await user.hover(trigger);
   expect(await screen.findByText("2,000")).toBeVisible();
   expect(screen.getByText("0.0 tok/s")).toBeVisible();
+  expect(screen.getByText("本轮估算费用").nextElementSibling).toHaveTextContent(
+    "¥0.00000002",
+  );
+  expect(screen.getByText("计费覆盖").nextElementSibling).toHaveTextContent(
+    "2 / 2 次",
+  );
   expect(
     screen.getByText("输入（含缓存）").nextElementSibling,
   ).toHaveTextContent("2,000");

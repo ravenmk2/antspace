@@ -27,6 +27,7 @@ import { runtimeReason } from "../data/runtime-reasons";
 import { runStatusNames } from "@/features/agents/resources/admin-shared";
 import { WorkspaceFilesDrawer } from "../sandbox/workspace-files";
 import { FileReference } from "./content";
+import { costRows } from "./usage-cost";
 
 type WorkspaceTab = "progress" | "files" | "context";
 
@@ -467,6 +468,14 @@ function SessionContext({
                 }
               </StatusBadge>
               <dl className="agent-workspace-facts mt-4">
+                {costRows(usage.data.data, "会话估算费用").map(
+                  ([label, value]) => (
+                    <div key={label}>
+                      <dt>{label}</dt>
+                      <dd>{value}</dd>
+                    </div>
+                  ),
+                )}
                 {[
                   ["输入（含缓存）", usage.data.data.input_tokens],
                   ["输出", usage.data.data.output_tokens],
