@@ -107,6 +107,15 @@ func (s *Service) refreshReplies(ctx context.Context, b bot, w *botWorker) error
 	}
 	return err
 }
+
+// Ordinary input must not enter the assistant queue until the previous
+// stop settles. Run termination cancels all pending assistant inputs.
+const inboxReady = `(status<>'received' OR NOT EXISTS(
+      SELECT 1 FROM dingtalk_app_inbox p WHERE p.session_mapping_id=dingtalk_app_inbox.session_mapping_id
+        AND p.session_generation=dingtalk_app_inbox.session_generation AND p.id<dingtalk_app_inbox.id
+        AND (p.status='received' OR (p.status='waiting' AND p.command_name='stop'))
+    ))`
+
 func (s *Service) nextBotWork(ctx context.Context, b bot, w *botWorker) (time.Duration, error) {
 	var ids []uint64
 	var next *time.Time
@@ -115,10 +124,10 @@ func (s *Service) nextBotWork(ctx context.Context, b bot, w *botWorker) (time.Du
 			return err
 		}
 		return q.QueryRowxContext(ctx, `SELECT MIN(due) FROM (
-   SELECT MIN(next_check_at) due FROM dingtalk_app_inbox WHERE app_id=? AND status IN ('waiting','received')
+   SELECT MIN(next_check_at) due FROM dingtalk_app_inbox WHERE app_id=? AND status IN ('waiting','received') AND `+inboxReady+`
    UNION ALL SELECT MIN(IF(r.status='pending',r.next_attempt_at,r.lease_until)) FROM dingtalk_app_reply r
    JOIN dingtalk_app_inbox i ON i.id=r.inbox_id WHERE i.app_id=? AND r.status IN ('pending','sending')
-     AND NOT EXISTS(SELECT 1 FROM dingtalk_app_reply p WHERE p.inbox_id=r.inbox_id AND p.part_no<r.part_no AND p.status<>'accepted')) pending`, b.ID, b.ID).Scan(&next)
+     AND NOT EXISTS(SELECT 1 FROM dingtalk_app_reply p WHERE p.inbox_id=r.inbox_id AND p.part_no<r.part_no AND p.status<>'accepted' AND p.reply_kind<>'stopping')) pending`, b.ID, b.ID).Scan(&next)
 	})
 	if err != nil {
 		return 0, err

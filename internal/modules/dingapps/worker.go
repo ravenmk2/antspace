@@ -189,7 +189,11 @@ func (s *Service) step(ctx context.Context, b bot, log *slog.Logger) (bool, erro
 			return revoked()
 		}
 		// An interrupted submission may already have reached the provider.
-		_, e = q.ExecContext(ctx, "UPDATE dingtalk_app_reply r JOIN dingtalk_app_inbox i ON i.id=r.inbox_id SET r.status='unknown',r.error_code='SEND_UNCONFIRMED',i.status='replying',i.next_check_at=NULL WHERE i.app_id=? AND r.status='sending' AND r.lease_until<UTC_TIMESTAMP(3)", b.ID)
+		_, e = q.ExecContext(ctx, `UPDATE dingtalk_app_reply r JOIN dingtalk_app_inbox i ON i.id=r.inbox_id
+			SET r.status='unknown',r.error_code='SEND_UNCONFIRMED',
+				i.status=IF(r.reply_kind='stopping' OR i.status='skipped',i.status,'replying'),
+				i.next_check_at=IF(r.reply_kind='stopping',i.next_check_at,NULL)
+			WHERE i.app_id=? AND r.status='sending' AND r.lease_until<UTC_TIMESTAMP(3)`, b.ID)
 		if e != nil {
 			return e
 		}
@@ -197,10 +201,14 @@ func (s *Service) step(ctx context.Context, b bot, log *slog.Logger) (bool, erro
 		e = q.GetContext(ctx, &reply, `SELECT r.id,r.inbox_id,r.reply_kind,r.body_text,r.attempt_count
     FROM dingtalk_app_reply r JOIN dingtalk_app_inbox i ON i.id=r.inbox_id
     WHERE i.app_id=? AND r.status='pending' AND r.next_attempt_at<=UTC_TIMESTAMP(3)
-      AND NOT EXISTS(SELECT 1 FROM dingtalk_app_reply p WHERE p.inbox_id=r.inbox_id AND p.part_no<r.part_no AND p.status<>'accepted')
+      AND NOT EXISTS(SELECT 1 FROM dingtalk_app_reply p WHERE p.inbox_id=r.inbox_id AND p.part_no<r.part_no AND p.status<>'accepted' AND p.reply_kind<>'stopping')
     ORDER BY r.id LIMIT 1`, b.ID)
 		if e == nil {
 			if e = q.GetContext(ctx, &i, inboxSelect+" WHERE id=? FOR UPDATE", reply.Inbox); e != nil {
+				return e
+			}
+			if i.Status == "skipped" {
+				_, e = q.ExecContext(ctx, "UPDATE dingtalk_app_reply SET status='skipped' WHERE id=?", reply.ID)
 				return e
 			}
 			if e = verifyRoute(ctx, tx, q, fresh, i); e != nil {
@@ -217,13 +225,10 @@ func (s *Service) step(ctx context.Context, b bot, log *slog.Logger) (bool, erro
 		e = q.GetContext(ctx, &i, inboxSelect+` WHERE app_id=? AND (
     (status IN ('received','waiting') AND next_check_at<=UTC_TIMESTAMP(3))
     OR (status='replying' AND (
-      EXISTS(SELECT 1 FROM dingtalk_app_reply r WHERE r.inbox_id=dingtalk_app_inbox.id AND r.status IN ('unknown','failed'))
+      EXISTS(SELECT 1 FROM dingtalk_app_reply r WHERE r.inbox_id=dingtalk_app_inbox.id AND r.status IN ('unknown','failed') AND r.reply_kind<>'stopping')
       OR NOT EXISTS(SELECT 1 FROM dingtalk_app_reply r WHERE r.inbox_id=dingtalk_app_inbox.id AND r.status IN ('pending','sending'))
     )))
-    AND (status<>'received' OR NOT EXISTS(
-      SELECT 1 FROM dingtalk_app_inbox p WHERE p.session_mapping_id=dingtalk_app_inbox.session_mapping_id
-        AND p.session_generation=dingtalk_app_inbox.session_generation AND p.id<dingtalk_app_inbox.id AND p.status='received'
-    ))
+    AND `+inboxReady+`
     ORDER BY COALESCE(next_check_at,received_at),id LIMIT 1 FOR UPDATE`, b.ID)
 		if errors.Is(e, sql.ErrNoRows) {
 			return nil
@@ -242,6 +247,10 @@ func (s *Service) step(ctx context.Context, b bot, log *slog.Logger) (bool, erro
 			return finish(ctx, q, i, "done")
 		}
 		if i.Status == "waiting" {
+			if i.Command == "stop" {
+				_, err := advanceStop(ctx, tx, q, i)
+				return err
+			}
 			if i.ReplyMode == "per_step" {
 				return queueNextStep(ctx, tx, q, i)
 			}
@@ -262,6 +271,15 @@ func (s *Service) step(ctx context.Context, b bot, log *slog.Logger) (bool, erro
 		v, e := s.Agents.ChannelSession(tx, i.Agent, sid, b.ID, i.ChatUser)
 		if e != nil {
 			return e
+		}
+		if v.ActiveRunID != nil {
+			state, _, err := agents.ChannelRunState(tx, v.ID, *v.ActiveRunID)
+			if err != nil {
+				return err
+			}
+			if state == agentcore.Stopping {
+				return httpx.E(409, "STOP_UNCONFIRMED", "任务仍在停止中")
+			}
 		}
 		i.Session = v.ID
 		if sid == 0 {
@@ -357,20 +375,36 @@ func finish(ctx context.Context, q *sqlx.Tx, i incoming, state string) error {
 	if e != nil {
 		return e
 	}
-	_, e = q.ExecContext(ctx, "UPDATE dingtalk_app_session SET idle_since_at=UTC_TIMESTAMP(3) WHERE id=? AND session_generation=? AND NOT EXISTS(SELECT 1 FROM dingtalk_app_inbox WHERE session_mapping_id=? AND session_generation=? AND status IN ('received','waiting','replying'))", i.Mapping, i.Generation, i.Mapping, i.Generation)
+	return markIdle(ctx, q, i)
+}
+func markIdle(ctx context.Context, q *sqlx.Tx, i incoming) error {
+	_, e := q.ExecContext(ctx, "UPDATE dingtalk_app_session SET idle_since_at=COALESCE(idle_since_at,UTC_TIMESTAMP(3)) WHERE id=? AND session_generation=? AND NOT EXISTS(SELECT 1 FROM dingtalk_app_inbox WHERE session_mapping_id=? AND session_generation=? AND status IN ('received','waiting','replying'))", i.Mapping, i.Generation, i.Mapping, i.Generation)
 	return e
 }
 func discardRevoked(ctx context.Context, q *sqlx.Tx, i incoming, e error) error {
 	if safeCode(e) != "CHANNEL_REVOKED" {
 		return e
 	}
-	if _, e = q.ExecContext(ctx, "UPDATE dingtalk_app_reply SET status='skipped' WHERE inbox_id=? AND status='pending'", i.ID); e != nil {
+	if e = skipInbox(ctx, q, i.ID); e != nil {
 		return e
 	}
-	if _, e = q.ExecContext(ctx, "UPDATE dingtalk_app_inbox_attachment SET download_code_ciphertext=NULL,status='skipped' WHERE inbox_id=? AND status='pending'", i.ID); e != nil {
-		return e
+	return markIdle(ctx, q, i)
+}
+func skipInbox(ctx context.Context, q *sqlx.Tx, ids ...uint64) error {
+	if len(ids) == 0 {
+		return nil
 	}
-	return finish(ctx, q, i, "skipped")
+	query, args, err := sqlx.In(`UPDATE dingtalk_app_inbox i
+		LEFT JOIN dingtalk_app_reply r ON r.inbox_id=i.id AND r.status='pending'
+		LEFT JOIN dingtalk_app_inbox_attachment a ON a.inbox_id=i.id AND a.status='pending'
+		SET i.status='skipped',i.next_check_at=NULL,r.status='skipped',
+			a.status='skipped',a.download_code_ciphertext=NULL
+		WHERE i.id IN (?)`, ids)
+	if err != nil {
+		return err
+	}
+	_, err = q.ExecContext(ctx, query, args...)
+	return err
 }
 func (s *Service) failure(ctx context.Context, b bot, i incoming, code, noticeCode string, partID uint64) error {
 	return s.work(ctx, func(tx identity.Tx, q *sqlx.Tx) error {
@@ -400,6 +434,8 @@ func (s *Service) failure(ctx context.Context, b bot, i incoming, code, noticeCo
 		}
 		body := "助手未能完成本次请求，请联系应用管理员。"
 		switch noticeCode {
+		case "STOP_UNCONFIRMED":
+			body = "⚠️ 上一任务仍在停止中，本条消息未处理，请稍后重发。"
 		case "UPLOAD_TOO_LARGE":
 			body = agents.WorkspaceUploadTooLarge().Message
 		case "MODEL_CAPABILITY_UNSUPPORTED":
@@ -449,6 +485,13 @@ func (s *Service) importAttachment(ctx context.Context, b bot, i incoming, p att
 			return e
 		}
 		if fresh.Token != b.Token {
+			return revoked()
+		}
+		var current bool
+		if e = q.GetContext(ctx, &current, "SELECT EXISTS(SELECT 1 FROM dingtalk_app_inbox WHERE id=? AND status='received')", i.ID); e != nil {
+			return e
+		}
+		if !current {
 			return revoked()
 		}
 		return verifyRoute(ctx, tx, q, fresh, i)
@@ -574,6 +617,22 @@ func (s *Service) submit(ctx context.Context, b bot, i incoming, r outgoing) err
 				}
 				return discardRevoked(ctx, q, i, revoked())
 			}
+			// Token acquisition can outlast a quick cancellation. Recheck the
+			// exact target just before sending the provisional notice.
+			var skipped bool
+			if err = q.GetContext(ctx, &skipped, "SELECT status='skipped' FROM dingtalk_app_inbox WHERE id=?", i.ID); err != nil {
+				return err
+			}
+			if !skipped && r.Kind == "stopping" {
+				skipped, err = advanceStop(ctx, tx, q, i)
+				if err != nil {
+					return err
+				}
+			}
+			if skipped {
+				_, err = q.ExecContext(ctx, "UPDATE dingtalk_app_reply SET status='skipped',lease_until=NULL,lease_token=NULL WHERE id=? AND lease_token=? AND status='sending'", r.ID, r.Token)
+				return err
+			}
 			return q.GetContext(ctx, &permitted, "SELECT EXISTS(SELECT 1 FROM dingtalk_app_reply WHERE id=? AND lease_token=? AND status='sending' AND lease_until>=UTC_TIMESTAMP(3))", r.ID, r.Token)
 		})
 		if e != nil || !permitted {
@@ -595,7 +654,7 @@ func (s *Service) submit(ctx context.Context, b bot, i incoming, r outgoing) err
 	}
 	return s.work(ctx, func(_ identity.Tx, q *sqlx.Tx) error {
 		result, e := q.ExecContext(ctx, "UPDATE dingtalk_app_reply SET status=?,provider_receipt=?,error_code=?,accepted_at=IF(?='accepted',UTC_TIMESTAMP(3),NULL),lease_until=NULL,lease_token=NULL,next_attempt_at=TIMESTAMPADD(SECOND,?,UTC_TIMESTAMP(3)) WHERE id=? AND lease_token=? AND status='sending'", status, receipt, code, status, 1<<min(r.Attempts+1, 6), r.ID, r.Token)
-		if e != nil || status != "failed" && status != "unknown" {
+		if e != nil || r.Kind == "stopping" || status != "failed" && status != "unknown" {
 			return e
 		}
 		changed, e := result.RowsAffected()

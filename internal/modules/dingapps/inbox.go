@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/ravenmk2/antspace/internal/agentcore"
+	"github.com/ravenmk2/antspace/internal/modules/agents"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
 	"github.com/ravenmk2/antspace/internal/modules/settings"
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
@@ -52,6 +54,7 @@ type route struct {
 	Idle       *time.Time `db:"idle_since_at"`
 }
 type incoming struct {
+	Command        string
 	MessageContext []byte `db:"message_context"`
 	ReplyMode      string `db:"reply_mode"`
 	LastScannedSeq uint64 `db:"last_scanned_seq"`
@@ -73,7 +76,7 @@ type incoming struct {
 	Mode           string `db:"image_input_mode"`
 }
 
-const inboxSelect = "SELECT message_context,COALESCE((SELECT cs.user_id FROM dingtalk_app_session ds JOIN dingtalk_corp_staff cs ON cs.id=ds.staff_binding_id WHERE ds.id=dingtalk_app_inbox.session_mapping_id),0) chat_user,id,COALESCE(agent_id,0) agent,app_id,chat_type,conversation_id,sender_staff_id,binding_version,route_version,COALESCE(session_mapping_id,0) mapping,COALESCE(session_generation,0) generation,COALESCE(agent_session_id,0) session,COALESCE(agent_input_id,0) input,COALESCE(body_text,'') body,status,image_input_mode,reply_mode,last_scanned_seq FROM dingtalk_app_inbox"
+const inboxSelect = "SELECT COALESCE(command_name,'') command,message_context,COALESCE((SELECT cs.user_id FROM dingtalk_app_session ds JOIN dingtalk_corp_staff cs ON cs.id=ds.staff_binding_id WHERE ds.id=dingtalk_app_inbox.session_mapping_id),0) chat_user,id,COALESCE(agent_id,0) agent,app_id,chat_type,conversation_id,sender_staff_id,binding_version,route_version,COALESCE(session_mapping_id,0) mapping,COALESCE(session_generation,0) generation,COALESCE(agent_session_id,0) session,COALESCE(agent_input_id,0) input,COALESCE(body_text,'') body,status,image_input_mode,reply_mode,last_scanned_seq FROM dingtalk_app_inbox"
 
 func verifyRoute(ctx context.Context, tx identity.Tx, q *sqlx.Tx, b bot, i incoming) error {
 	if !b.Enabled || b.Binding != i.Binding {
@@ -159,8 +162,10 @@ func registerConversation(ctx context.Context, q *sqlx.Tx, b bot, m message, exi
 
 func (s *Service) receive(ctx context.Context, held bot, m message) error {
 	var queued, routesChanged bool
+	var stopped agents.ChannelStopResult
 	err := s.work(ctx, func(tx identity.Tx, q *sqlx.Tx) error {
 		queued, routesChanged = false, false
+		stopped = agents.ChannelStopResult{}
 		b, e := lockBot(ctx, q, held.ID)
 		if e != nil {
 			return e
@@ -196,6 +201,8 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 		}
 		status := "received"
 		var mapping, generation *uint64
+		var target route
+		var chatUser uint64
 		var text *string
 		var agent *uint64
 		switch {
@@ -214,6 +221,8 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 					return e
 				}
 			}
+		case action.Name == "stop" && cfg.Agent == 0:
+			action.Notice = stopText(action.English, "⚠️ 当前对话未配置助手。", "⚠️ No assistant is configured for this chat.")
 		case chat == "group" && cfg.Agent == 0:
 			action = commandAction{Notice: "本群未绑定助手"}
 		case chat == "direct" && cfg.Agent == 0:
@@ -238,7 +247,7 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 				return err
 			}
 			if kind == "" {
-				action = commandAction{Notice: "当前助手不可用。"}
+				action = action.denied("当前助手不可用。", "The assistant is unavailable.")
 				break
 			}
 			if kind == "chat_user" {
@@ -251,7 +260,7 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 					if chat == "group" {
 						notice = groupBindingHelp
 					}
-					action = commandAction{Notice: notice}
+					action = action.denied(notice, "Send /bind in a direct chat with the bot to link your account first.")
 					break
 				}
 				allowed, err := staffMayUse(tx, cfg.Agent, bound.User)
@@ -259,10 +268,26 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 					return err
 				}
 				if !allowed {
-					action = commandAction{Notice: "当前账号无法使用此助手。"}
+					action = action.denied("当前账号无法使用此助手。", "Your account cannot use this assistant.")
 					break
 				}
 				bindingID = bound.ID
+				chatUser = bound.User
+			}
+			if action.Name == "stop" {
+				if action.Notice != "" {
+					break
+				}
+				target, err = findRoute(ctx, q, b, chat, m, cfg, bindingID)
+				if errors.Is(err, sql.ErrNoRows) || err == nil && expiredRoute(target, cfg) {
+					action.Notice = idleStop(action.English)
+					break
+				}
+				if err != nil {
+					return err
+				}
+				mapping, generation, agent = &target.ID, &target.Generation, &cfg.Agent
+				break
 			}
 			r, err := currentRoute(ctx, q, b, chat, m, cfg, bindingID, action.ResetSession)
 			if err != nil {
@@ -292,6 +317,10 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 		if action.Notice != "" {
 			return queueReply(ctx, tx, q, uint64(id), "notice", action.Notice, nil)
 		}
+		if action.Name == "stop" {
+			stopped, e = s.stop(ctx, tx, q, b, target, cfg.Agent, chatUser, uint64(id), action.English)
+			return e
+		}
 		for n, code := range codes {
 			meta, err := json.Marshal(m.attachmentMeta(cfg.Mode))
 			if err != nil {
@@ -309,15 +338,31 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 		return nil
 	})
 	if err == nil && queued {
+		if stopped.RunID != 0 && !stopped.AlreadyStopping && s.Agents.CancelRun != nil {
+			s.Agents.CancelRun(agentcore.ID(stopped.RunID))
+		}
+		for _, commit := range stopped.Commits {
+			if s.Agents.Committed != nil {
+				s.Agents.Committed(ctx, commit)
+			}
+		}
 		s.wakeInbox(held.ID, routesChanged)
 	}
 	return err
 }
-func currentRoute(ctx context.Context, q *sqlx.Tx, b bot, chat string, m message, cfg conversationConfig, bindingID uint64, reset bool) (route, error) {
+func findRoute(ctx context.Context, q *sqlx.Tx, b bot, chat string, m message, cfg conversationConfig, bindingID uint64) (route, error) {
 	var r route
 	args := []any{b.ID, b.Binding, chat, m.ConversationID, m.SenderStaffID, cfg.Version, bindingID}
 	e := q.GetContext(ctx, &r, "SELECT id,session_generation,agent_session_id,idle_since_at FROM dingtalk_app_session WHERE app_id=? AND binding_version=? AND chat_type=? AND conversation_id=? AND sender_staff_id=? AND route_version=? AND staff_binding_id=? FOR UPDATE", args...)
+	return r, e
+}
+func expiredRoute(r route, cfg conversationConfig) bool {
+	return r.Idle != nil && cfg.Timeout != nil && time.Now().UnixMilli()-r.Idle.UnixMilli() >= int64(*cfg.Timeout)*60_000
+}
+func currentRoute(ctx context.Context, q *sqlx.Tx, b bot, chat string, m message, cfg conversationConfig, bindingID uint64, reset bool) (route, error) {
+	r, e := findRoute(ctx, q, b, chat, m, cfg, bindingID)
 	if errors.Is(e, sql.ErrNoRows) {
+		args := []any{b.ID, b.Binding, chat, m.ConversationID, m.SenderStaffID, cfg.Version, bindingID}
 		res, e := q.ExecContext(ctx, "INSERT INTO dingtalk_app_session(app_id,binding_version,chat_type,conversation_id,sender_staff_id,route_version,staff_binding_id) VALUES(?,?,?,?,?,?,?)", args...)
 		if e != nil {
 			return r, e
@@ -328,7 +373,7 @@ func currentRoute(ctx context.Context, q *sqlx.Tx, b bot, chat string, m message
 	if e != nil {
 		return r, e
 	}
-	if reset || r.Idle != nil && cfg.Timeout != nil && time.Now().UnixMilli()-r.Idle.UnixMilli() >= int64(*cfg.Timeout)*60_000 {
+	if reset || expiredRoute(r, cfg) {
 		r.Generation++
 		r.Session = nil
 	}

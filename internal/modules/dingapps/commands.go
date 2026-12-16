@@ -7,6 +7,7 @@ import (
 
 // Commands receive the original argument text so each command can define its own syntax.
 type commandAction struct {
+	English      bool
 	Code         string
 	Name         string
 	Input        string
@@ -20,8 +21,28 @@ var commands = map[string]commandHandler{
 	"/绑定":       bindAccount,
 	"/register": registerGroup,
 	"/登记群":      registerGroup,
+	"/stop":     stopCommand(true),
+	"/停止":       stopCommand(false),
 	"/new":      newSession,
 	"/新会话":      newSession,
+}
+
+func stopCommand(english bool) commandHandler {
+	return func(args string, hasImages bool) commandAction {
+		cmd := commandAction{Name: "stop", English: english}
+		if args != "" || hasImages {
+			cmd.Notice = stopText(english, "⚠️ 请单独发送 /停止 或 /stop。", "⚠️ Send /stop or /停止 without arguments or images.")
+		}
+		return cmd
+	}
+}
+
+func (cmd commandAction) denied(zh, en string) commandAction {
+	if cmd.Name == "stop" {
+		cmd.Notice = "⚠️ " + stopText(cmd.English, zh, en)
+		return cmd
+	}
+	return commandAction{Notice: zh}
 }
 
 func bindAccount(args string, hasImages bool) commandAction {

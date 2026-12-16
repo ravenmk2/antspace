@@ -51,64 +51,19 @@ func (s *Service) StopRun(ctx context.Context, raw string, id uint64, key string
 			if row == nil {
 				return missing()
 			}
-			coreS, e := coreSession(v)
+			out.Commits, e = stopLocked(st, v, row, "user", idString(a.User.ID), w.Reason)
 			if e != nil {
 				return e
-			}
-			coreR, e := coreRun(row)
-			if e != nil {
-				return e
-			}
-			now := time.Now().UTC().Truncate(time.Millisecond)
-			if v.ActiveRunID != nil && *v.ActiveRunID != id {
-				return httpx.E(409, "RUN_CHANGED", "会话已有新的运行，请重新加载")
-			}
-			receipt, e := cancelSessionQueue(st, v, "user_stopped", now)
-			if e != nil {
-				return e
-			}
-			if len(receipt.Ranges) > 0 {
-				out.Commits = append(out.Commits, receipt)
-			}
-			plan, e := agentcore.PlanStop(coreS, coreR, now, 10*time.Second)
-			if e != nil {
-				return coreError(e)
 			}
 			var accepted *agentcore.Seq
 			out.Status = 200
-			if coreR.Status.Active() {
+			requested = row.Status == "stopping"
+			if requested {
 				out.Status = 202
-				requested = true
-				if plan.Changed {
-					from := v.LastSeq + 1
-					old := row.Status
-					row.Status = "stopping"
-					row.StopRequestedAt = &now
-					row.StopDeadlineAt = plan.Run.StopDeadline
-					kind, actor := "user", strconv.FormatUint(a.User.ID, 10)
-					row.StopActorKind = &kind
-					row.StopActorID = &actor
-					row.UpdatedAt = now
-					seq, e := appendEvent(st, v, &row.ID, "run/state", "run-stop:"+strconv.FormatUint(id, 10), map[string]any{"run_id": agentcore.ID(id), "previous_status": old, "status": "stopping", "reason_code": "user_stopped", "reason": w.Reason}, nil, now)
-					if e != nil {
-						return e
-					}
-					position := agentcore.Seq(seq)
-					accepted = &position
-					row.ProjectionSeq = seq
-					if e = st.SaveRun(row); e != nil {
-						return e
-					}
-					if e = st.SaveSession(v); e != nil {
-						return e
-					}
-					out.Commits = append(out.Commits, eventReceipt(v.ID, from, v.LastSeq))
-				} else {
-					position := agentcore.Seq(row.ProjectionSeq)
-					accepted = &position
-				}
+				position := agentcore.Seq(row.ProjectionSeq)
+				accepted = &position
 			}
-			out.Data = map[string]any{"run_id": agentcore.ID(id), "stop_requested": coreR.Status.Active(), "status": row.Status, "queue_paused": v.QueuePaused, "accepted_seq": accepted}
+			out.Data = map[string]any{"run_id": agentcore.ID(id), "stop_requested": requested, "status": row.Status, "queue_paused": v.QueuePaused, "accepted_seq": accepted}
 			kind := "session"
 			rec.TargetKind = &kind
 			rec.TargetID = &v.ID
@@ -119,6 +74,62 @@ func (s *Service) StopRun(ctx context.Context, raw string, id uint64, key string
 		s.CancelRun(agentcore.ID(id))
 	}
 	return out, e
+}
+
+// stopLocked applies the same queue and run transitions for an authorized,
+// locked session. A channel may have pending inputs but no active run.
+func stopLocked(st StateRepository, v *SessionRow, row *RunRow, kind, actor, reason string) ([]agentcore.CommitReceipt, error) {
+	var commits []agentcore.CommitReceipt
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	if v.ActiveRunID != nil && (row == nil || *v.ActiveRunID != row.ID) {
+		return nil, httpx.E(409, "RUN_CHANGED", "会话已有新的运行，请重新加载")
+	}
+	receipt, e := cancelSessionQueue(st, v, "user_stopped", now)
+	if e != nil {
+		return nil, e
+	}
+	if len(receipt.Ranges) > 0 {
+		commits = append(commits, receipt)
+	}
+	if row == nil {
+		return commits, nil
+	}
+	coreS, e := coreSession(v)
+	if e != nil {
+		return nil, e
+	}
+	coreR, e := coreRun(row)
+	if e != nil {
+		return nil, e
+	}
+	plan, e := agentcore.PlanStop(coreS, coreR, now, 10*time.Second)
+	if e != nil {
+		return nil, coreError(e)
+	}
+	if !plan.Changed {
+		return commits, nil
+	}
+	from := v.LastSeq + 1
+	old := row.Status
+	row.Status = "stopping"
+	row.StopRequestedAt = &now
+	row.StopDeadlineAt = plan.Run.StopDeadline
+	row.StopActorKind = &kind
+	row.StopActorID = &actor
+	row.UpdatedAt = now
+	seq, e := appendEvent(st, v, &row.ID, "run/state", "run-stop:"+idString(row.ID), map[string]any{"run_id": agentcore.ID(row.ID), "previous_status": old, "status": "stopping", "reason_code": "user_stopped", "reason": reason}, nil, now)
+	if e != nil {
+		return nil, e
+	}
+	row.ProjectionSeq = seq
+	if e = st.SaveRun(row); e != nil {
+		return nil, e
+	}
+	if e = st.SaveSession(v); e != nil {
+		return nil, e
+	}
+	commits = append(commits, eventReceipt(v.ID, from, v.LastSeq))
+	return commits, nil
 }
 
 // enqueueInternal is used only after current principal/configuration validation.

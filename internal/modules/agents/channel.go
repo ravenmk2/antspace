@@ -129,6 +129,62 @@ func (s *Service) ChannelInput(tx identity.Tx, v *SessionRow, appID, inboxID uin
 	rec.CompletedAt = &now
 	return input.InputID, out.Commits, r.SaveReceipt(rec)
 }
+
+type ChannelStopResult struct {
+	RunID           uint64
+	AlreadyStopping bool
+	Commits         []agentcore.CommitReceipt
+}
+
+// ChannelStop runs inside the same transaction as the channel's deduplicated
+// command. Only the first request owns the completion notification.
+func (s *Service) ChannelStop(tx identity.Tx, agentID, sessionID, appID, chatUser uint64) (ChannelStopResult, error) {
+	var result ChannelStopResult
+	if sessionID == 0 {
+		return result, missing()
+	}
+	v, err := s.ChannelSession(tx, agentID, sessionID, appID, chatUser)
+	if err != nil {
+		return result, err
+	}
+	st, err := StateFor(tx)
+	if err != nil {
+		return result, err
+	}
+	var row *RunRow
+	if v.ActiveRunID != nil {
+		row, err = st.Run(*v.ActiveRunID, true)
+		if err != nil {
+			return result, err
+		}
+		if row == nil || row.SessionID != v.ID || row.ParentRunID != nil || !agentcore.RunStatus(row.Status).Active() {
+			return result, integrity()
+		}
+		result.RunID = row.ID
+		if row.Status == "stopping" {
+			result.AlreadyStopping = true
+			return result, nil
+		}
+	}
+	result.Commits, err = stopLocked(st, v, row, "dingtalk_app", idString(appID), "")
+	return result, err
+}
+
+func ChannelRunState(tx identity.Tx, session, run uint64) (agentcore.RunStatus, *time.Time, error) {
+	st, err := StateFor(tx)
+	if err != nil {
+		return "", nil, err
+	}
+	row, err := st.Run(run, false)
+	if err != nil {
+		return "", nil, err
+	}
+	if row == nil || row.SessionID != session || row.ParentRunID != nil {
+		return "", nil, integrity()
+	}
+	return agentcore.RunStatus(row.Status), row.StopDeadlineAt, nil
+}
+
 func ChannelReply(tx identity.Tx, inbox, session, input uint64) (string, uint64, error) {
 	st, e := StateFor(tx)
 	if e != nil {

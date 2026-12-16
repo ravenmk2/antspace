@@ -121,8 +121,22 @@ func TestRichTextCommand(t *testing.T) {
 	}
 }
 
+func TestStopCommand(t *testing.T) {
+	for _, name := range []string{"/stop", "/停止"} {
+		got := parseCommand(name+"　\n", false)
+		if got != (commandAction{Name: "stop", English: name == "/stop"}) {
+			t.Fatal(got)
+		}
+		for _, bad := range []commandAction{parseCommand(name, true), parseCommand(name+" extra", false)} {
+			if bad.Name != "stop" || !strings.HasPrefix(bad.Notice, "⚠️ ") || bad.Input != "" {
+				t.Fatal(bad)
+			}
+		}
+	}
+}
+
 func TestUnregisteredSlashMessages(t *testing.T) {
-	for _, text := range []string{"/", "/tmp", "/api/v1", "/new/config.yaml", "/newer hello", "/新会话记录　内容", "/path with spaces\n  第二行  \n"} {
+	for _, text := range []string{"/", "/tmp", "/api/v1", "/new/config.yaml", "/newer hello", "/stop/config", "/stop-service", "/停止运行", "/新会话记录　内容", "/path with spaces\n  第二行  \n"} {
 		if got := parseCommand(text, false); got != (commandAction{Input: text}) {
 			t.Errorf("parseCommand(%q) = %+v", text, got)
 		}

@@ -99,6 +99,11 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 		var m map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&m)
 		sent <- m
+		if strings.Contains(fmt.Sprint(m["msgParam"]), "⏳ Stopping the current task") {
+			// An unsuccessful progress notice must not suppress the result.
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		_, _ = io.WriteString(w, `{"processQueryKey":"receipt"}`)
 	}
 	mux.HandleFunc("/v1.0/robot/groupMessages/send", deliver)
@@ -106,11 +111,22 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	transport := dingapps.NewTransport()
 	transport.Base = api.URL
 	transport.HTTP = cdn.Client()
+	downloading, resume := make(chan struct{}), make(chan struct{})
 	mux.HandleFunc("/v1.0/robot/messageFiles/download", func(w http.ResponseWriter, r *http.Request) {
 		var args map[string]string
 		if err := json.NewDecoder(r.Body).Decode(&args); err != nil || r.Header.Get("x-acs-dingtalk-access-token") != "test" {
 			t.Error("download credentials")
 			w.WriteHeader(400)
+			return
+		}
+		if args["downloadCode"] == "hold" {
+			close(downloading)
+			select {
+			case <-resume:
+			case <-ctx.Done():
+				return
+			}
+			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		if args["downloadCode"] == "expired-code" {
@@ -138,6 +154,18 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 		t.Fatal("list", e)
 	}
 	id := v.Apps[0].ID
+	committed := make(chan struct{}, 1)
+	cancelled := make(chan agentcore.ID, 4)
+	oldCommitted, oldCancel := f.Agents.Committed, f.Agents.CancelRun
+	defer func() { f.Agents.Committed, f.Agents.CancelRun = oldCommitted, oldCancel }()
+	f.Agents.Committed = func(_ context.Context, receipt agentcore.CommitReceipt) {
+		s.AgentCommitted(receipt)
+		select {
+		case committed <- struct{}{}:
+		default:
+		}
+	}
+	f.Agents.CancelRun = func(run agentcore.ID) { cancelled <- run }
 	work, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { defer close(done); s.Work(work, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
@@ -149,17 +177,22 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 		t.Fatal("stream unavailable")
 	}
 	defer func() { _ = ws.Close() }()
+	sender := "employee"
 	chat := "2"
 	conversation := "cid-test"
 	emit := func(key, body string) {
 		t.Helper()
-		payload := map[string]any{"msgId": key, "msgtype": "text", "robotCode": "robot", "chatbotCorpId": "corp", "senderCorpId": "corp", "senderStaffId": "employee", "conversationId": conversation, "conversationType": chat, "conversationTitle": "测试群", "text": map[string]string{"content": body}}
+		payload := map[string]any{"msgId": key, "msgtype": "text", "robotCode": "robot", "chatbotCorpId": "corp", "senderCorpId": "corp", "senderStaffId": sender, "conversationId": conversation, "conversationType": chat, "conversationTitle": "测试群", "text": map[string]string{"content": body}}
 		payload["senderNick"] = "张三"
 		payload["createAt"] = 1708327204136
 		if body == "<file>" {
 			delete(payload, "text")
 			payload["msgtype"] = "file"
 			payload["content"] = map[string]string{"downloadCode": "report-code", "fileName": "报告.pdf"}
+		}
+		if body == "<hold>" {
+			payload["msgtype"] = "picture"
+			payload["content"] = map[string]string{"downloadCode": "hold"}
 		}
 		if body == "<image>" {
 			payload["msgtype"] = "picture"
@@ -302,9 +335,6 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 		t.Fatal(e)
 	}
 	emit("unauthorized", "private")
-	const question = "/new/config.yaml 有什么作用？\n  请说明  \n"
-	emit("question", question)
-	emit("question", question)
 	input := func(key string) (uint64, uint64) {
 		t.Helper()
 		for ctx.Err() == nil {
@@ -313,11 +343,86 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 			if e == nil {
 				return session, input
 			}
-			time.Sleep(50 * time.Millisecond)
+			select {
+			case <-committed:
+			case <-ctx.Done():
+			}
 		}
 		t.Fatal("admission timeout", key)
 		return 0, 0
 	}
+	claimMessage := func(key string) agentcore.ExecutionContext {
+		t.Helper()
+		sid, iid := input(key)
+		x, err := f.Agents.ClaimRoot(ctx, agentcore.ClaimRequest{Candidate: agentcore.Candidate{SessionID: agentcore.ID(sid), InputID: agentcore.ID(iid)}, Epoch: "stream-test"})
+		if err != nil || !x.Claimed {
+			t.Fatal("claim stop target", key, err)
+		}
+		return x.Execution
+	}
+	endStopped := func(x agentcore.ExecutionContext) {
+		t.Helper()
+		select {
+		case got := <-cancelled:
+			if got != x.Ref.RunID {
+				t.Fatal("wrong stop target", got)
+			}
+		default:
+			t.Fatal("missing cancellation")
+		}
+		r, err := f.Agents.EndRoot(ctx, x.Ref, agentcore.RunEnd{Status: agentcore.Cancelled, Reason: "cancelled"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.AgentCommitted(r)
+	}
+	sender = "stop-user"
+	emit("no-task", "/stop")
+	expectNotice("ℹ️ No active task to stop.")
+	emit("target", "start")
+	target := claimMessage("target")
+	sender = "employee"
+	emit("wrong-user", "/停止")
+	expectNotice("ℹ️ 当前没有可停止的任务。")
+	sender = "stop-user"
+	emit("queued", "next")
+	_, queued := input("queued")
+	emit("stop", "/停止")
+	emit("stop", "/停止")
+	expectNotice("⏳ 正在停止当前任务……")
+	emit("after-stop", "follow up")
+	emit("repeat", "/stop")
+	expectNotice("⏳ The task is already stopping. Please wait.")
+	var ok bool
+	if err := f.Store.db.GetContext(ctx, &ok, `SELECT EXISTS(SELECT 1 FROM agent_run r JOIN agent_input a ON a.id=?
+	WHERE r.id=? AND r.status='stopping' AND r.stop_actor_kind='dingtalk_app' AND a.status='cancelled'
+	AND EXISTS(SELECT 1 FROM dingtalk_app_inbox WHERE msg_id='after-stop' AND agent_input_id IS NULL))`, queued, target.Ref.RunID); err != nil || !ok {
+		t.Fatal("stop admission", err)
+	}
+	endStopped(target)
+	expectNotice("✅ 已停止当前任务。已取消 1 条待处理消息。")
+	sid, _ := input("after-stop")
+	if sid != uint64(target.Ref.SessionID) {
+		t.Fatal("stop reset the conversation")
+	}
+	emit("queue-only", "/stop")
+	expectNotice("✅ 1 pending message cancelled.")
+	emit("slow", "start")
+	slow := claimMessage("slow")
+	emit("slow-stop", "/stop")
+	expectNotice("⏳ Stopping the current task…")
+	// Advance the durable deadline, then wake the same subscriber that
+	// handles completion. A timeout cannot be reported as a successful stop.
+	if _, err := f.Store.db.ExecContext(ctx, "UPDATE agent_run SET stop_deadline_at=UTC_TIMESTAMP(3)-INTERVAL 6 SECOND WHERE id=?", slow.Ref.RunID); err != nil {
+		t.Fatal(err)
+	}
+	s.AgentCommitted(agentcore.CommitReceipt{Ranges: []agentcore.EventRange{{SessionID: slow.Ref.SessionID}}})
+	expectNotice("⚠️ Unable to confirm whether the task has stopped.")
+	endStopped(slow)
+	sender = "employee"
+	const question = "/new/config.yaml 有什么作用？\n  请说明  \n"
+	emit("question", question)
+	emit("question", question)
 	session, first := input("question")
 	var received string
 	if e = f.Store.db.GetContext(ctx, &received, `SELECT JSON_UNQUOTE(JSON_EXTRACT(e.payload,'$.public.input.content[0].text'))
@@ -650,6 +755,22 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	directNotice("已绑定")
 	emit("personal-direct", "hello")
 	personalDirect, _ := input("personal-direct")
+	// Hold the worker outside its transaction. The stop must bypass the
+	// attachment and coalesce its two notifications once the run ends.
+	directTarget := claimMessage("personal-direct")
+	emit("held-image", "<hold>")
+	select {
+	case <-downloading:
+	case <-ctx.Done():
+		t.Fatal("no attachment download")
+	}
+	emit("direct-stop", "/stop")
+	endStopped(directTarget)
+	close(resume)
+	directNotice("✅ The current task has stopped. 1 pending message cancelled.")
+	if err := f.Store.db.GetContext(ctx, &ok, `SELECT EXISTS(SELECT 1 FROM dingtalk_app_inbox i JOIN dingtalk_app_inbox_attachment a ON a.inbox_id=i.id WHERE i.msg_id='held-image' AND i.status='skipped' AND a.status='skipped' AND a.download_code_ciphertext IS NULL)`); err != nil || !ok {
+		t.Fatal("attachment not skipped", err)
+	}
 	chat = "2"
 	conversation = "cid-test"
 	emit("personal-group", "hello")
@@ -679,6 +800,8 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	emit("unbound-stop", "/stop")
+	expectNotice("⚠️ Send /bind in a direct chat with the bot to link your account first.")
 	emit("group-needs-bind", "hello")
 	expectNotice("请先私聊同企业的机器人，发送 /绑定 查看绑定方法。")
 	chat = "1"
