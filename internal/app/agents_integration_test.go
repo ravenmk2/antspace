@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -229,7 +230,13 @@ func TestAgentApplicationIntegration(t *testing.T) {
 		defer close(maintenanceDone)
 		maintainAgentResources(workerCtx, installer, app, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	}()
-	t.Cleanup(func() { stop(); <-done; <-maintenanceDone })
+	t.Cleanup(func() {
+		stop()
+		if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+			t.Errorf("agent runtime shutdown: %v", err)
+		}
+		<-maintenanceDone
+	})
 	_, err = app.Service.SubmitInput(ctx, raw, session.Configuration.ID, cryptox.ID(), a.InputCreate{Content: []agentcore.TextBlock{{Type: "text", Text: "Perform these steps using the provided tools, in order: 1. write verification.txt with exact content application-chain-ok. 2. read verification.txt and verify it. 3. exec cat verification.txt. 4. save_artifacts verification.txt as a retained artifact. Finally reply application-chain-ok. Do not ask questions or skip tools."}}, ExpectedHash: session.Selection.Hash})
 	if err != nil {
 		t.Fatal("submit:", err)

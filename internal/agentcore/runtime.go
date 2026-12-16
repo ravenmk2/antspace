@@ -345,7 +345,7 @@ func (r *Runtime) execute(ctx context.Context, execution ExecutionContext) RunEn
 		timer := time.NewTimer(r.StopGrace)
 		defer timer.Stop()
 		select {
-		case <-result:
+		case <-result: //nolint:errcheck // Only wait for shutdown. Cancellation determines the outcome.
 		case <-timer.C:
 		}
 		return executionEnd(runCtx.Err())

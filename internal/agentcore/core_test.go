@@ -279,8 +279,8 @@ func TestToolBatchSerialBarrierAndCancelledWait(t *testing.T) {
 		result <- err
 	}()
 	select {
-	case <-result:
-		t.Fatal("crossed serial barrier")
+	case err := <-result:
+		t.Fatalf("acquire returned before the serial barrier was released: %v", err)
 	case <-time.After(10 * time.Millisecond):
 	}
 	releaseC()

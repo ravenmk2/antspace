@@ -118,9 +118,9 @@ func TestFailureDrainsHostBeforeReturning(t *testing.T) {
 		t.Fatal("stop intent was not emitted")
 	}
 	select {
-	case <-done:
+	case err := <-done:
 		close(release)
-		t.Fatal("executor returned while host work was active")
+		t.Fatalf("executor returned while host work was active: %v", err)
 	default:
 	}
 	close(release)
