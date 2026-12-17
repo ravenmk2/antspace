@@ -1,7 +1,8 @@
 import { render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { AgentUsagePage } from "@/areas/console/pages/agents/usage-page";
 import { it, expect, vi } from "vitest";
 import { OverviewPage } from "@/areas/console/pages/overview-page";
 import { formatCompactNumber } from "@/lib/utils";
@@ -23,6 +24,12 @@ const today = {
   priced_call_count: 0,
   estimated_cost: null,
   incomplete_call_count: 0,
+  pending_call_count: 0,
+  missing_usage_reasons: [] as {
+    code: string;
+    http_status?: number;
+    count: number;
+  }[],
 };
 const week = {
   ...today,
@@ -39,8 +46,14 @@ const month = {
   model_call_count: 1234,
   priced_call_count: 2,
   estimated_cost: { amount: "1234.56780000", currency: "CNY" },
-  incomplete_call_count: 1,
-  output_tokens: null,
+  incomplete_call_count: 4,
+  pending_call_count: 1,
+  missing_usage_reasons: [
+    { code: "MODEL_REMOTE_SERVICE_ERROR", http_status: 504, count: 1 },
+    { code: "MODEL_REQUEST_TIMEOUT", count: 2 },
+  ],
+  output_tokens: week.output_tokens as string | null,
+  input_tokens: week.input_tokens as string | null,
 };
 const active = {
   session_id: "22",
@@ -76,33 +89,38 @@ function mount(monthData = month) {
           timezone: "Asia/Shanghai",
           generated_at,
         }
-      : {
-          active: [active],
-          active_total: 1,
-          more_active: false,
-          recent: url.includes("status=failed")
-            ? [failure]
-            : [
-                failure,
-                {
-                  ...failure,
-                  session_id: "24",
-                  run_id: "123",
-                  title: "汇总回访",
-                  agent_type: "service",
-                  status: "waiting_input",
-                  reason_code: "human_input_required",
-                },
-              ],
-          more_recent: !url.includes("recent_page=2"),
-          generated_at,
-        };
+      : url.includes("/model-calls?")
+        ? []
+        : {
+            active: [active],
+            active_total: 1,
+            more_active: false,
+            recent: url.includes("status=failed")
+              ? [failure]
+              : [
+                  failure,
+                  {
+                    ...failure,
+                    session_id: "24",
+                    run_id: "123",
+                    title: "汇总回访",
+                    agent_type: "service",
+                    status: "waiting_input",
+                    reason_code: "human_input_required",
+                  },
+                ],
+            more_recent: !url.includes("recent_page=2"),
+            generated_at,
+          };
     return new Response(JSON.stringify({ data: result }));
   });
   render(
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter>
-        <OverviewPage />
+        <Routes>
+          <Route path="/" element={<OverviewPage />} />
+          <Route path="/admin/agent-usage" element={<AgentUsagePage />} />
+        </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -141,8 +159,8 @@ it("keeps calendar dates and distinguishes absent usage from zero", async () => 
   expect(weekly.getByText("—")).toBeVisible();
   const monthly = within(screen.getByRole("region", { name: "本月" }));
   expect(monthly.getByText("2026-12")).toBeVisible();
-  expect(monthly.getByText("—")).toBeVisible();
-  expect(monthly.getByText("部分用量未知")).toBeVisible();
+  expect(monthly.getByText("1,012")).toBeVisible();
+  expect(monthly.getByText("3 次用量缺失")).toBeVisible();
   expect(monthly.getByText("¥1,234.57")).toHaveTextContent("部分");
   await userEvent.setup().hover(monthly.getByText("¥1,234.57"));
   expect(await screen.findByRole("tooltip")).toHaveTextContent(
@@ -152,6 +170,52 @@ it("keeps calendar dates and distinguishes absent usage from zero", async () => 
   await waitFor(() =>
     expect(urls.filter((x) => x.includes("/overview/"))).toHaveLength(4),
   );
+});
+it("explains missing usage without fetching and opens filtered calls in site time", async () => {
+  const user = userEvent.setup();
+  const urls = mount();
+  const link = await screen.findByRole("link", { name: "3 次用量缺失" });
+  await user.hover(link);
+  const tip = await screen.findByRole("tooltip");
+  expect(tip).toHaveTextContent(
+    "共 1,234 次模型调用，其中 3 次未能获取完整用量",
+  );
+  expect(tip).toHaveTextContent("1 次调用仍在进行");
+  expect(tip).toHaveTextContent(
+    /模型请求超时2 次.*上游服务超时（HTTP 504）1 次/,
+  );
+  expect(urls).toHaveLength(2);
+  await user.click(link);
+  await screen.findByText("尚无模型调用");
+  const query = new URL(urls.at(-1)!, "http://localhost").searchParams;
+  expect(query.get("from")).toBe("2026-11-30T16:00:00.000Z");
+  expect(query.get("to")).toBe("2026-12-31T16:00:00.000Z");
+  expect(query.get("usage_state")).toBe("missing");
+  await user.click(screen.getByRole("button", { name: "清除筛选" }));
+  await waitFor(() => expect(urls.at(-1)).not.toContain("usage_state"));
+});
+it("separates ongoing requests from missing usage", async () => {
+  mount({ ...month, pending_call_count: 4, missing_usage_reasons: [] });
+  const link = await screen.findByRole("link", { name: "4 次统计中" });
+  expect(link).toHaveAttribute(
+    "href",
+    expect.stringContaining("usage_state=pending"),
+  );
+  await userEvent.setup().hover(link);
+  expect(await screen.findByRole("tooltip")).not.toHaveTextContent("缺失");
+});
+it("shows an unavailable summary only if no token counts are known", async () => {
+  mount({
+    ...month,
+    model_call_count: 3,
+    incomplete_call_count: 3,
+    pending_call_count: 0,
+    input_tokens: null,
+    output_tokens: null,
+  });
+  expect(
+    await screen.findByRole("link", { name: "暂无可用统计" }),
+  ).toBeVisible();
 });
 it("distinguishes sub-cent costs from free calls", async () => {
   mount({

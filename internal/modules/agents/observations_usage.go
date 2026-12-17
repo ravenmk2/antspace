@@ -17,7 +17,7 @@ import (
 type UsageQuery struct {
 	Page, PageSize                                          int
 	From, To                                                *time.Time
-	GroupBy, Mode, Status                                   string
+	GroupBy, Mode, Status, UsageState                       string
 	AgentID, ModelID, ProviderID, OwnerID, RunID, SessionID uint64
 }
 type UsageTotals struct {
@@ -195,6 +195,9 @@ func modelCallMetadata(row ModelCallRow) (map[string]any, error) {
 	return map[string]any{"id": agentcore.ID(row.ID), "session_id": agentcore.ID(row.SessionID), "run_id": coreID(row.RunID), "purpose": row.Purpose, "compaction_id": coreID(row.CompactionID), "step": row.StepNo, "attempt": row.AttemptNo, "status": row.Status, "model_definition_id": agentcore.ID(row.ModelDefinitionID), "provider_id": agentcore.ID(row.ProviderID), "protocol": row.Protocol, "requested_model": row.RequestedModelID, "returned_model": row.ResponseModelID, "thinking_option_key": thinking.Key, "request_config_hash": hex.EncodeToString(row.RequestHash), "started_at": row.StartedAt, "finished_at": row.FinishedAt, "latency_ms": latency, "error_code": row.ErrorCode, "estimated_cost": row.cost(), "usage": map[string]any{"input_tokens": coreID(row.InputTokens), "output_tokens": coreID(row.OutputTokens), "cache_read_tokens": coreID(row.CacheReadTokens), "cache_write_tokens": coreID(row.CacheWriteTokens), "normalization_version": row.UsageSemanticsVersion, "raw_numeric_fields": metrics}, "usage_completeness": row.UsageCompleteness}, nil
 }
 func (s *Service) ModelCalls(ctx context.Context, raw string, q UsageQuery, admin bool) (*Result, error) {
+	if q.UsageState != "" && q.UsageState != "missing" && q.UsageState != "pending" {
+		return nil, httpx.Invalid("usage_state", "unsupported")
+	}
 	if e := validateUsage(&q, false); e != nil {
 		return nil, e
 	}

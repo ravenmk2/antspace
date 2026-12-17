@@ -88,6 +88,11 @@ const callStatus = {
   cancelled: "已取消",
   interrupted: "已中断",
 };
+function callUsage(call: ModelCallMetadata) {
+  if (call.status === "preparing" || call.status === "streaming")
+    return "统计中";
+  return completenessNames[call.usage_completeness];
+}
 export function ModelCalls({
   path,
   sessionId,
@@ -151,7 +156,7 @@ export function ModelCallList({
                   {call.latency_ms === null
                     ? "耗时未提供"
                     : `${call.latency_ms.toLocaleString()} ms`}{" "}
-                  · 用量{completenessNames[call.usage_completeness]}
+                  · 用量{callUsage(call)}
                 </span>
               </span>
             </button>
@@ -193,7 +198,7 @@ export function ModelCallList({
               ["输出 Token", tokenValue(selected.usage.output_tokens)],
               ["缓存读取 Token", tokenValue(selected.usage.cache_read_tokens)],
               ["缓存写入 Token", tokenValue(selected.usage.cache_write_tokens)],
-              ["用量完整性", completenessNames[selected.usage_completeness]],
+              ["用量完整性", callUsage(selected)],
               ["归一化版本", selected.usage.normalization_version],
               ["诊断标识", selected.error_code ?? "无"],
               ["诊断说明", runtimeReason(selected.error_code) || "无"],

@@ -61,6 +61,8 @@ FROM agent_model_call WHERE session_id=? AND purpose='generation' AND status NOT
 	return cache, &latest, summarySeq, err
 }
 
+const pendingCall = "c.status IN ('preparing','running')"
+
 func agentUsageWhere(q a.UsageQuery, call bool) (string, []any) {
 	parts := []string{"1=1"}
 	args := []any{}
@@ -80,6 +82,12 @@ func agentUsageWhere(q a.UsageQuery, call bool) (string, []any) {
 	alias := "r"
 	if call {
 		alias = "c"
+		switch q.UsageState {
+		case "missing":
+			parts = append(parts, "c.usage_completeness<>'complete' AND NOT ("+pendingCall+")")
+		case "pending":
+			parts = append(parts, "c.usage_completeness<>'complete' AND "+pendingCall)
+		}
 		for _, filter := range []struct {
 			col   string
 			value uint64

@@ -12,6 +12,9 @@ import {
   runStatusNames,
 } from "@/features/agents/resources/admin-shared";
 import { useApiQuery } from "@/hooks/use-api";
+import { useAuth } from "@/app/auth";
+import { dayBoundary } from "@/lib/date-time";
+import { TZDate } from "@date-fns/tz";
 import type { RunMetadata, UsageReport } from "@/types/agents";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
@@ -25,16 +28,50 @@ import {
 function dateString(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
+function validDate(value: string | null): value is string {
+  return (
+    !!value &&
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString().startsWith(value)
+  );
+}
+function calendarBoundary(value: string, timezone: string, offset = 0) {
+  const [year, month, day] = value.split("-").map(Number);
+  return dayBoundary(
+    new TZDate(year, month - 1, day, 12, 0, 0, 0, timezone),
+    timezone,
+    offset,
+  );
+}
 export function AgentUsagePage() {
-  const [params] = useSearchParams(),
+  const {
+    settings: { timezone },
+  } = useAuth();
+  const [params, setParams] = useSearchParams(),
     tab = params.get("tab") ?? "usage";
+  const state = params.get("usage_state");
+  const usageState = state === "missing" || state === "pending" ? state : "all";
+  function setUsageState(value: string) {
+    const next = new URLSearchParams(params);
+    if (value === "all") next.delete("usage_state");
+    else next.set("usage_state", value);
+    setParams(next, { replace: true });
+  }
   const [draft, setDraft] = useState(() => {
-    const now = new Date(),
-      from = new Date(now);
+    const now = new TZDate(Date.now(), timezone),
+      from = new TZDate(now, timezone);
     from.setDate(now.getDate() - 6);
+    const start = params.get("from"),
+      end = params.get("to");
+    const range =
+      validDate(start) &&
+      validDate(end) &&
+      start <= end &&
+      Date.parse(end) - Date.parse(start) < 90 * 86400000;
     return {
-      from: dateString(from),
-      to: dateString(now),
+      from: range ? start : dateString(from),
+      to: range ? end : dateString(now),
       agent_type: "all",
       agent_id: "",
       owner_user_id: "",
@@ -46,11 +83,11 @@ export function AgentUsagePage() {
     [group, setGroup] = useState<UsageReport["group_by"]>("day"),
     [page, setPage] = useState(1),
     [status, setStatus] = useState("all");
-  const query = agentQuery({
-    ...filters,
-    from: new Date(`${filters.from}T00:00:00`).toISOString(),
-    to: new Date(`${filters.to}T23:59:59.999`).toISOString(),
-  });
+  const dates = {
+    from: calendarBoundary(filters.from, timezone),
+    to: calendarBoundary(filters.to, timezone, 1),
+  };
+  const query = agentQuery({ ...filters, ...dates });
   const valid = Boolean(draft.from && draft.to && draft.from <= draft.to);
   return (
     <ConsoleListPage>
@@ -84,6 +121,16 @@ export function AgentUsagePage() {
           event.preventDefault();
           if (valid) {
             setFilters({ ...draft });
+            if (tab === "calls")
+              setParams(
+                agentQuery({
+                  tab,
+                  from: draft.from,
+                  to: draft.to,
+                  usage_state: usageState,
+                }),
+                { replace: true },
+              );
             setPage(1);
           }
         }}
@@ -154,6 +201,7 @@ export function AgentUsagePage() {
               };
               setDraft(cleared);
               setFilters(cleared);
+              if (tab === "calls") setUsageState("all");
               setPage(1);
             }}
           >
@@ -194,7 +242,17 @@ export function AgentUsagePage() {
                 </option>
               ))}
             </StandaloneSelect>
-          ) : undefined
+          ) : (
+            <StandaloneSelect
+              aria-label="用量状态"
+              value={usageState}
+              onValueChange={setUsageState}
+            >
+              <option value="all">全部用量状态</option>
+              <option value="missing">用量缺失</option>
+              <option value="pending">统计中</option>
+            </StandaloneSelect>
+          )
         }
         title={
           tab === "usage"
@@ -214,13 +272,14 @@ export function AgentUsagePage() {
           />
         ) : (
           <ModelCalls
-            path={`${agentAdminRoot}/model-calls?${agentQuery({ from: new Date(`${filters.from}T00:00:00`).toISOString(), to: new Date(`${filters.to}T23:59:59.999`).toISOString(), model_definition_id: filters.model_definition_id, provider_id: filters.provider_id })}`}
+            path={`${agentAdminRoot}/model-calls?${agentQuery({ ...dates, usage_state: usageState, model_definition_id: filters.model_definition_id, provider_id: filters.provider_id })}`}
           />
         )}
       </Panel>
       {tab === "calls" && (
         <p className="mx-6 mb-6 text-xs text-muted">
-          模型调用支持日期、模型和提供商筛选；身份、助手与用户筛选用于用量及运行记录。
+          日期按系统时区（{timezone}
+          ）筛选。模型调用支持日期、用量状态、模型和提供商筛选。身份、助手与用户筛选用于用量及运行记录。
         </p>
       )}
     </ConsoleListPage>

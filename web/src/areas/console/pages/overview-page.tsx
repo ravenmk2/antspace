@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { Info, RefreshCw } from "lucide-react";
+import { Link } from "react-router";
 import { useAuth } from "@/app/auth";
 import { Button } from "@/components/button";
 import { AsyncBoundary, ErrorNotice, StatusBadge } from "@/components/feedback";
@@ -15,10 +16,16 @@ import {
   agentQuery,
 } from "@/features/agents/data/agent-api";
 import { formatCompactNumber, formatDate } from "@/lib/utils";
+import { reasonNames } from "@/features/agents/data/runtime-reasons";
 import type { UsageTotals } from "@/types/agents";
 import { SessionPanel, type SessionOverview } from "./overview-sessions";
 import styles from "./overview.module.css";
 
+interface UsageReason {
+  code: string;
+  http_status?: number;
+  count: number;
+}
 interface Period extends Pick<
   UsageTotals,
   "estimated_cost" | "priced_call_count"
@@ -29,6 +36,8 @@ interface Period extends Pick<
   output_tokens: string | null;
   model_call_count: number;
   incomplete_call_count: number;
+  pending_call_count: number;
+  missing_usage_reasons: UsageReason[] | null;
 }
 interface Stats {
   generated_at: string;
@@ -36,6 +45,97 @@ interface Stats {
   today: Period;
   week: Period;
   month: Period;
+}
+const usageReasons: Record<string, string> = {
+  CANCELLED: "调用被取消",
+  MODEL_REQUEST_TIMEOUT: "模型请求超时",
+  MODEL_RESULT_UNCONFIRMED: "调用结果未确认",
+  MODEL_REMOTE_SERVICE_ERROR: "上游服务异常",
+  MODEL_RATE_LIMITED: "模型服务限流",
+  MODEL_CONNECTION_FAILED: "模型服务连接失败",
+  MODEL_REQUEST_REJECTED: "模型请求被拒绝",
+  MODEL_AUTHENTICATION_FAILED: "模型服务认证失败",
+  partial: "仅返回部分用量",
+  unknown: "未返回用量",
+};
+function usageReason({ code, http_status }: UsageReason) {
+  if (http_status === 504) return "上游服务超时（HTTP 504）";
+  const reason = usageReasons[code] ?? reasonNames[code] ?? "未记录具体原因";
+  return http_status ? `${reason}（HTTP ${http_status}）` : reason;
+}
+function PeriodUsage({ period }: { period: Period }) {
+  const pending = period.pending_call_count;
+  const missing = period.incomplete_call_count - pending;
+  if (!period.incomplete_call_count) return null;
+  const unavailable =
+    missing === period.model_call_count &&
+    period.input_tokens === null &&
+    period.output_tokens === null;
+  const label = unavailable
+    ? "暂无可用统计"
+    : missing
+      ? `${missing.toLocaleString("zh-CN")} 次用量缺失`
+      : `${pending.toLocaleString("zh-CN")} 次统计中`;
+  const query = agentQuery({
+    tab: "calls",
+    from: period.start,
+    to: period.end,
+    usage_state: missing ? "missing" : "pending",
+  });
+  const reasons = [...(period.missing_usage_reasons ?? [])].sort(
+    (a, b) =>
+      b.count - a.count ||
+      a.code.localeCompare(b.code) ||
+      (a.http_status ?? 0) - (b.http_status ?? 0),
+  );
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={<Link to={`/admin/agent-usage?${query}`} />}
+        delay={200}
+        className="rounded-sm hover:underline"
+      >
+        <StatusBadge tone={missing ? "warning" : "neutral"}>
+          <Info aria-hidden size={13} />
+          {label}
+        </StatusBadge>
+      </TooltipTrigger>
+      <TooltipContent className="max-h-(--available-height) w-72 max-w-[calc(100vw-1rem)] space-y-2 overflow-y-auto p-3 leading-5">
+        <p className="font-medium">用量统计说明</p>
+        <p>
+          共 {period.model_call_count.toLocaleString("zh-CN")} 次模型调用
+          {missing > 0 &&
+            `，其中 ${missing.toLocaleString("zh-CN")} 次未能获取完整用量`}
+          。
+          {pending > 0 &&
+            `${pending.toLocaleString("zh-CN")} 次调用仍在进行，结束后更新用量。`}
+        </p>
+        {missing > 0 && (
+          <>
+            <dl className="space-y-1">
+              {reasons.map((reason) => (
+                <div
+                  key={`${reason.code}-${reason.http_status}`}
+                  className="flex justify-between gap-3"
+                >
+                  <dt>{usageReason(reason)}</dt>
+                  <dd className="shrink-0 tabular-nums">
+                    {reason.count.toLocaleString("zh-CN")} 次
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <p className="border-t pt-2 text-muted">
+              Token 和费用仅统计已知用量。
+            </p>
+          </>
+        )}
+        <p className="text-muted">
+          点击查看{missing ? "用量缺失的" : "进行中的"}调用
+        </p>
+      </TooltipContent>
+    </Tooltip>
+  );
 }
 function PeriodCost({ period }: { period: Period }) {
   if (!period.model_call_count) return "¥0.00";
@@ -103,13 +203,7 @@ function PeriodCard({
     <Panel aria-label={title} bodyClassName="px-6 py-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold">{title}</h2>
-        {period.incomplete_call_count > 0 && (
-          <StatusBadge tone="warning">
-            {period.input_tokens === null && period.output_tokens === null
-              ? "用量未知"
-              : "部分用量未知"}
-          </StatusBadge>
-        )}
+        <PeriodUsage period={period} />
         <span className="text-sm tabular-nums text-muted">{date}</span>
       </div>
       <dl className={styles.metrics}>

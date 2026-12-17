@@ -91,10 +91,11 @@ func registerAgentUsage(u, a *gin.RouterGroup, o Options) {
 		return s.RunMetadata(c.Request.Context(), rawSession(c), q)
 	}))
 	a.GET("/model-calls", agentRead(o, func(c *gin.Context) (*agents.Result, error) {
-		q, ok := agentUsageQuery(c, "page", "page_size", "from", "to", "status", "run_id", "model_definition_id", "provider_id")
+		q, ok := agentUsageQuery(c, "page", "page_size", "from", "to", "status", "run_id", "model_definition_id", "provider_id", "usage_state")
 		if !ok {
 			return nil, nil
 		}
+		q.UsageState = c.Query("usage_state")
 		return s.ModelCalls(c.Request.Context(), rawSession(c), q, true)
 	}))
 	u.GET("/runs/:id/model-calls", agentRead(o, func(c *gin.Context) (*agents.Result, error) {

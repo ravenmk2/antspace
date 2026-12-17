@@ -9,14 +9,22 @@ import (
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
 )
 
+type UsageReason struct {
+	Code       string `json:"code"`
+	HTTPStatus int    `json:"http_status,omitempty"`
+	Count      uint64 `json:"count"`
+}
+
 type OverviewPeriod struct {
 	CostSummary
-	Start      string  `json:"start"`
-	End        string  `json:"end"`
-	Input      *string `db:"input_tokens" json:"input_tokens"`
-	Output     *string `db:"output_tokens" json:"output_tokens"`
-	Calls      uint64  `db:"calls" json:"model_call_count"`
-	Incomplete uint64  `db:"incomplete" json:"incomplete_call_count"`
+	Start      string        `json:"start"`
+	End        string        `json:"end"`
+	Input      *string       `db:"input_tokens" json:"input_tokens"`
+	Output     *string       `db:"output_tokens" json:"output_tokens"`
+	Calls      uint64        `db:"calls" json:"model_call_count"`
+	Incomplete uint64        `db:"incomplete" json:"incomplete_call_count"`
+	Pending    uint64        `db:"-" json:"pending_call_count"`
+	Reasons    []UsageReason `db:"-" json:"missing_usage_reasons"`
 }
 
 type OverviewStats struct {

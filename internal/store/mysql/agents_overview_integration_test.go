@@ -126,4 +126,35 @@ func runtimeOverview(t *testing.T, f *agentIntegrationFixture, agent uint64) {
 		totals.Today.Input == nil || *totals.Today.Input != "20" || totals.Week.Output == nil || *totals.Week.Output != "20" {
 		t.Fatal("boundary totals", totals, err)
 	}
+	if _, err = tx.ExecContext(ctx, `UPDATE agent_model_call c
+ JOIN agent_event e ON e.session_id=c.session_id AND e.seq=c.response_event_seq
+ SET c.status='failed',c.error_code='MODEL_REMOTE_SERVICE_ERROR',c.usage_completeness='unknown',
+ c.input_tokens=NULL,c.output_tokens=NULL,c.estimated_cost=NULL,
+ e.payload=JSON_SET(e.payload,'$.public.diagnostic',JSON_OBJECT('http_status',504))
+ WHERE c.run_id=?`, uint64(first.Ref.RunID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE agent_model_call SET status='running',finished_at=NULL,
+ usage_completeness='unknown',input_tokens=NULL,output_tokens=NULL WHERE run_id=?`, uint64(second.Ref.RunID)); err != nil {
+		t.Fatal(err)
+	}
+	totals, err = repo.OverviewUsage(start, start.AddDate(0, 0, -2), start, start.Add(time.Hour))
+	want := a.UsageReason{Code: "MODEL_REMOTE_SERVICE_ERROR", HTTPStatus: 504, Count: 1}
+	if err != nil || totals.Week.Incomplete != 2 || totals.Week.Pending != 1 || len(totals.Week.Reasons) != 1 || totals.Week.Reasons[0] != want ||
+		totals.Today.Pending != 1 || len(totals.Today.Reasons) != 0 || totals.Month.Input != nil {
+		t.Fatal("usage breakdown", totals, err)
+	}
+	for state, run := range map[string]uint64{"missing": uint64(first.Ref.RunID), "pending": uint64(second.Ref.RunID)} {
+		rows, total, err := repo.ModelCallPage(a.UsageQuery{SessionID: id, UsageState: state, Page: 1, PageSize: 20})
+		if err != nil || total != 1 || len(rows) != 1 || *rows[0].RunID != run {
+			t.Fatal("call filter", state, total, err)
+		}
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE agent_model_call SET status='completed',usage_completeness='partial',input_tokens=0 WHERE run_id=?`, uint64(second.Ref.RunID)); err != nil {
+		t.Fatal(err)
+	}
+	totals, err = repo.OverviewUsage(start, start, start, start.Add(time.Hour))
+	if err != nil || totals.Today.Pending != 0 || len(totals.Today.Reasons) != 1 || totals.Today.Reasons[0].Code != "partial" || totals.Today.Input == nil || *totals.Today.Input != "0" {
+		t.Fatal("partial usage without errors", totals, err)
+	}
 }

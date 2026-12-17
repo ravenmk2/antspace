@@ -29,10 +29,53 @@ func (t *agentsTx) OverviewUsage(today, week, month, until time.Time) (a.Overvie
 			"CAST(SUM(IF(created_at>=?,output_tokens,NULL)) AS CHAR) AS `"+p.name+".output_tokens`")
 		args = append(args, p.start, p.start, p.start, p.start, p.start, p.start)
 	}
-	query := "SELECT " + strings.Join(calls, ",") + `
- FROM agent_model_call WHERE created_at>=? AND created_at<?`
-	err := t.tx.GetContext(t.ctx, &out, query, append(args, from, until)...)
-	return out, err
+	// ROLLUP keeps exact decimal totals and the breakdown in one snapshot.
+	// Only look up a response event when it may explain missing usage.
+	query := "SELECT reason, http_status, " + strings.Join(calls, ",") + `
+ FROM (
+ SELECT c.created_at,c.cost_currency,c.estimated_cost,c.input_tokens,c.output_tokens,c.usage_completeness,
+ CASE WHEN c.usage_completeness='complete' THEN ''
+      WHEN ` + pendingCall + ` THEN 'pending'
+      ELSE COALESCE(NULLIF(c.error_code,''),c.usage_completeness) END AS reason,
+ CASE WHEN c.usage_completeness<>'complete' AND c.error_code IS NOT NULL
+      THEN COALESCE((SELECT JSON_VALUE(e.payload,'$.public.diagnostic.http_status' RETURNING UNSIGNED)
+                     FROM agent_event e WHERE e.session_id=c.session_id AND e.seq=c.response_event_seq),0)
+      ELSE 0 END AS http_status
+ FROM agent_model_call c WHERE c.created_at>=? AND c.created_at<?
+ ) calls GROUP BY reason,http_status WITH ROLLUP
+ HAVING reason IS NULL OR (reason<>'' AND http_status IS NOT NULL)`
+	var rows []struct {
+		a.OverviewStats
+		Reason     *string `db:"reason"`
+		HTTPStatus *int    `db:"http_status"`
+	}
+	if err := t.tx.SelectContext(t.ctx, &rows, query, append(args, from, until)...); err != nil {
+		return out, err
+	}
+	for _, row := range rows {
+		if row.Reason == nil {
+			out = row.OverviewStats
+		}
+	}
+	for _, row := range rows {
+		if row.Reason == nil || row.HTTPStatus == nil {
+			continue
+		}
+		for _, p := range []struct {
+			period *a.OverviewPeriod
+			count  uint64
+		}{{&out.Today, row.Today.Calls}, {&out.Week, row.Week.Calls}, {&out.Month, row.Month.Calls}} {
+			if p.count == 0 {
+				continue
+			}
+			if *row.Reason == "pending" {
+				p.period.Pending += p.count
+			} else {
+				p.period.Reasons = append(p.period.Reasons, a.UsageReason{Code: *row.Reason, HTTPStatus: *row.HTTPStatus, Count: p.count})
+			}
+		}
+	}
+	return out, nil
 }
 
 func (t *agentsTx) OverviewSessions(userID uint64, q a.OverviewQuery) (a.OverviewSessions, error) {
