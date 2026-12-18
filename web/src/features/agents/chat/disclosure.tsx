@@ -57,9 +57,14 @@ export function ChatDisclosure({
               })
             }
           >
-            {icon}
-            {activity && (
-              <ActivityLine activity={activity} hidden={!showActivity} />
+            {activity ? (
+              <ActivityLine
+                activity={activity}
+                icon={icon}
+                hidden={!showActivity}
+              />
+            ) : (
+              icon
             )}
             {!showActivity && <span>{label}</span>}
             {!showActivity && detail && (

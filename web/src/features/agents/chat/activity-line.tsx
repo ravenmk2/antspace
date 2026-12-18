@@ -3,8 +3,13 @@ import {
   useContext,
   useLayoutEffect,
   useRef,
+  useState,
   type ReactNode,
 } from "react";
+
+const REVEAL_MS = 520;
+// Leave time for the browser to paint the final frame and the next label.
+const SWITCH_MS = 50;
 
 export type Activity = {
   id: string;
@@ -12,6 +17,7 @@ export type Activity = {
   hint?: string;
   active: boolean;
   dots?: boolean;
+  urgent?: boolean;
 };
 
 export function reasoningActivity(id: string, active: boolean): Activity {
@@ -36,17 +42,51 @@ export function ActivityMotion({
 }
 
 export function ActivityLine({
-  activity,
+  activity: latest,
+  icon,
   hidden,
 }: {
   activity: Activity;
+  icon?: ReactNode;
   hidden: boolean;
 }) {
+  // Only the visible first pass is retained. Props always carry the newest
+  // destination, so intervening calls never queue up behind the animation.
+  const [revealing, setRevealing] = useState<{
+    activity: Activity;
+    icon: ReactNode;
+  } | null>(null);
+  const outgoing =
+    revealing &&
+    !hidden &&
+    !latest.urgent &&
+    (revealing.activity.id !== latest.id ||
+      (revealing.activity.dots && !latest.dots))
+      ? revealing
+      : null;
+  const activity = outgoing?.activity ?? latest;
   const { id, label, hint, active } = activity;
   const ready = useContext(Motion);
   const text = useRef<HTMLSpanElement>(null);
   const previous = useRef<Pick<Activity, "id" | "label" | "hint"> | null>(null);
   const entrance = useRef<Animation | null>(null);
+  useLayoutEffect(() => {
+    if (!outgoing) return;
+    const animation = entrance.current;
+    if (
+      animation?.playState !== "running" ||
+      document.hidden ||
+      !ready.current
+    ) {
+      setRevealing(null);
+      return;
+    }
+    const remaining = REVEAL_MS - Number(animation.currentTime ?? 0);
+    if (remaining > SWITCH_MS) {
+      animation.playbackRate = remaining / SWITCH_MS;
+    }
+  }, [outgoing, ready]);
+
   useLayoutEffect(() => {
     const before = previous.current;
     previous.current = { id, label, hint };
@@ -59,11 +99,18 @@ export function ActivityLine({
       before.label !== label ||
       (!active && before.hint !== hint)
     ) {
-      entrance.current?.cancel();
-      entrance.current = null;
+      if (entrance.current) {
+        entrance.current.cancel();
+        entrance.current = null;
+        setRevealing(null);
+      }
       if (element) delete element.dataset.revealing;
     }
     const append = before?.id === id && !before.hint && hint;
+    if (entrance.current && !append && before?.hint !== hint) {
+      // Preserve additions such as a search path if another tool takes over.
+      setRevealing({ activity, icon });
+    }
     if (
       !element ||
       !active ||
@@ -101,34 +148,39 @@ export function ActivityLine({
         maskPosition: position,
         backgroundPosition: position,
       })),
-      { duration: 520, easing: "linear" },
+      { duration: REVEAL_MS, easing: "linear" },
     );
     entrance.current = animation;
-    animation.onfinish = () => {
+    setRevealing({ activity, icon });
+    animation.onfinish = animation.oncancel = () => {
       if (entrance.current !== animation) return;
       delete element.dataset.revealing;
       entrance.current = null;
+      setRevealing(null);
     };
-  }, [id, label, active, hint, hidden, ready]);
+  }, [id, label, active, hint, hidden, ready, activity, icon]);
 
-  if (hidden) return null;
+  if (hidden) return icon;
   return (
-    <span
-      key={id}
-      ref={text}
-      className="agent-activity-text"
-      data-sweeping={active}
-      title={hint}
-    >
-      <span>{label}</span>
-      {activity.dots && (
-        <span className="agent-thinking-dots" aria-hidden="true">
-          <span>.</span>
-          <span>.</span>
-          <span>.</span>
-        </span>
-      )}
-      {hint && ` · ${hint}`}
-    </span>
+    <>
+      {outgoing ? outgoing.icon : icon}
+      <span
+        key={id}
+        ref={text}
+        className="agent-activity-text"
+        data-sweeping={active}
+        title={hint}
+      >
+        <span>{label}</span>
+        {activity.dots && (
+          <span className="agent-thinking-dots" aria-hidden="true">
+            <span>.</span>
+            <span>.</span>
+            <span>.</span>
+          </span>
+        )}
+        {hint && ` · ${hint}`}
+      </span>
+    </>
   );
 }

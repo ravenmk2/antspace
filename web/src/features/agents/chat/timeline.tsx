@@ -732,6 +732,7 @@ function useProcessActivity(node: PresentedProcess, completed: boolean) {
     label: builtinToolNames[name] ?? name,
     hint: notice ? [notice, hint].filter(Boolean).join(" · ") : hint,
     active: Boolean(pending) && !notice,
+    urgent: Boolean(notice),
   };
   return {
     activity,

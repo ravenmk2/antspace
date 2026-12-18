@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ConversationTimeline } from "@/features/agents/chat/timeline";
@@ -135,7 +135,11 @@ function mockActivityMotion(matches = true) {
   const cancel = vi.fn();
   const animate = vi.fn(() => ({
     cancel,
+    playState: "running",
+    currentTime: 0,
+    playbackRate: 1,
     onfinish: null as (() => void) | null,
+    oncancel: null as (() => void) | null,
   }));
   Object.defineProperty(HTMLSpanElement.prototype, "animate", {
     configurable: true,
@@ -235,7 +239,7 @@ it("finishes the first pass for a fast success but immediately shows a failure",
     "example.txt",
   );
   expect(cancel).not.toHaveBeenCalled();
-  animate.mock.results[0].value.onfinish();
+  act(() => animate.mock.results[0].value.onfinish());
   expect(group().querySelector("[data-revealing]")).toBeNull();
   update([records[0]], null, "next");
   update([records[0], call], null, "next");
@@ -251,6 +255,117 @@ it("finishes the first pass for a fast success but immediately shows a failure",
   expect(group()).toHaveTextContent("读取文件 · 失败 · example.txt");
   expect(group().querySelector("[data-revealing]")).toBeNull();
   expect(cancel).toHaveBeenCalledTimes(1);
+});
+
+const secondCall: typeof call = {
+  ...call,
+  seq: "5",
+  data: {
+    ...call.data,
+    tool_call_id: "81",
+    tool_key: "exec",
+    arguments: { description: "运行测试" },
+  },
+};
+const switched = [records[0], call, result, secondCall];
+
+it("accelerates the visible pass once and skips superseded previews without losing steps", async () => {
+  const { animate, cancel } = mockActivityMotion();
+  const { user, update } = setup([records[0]]);
+  update([records[0], call]);
+  const header = group();
+  const first = animate.mock.results[0].value;
+  first.currentTime = 160;
+  const icon = header.querySelector("svg")!.cloneNode(true);
+  update(switched);
+  expect(first.playbackRate).toBeCloseTo(7.2);
+  first.currentTime = 300;
+  expect(header).toHaveTextContent(/^读取文件 · example.txt$/);
+  expect(header.querySelector("svg")!.isEqualNode(icon)).toBe(true);
+  const next = [
+    ...switched,
+    { ...result, seq: "6", data: { ...result.data, tool_call_id: "81" } },
+  ];
+  update(next, draft);
+  expect(first.playbackRate).toBeCloseTo(7.2);
+  expect(animate).toHaveBeenCalledTimes(1);
+  expect(cancel).not.toHaveBeenCalled();
+  expect(document.getElementById("tool-81")).toHaveTextContent("运行测试");
+  act(() => first.onfinish());
+  expect(header).toHaveTextContent(/^思考中\.\.\.$/);
+  expect(animate).toHaveBeenCalledTimes(2);
+  await user.click(header);
+  expect(
+    screen.getByRole("button", { name: /读取文件.*example.txt/ }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: /执行命令.*运行测试/ }),
+  ).toBeVisible();
+});
+
+it("keeps the original speed near the end and never waits for a looping sweep", () => {
+  const { animate } = mockActivityMotion();
+  const { update } = setup([records[0]]);
+  update([records[0]], draft);
+  const first = animate.mock.results[0].value;
+  first.currentTime = 490;
+  const withTool: ActiveAttempt = {
+    ...draft,
+    content: [
+      ...draft.content,
+      {
+        type: "tool_call",
+        name: "read",
+        draft_call_id: "0",
+        arguments_text: '{"path":"example.txt"}',
+      },
+    ],
+  };
+  update([records[0]], withTool);
+  expect(first.playbackRate).toBe(1);
+  expect(group()).toHaveTextContent(/^思考中\.\.\.$/);
+  act(() => first.onfinish());
+  expect(group()).toHaveTextContent(/^读取文件 · example.txt$/);
+  act(() => animate.mock.results[1].value.onfinish());
+  update([records[0]], draft);
+  expect(screen.getByRole("button", { name: "思考中" })).toBeVisible();
+});
+
+it("lets a pending approval interrupt a handoff and ignores stale finishes", () => {
+  const { animate } = mockActivityMotion();
+  const { update } = setup([records[0]]);
+  update([records[0], call]);
+  const first = animate.mock.results[0].value;
+  update(switched);
+  update([
+    ...switched,
+    {
+      ...secondCall,
+      seq: "6",
+      event_type: "tool/state",
+      data: { tool_call_id: "81", status: "waiting_approval" },
+    },
+  ]);
+  expect(group()).toHaveTextContent("执行命令 · 等待批准 · 运行测试");
+  expect(first.cancel).toHaveBeenCalledTimes(1);
+  act(() => first.onfinish());
+  expect(group()).toHaveTextContent("等待批准");
+  expect(animate).toHaveBeenCalledTimes(1);
+});
+
+it("opens the latest details immediately even during a handoff", async () => {
+  const { animate } = mockActivityMotion();
+  const { user, update } = setup([records[0]]);
+  update([records[0], call]);
+  update(switched);
+  const header = group();
+  await user.click(header);
+  expect(
+    screen.getByRole("button", { name: "执行命令 · 运行测试" }),
+  ).toBeVisible();
+  await user.click(header);
+  expect(header).toHaveTextContent("执行命令 · 运行测试");
+  expect(animate).toHaveBeenCalledTimes(1);
 });
 
 it("keeps a parallel call selected until completion and skips entrances on restore", () => {
@@ -300,6 +415,9 @@ it("keeps the same dots and hides streamed reasoning until explicitly opened", (
       { type: "reasoning", text: "整理结果，核对文件", duration_ms: 1500 },
     ],
   });
+  const first = animate.mock.results[0].value;
+  expect(first.playbackRate).toBeGreaterThan(1);
+  act(() => first.onfinish());
   expect(header).toHaveTextContent(/^思考过程$/);
   expect(header.querySelector("[data-sweeping=true]")).toBeNull();
 });
