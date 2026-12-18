@@ -152,15 +152,20 @@ it("keeps calendar dates and distinguishes absent usage from zero", async () => 
   expect(screen.getAllByText("估算费用")).toHaveLength(3);
   expect(current.getAllByText("0")).toHaveLength(2);
   expect(current.getByText("¥0.00")).toBeVisible();
+  expect(current.queryByRole("link")).not.toBeInTheDocument();
   const weekly = within(screen.getByRole("region", { name: "本周" }));
   expect(weekly.getByText("2026-12-07 至 2026-12-13")).toBeVisible();
   expect(weekly.getByText("9,007")).toHaveTextContent("9,007 万亿");
   expect(weekly.getByText("1,012")).toBeVisible();
   expect(weekly.getByText("—")).toBeVisible();
+  expect(weekly.queryByRole("link")).not.toBeInTheDocument();
   const monthly = within(screen.getByRole("region", { name: "本月" }));
   expect(monthly.getByText("2026-12")).toBeVisible();
   expect(monthly.getByText("1,012")).toBeVisible();
-  expect(monthly.getByText("3 次用量缺失")).toBeVisible();
+  expect(
+    monthly.getByRole("link", { name: "本月，3 次用量缺失" }),
+  ).toBeVisible();
+  expect(monthly.queryByText(/用量缺失/)).not.toBeInTheDocument();
   expect(monthly.getByText("¥1,234.57")).toHaveTextContent("部分");
   await userEvent.setup().hover(monthly.getByText("¥1,234.57"));
   expect(await screen.findByRole("tooltip")).toHaveTextContent(
@@ -174,7 +179,7 @@ it("keeps calendar dates and distinguishes absent usage from zero", async () => 
 it("explains missing usage without fetching and opens filtered calls in site time", async () => {
   const user = userEvent.setup();
   const urls = mount();
-  const link = await screen.findByRole("link", { name: "3 次用量缺失" });
+  const link = await screen.findByRole("link", { name: "本月，3 次用量缺失" });
   await user.hover(link);
   const tip = await screen.findByRole("tooltip");
   expect(tip).toHaveTextContent(
@@ -196,7 +201,8 @@ it("explains missing usage without fetching and opens filtered calls in site tim
 });
 it("separates ongoing requests from missing usage", async () => {
   mount({ ...month, pending_call_count: 4, missing_usage_reasons: [] });
-  const link = await screen.findByRole("link", { name: "4 次统计中" });
+  const link = await screen.findByRole("link", { name: "本月，4 次统计中" });
+  expect(screen.queryByText(/次统计中/)).not.toBeInTheDocument();
   expect(link).toHaveAttribute(
     "href",
     expect.stringContaining("usage_state=pending"),
@@ -213,9 +219,15 @@ it("shows an unavailable summary only if no token counts are known", async () =>
     input_tokens: null,
     output_tokens: null,
   });
-  expect(
-    await screen.findByRole("link", { name: "暂无可用统计" }),
-  ).toBeVisible();
+  const link = await screen.findByRole("link", { name: "本月，暂无可用统计" });
+  expect(screen.queryByText("暂无可用统计")).not.toBeInTheDocument();
+  const user = userEvent.setup();
+  await user.tab();
+  await user.tab();
+  await user.tab();
+  await user.tab();
+  expect(link).toHaveFocus();
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("暂无可用统计");
 });
 it("distinguishes sub-cent costs from free calls", async () => {
   mount({

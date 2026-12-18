@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Info, RefreshCw } from "lucide-react";
+import { CircleAlert, Info, RefreshCw } from "lucide-react";
 import { Link } from "react-router";
 import { useAuth } from "@/app/auth";
 import { Button } from "@/components/button";
-import { AsyncBoundary, ErrorNotice, StatusBadge } from "@/components/feedback";
+import { AsyncBoundary, ErrorNotice } from "@/components/feedback";
 import { PageHeader, Panel } from "@/components/layout";
 import {
   Tooltip,
@@ -63,10 +63,11 @@ function usageReason({ code, http_status }: UsageReason) {
   const reason = usageReasons[code] ?? reasonNames[code] ?? "未记录具体原因";
   return http_status ? `${reason}（HTTP ${http_status}）` : reason;
 }
-function PeriodUsage({ period }: { period: Period }) {
+function PeriodUsage({ title, period }: { title: string; period: Period }) {
   const pending = period.pending_call_count;
   const missing = period.incomplete_call_count - pending;
   if (!period.incomplete_call_count) return null;
+  const Icon = missing ? CircleAlert : Info;
   const unavailable =
     missing === period.model_call_count &&
     period.input_tokens === null &&
@@ -93,15 +94,13 @@ function PeriodUsage({ period }: { period: Period }) {
       <TooltipTrigger
         render={<Link to={`/admin/agent-usage?${query}`} />}
         delay={200}
-        className="rounded-sm hover:underline"
+        aria-label={`${title}，${label}`}
+        className={`inline-flex size-6 items-center justify-center rounded-sm hover:bg-surface-subtle ${missing ? "text-warning" : "text-muted"}`}
       >
-        <StatusBadge tone={missing ? "warning" : "neutral"}>
-          <Info aria-hidden size={13} />
-          {label}
-        </StatusBadge>
+        <Icon aria-hidden size={14} />
       </TooltipTrigger>
       <TooltipContent className="max-h-(--available-height) w-72 max-w-[calc(100vw-1rem)] space-y-2 overflow-y-auto p-3 leading-5">
-        <p className="font-medium">用量统计说明</p>
+        <p className="font-medium">{unavailable ? label : "用量统计说明"}</p>
         <p>
           共 {period.model_call_count.toLocaleString("zh-CN")} 次模型调用
           {missing > 0 &&
@@ -202,8 +201,10 @@ function PeriodCard({
   return (
     <Panel aria-label={title} bodyClassName="px-6 py-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-semibold">{title}</h2>
-        <PeriodUsage period={period} />
+        <div className="flex items-center gap-px">
+          <h2 className="text-base font-semibold">{title}</h2>
+          <PeriodUsage title={title} period={period} />
+        </div>
         <span className="text-sm tabular-nums text-muted">{date}</span>
       </div>
       <dl className={styles.metrics}>
