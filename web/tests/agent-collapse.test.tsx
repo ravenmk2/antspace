@@ -118,6 +118,200 @@ const group = () =>
   )[0];
 const turn = () => screen.getByRole("button", { name: / · 执行过程$/ });
 
+function mockActivityMotion(matches = true) {
+  vi.stubGlobal("matchMedia", () => ({ matches }));
+  vi.stubGlobal("CSS", { ...CSS, supports: () => true });
+  vi.spyOn(
+    HTMLSpanElement.prototype,
+    "getBoundingClientRect",
+  ).mockImplementation(function (this: HTMLSpanElement) {
+    return new DOMRect(
+      0,
+      0,
+      this.classList.contains("agent-activity-text") ? 300 : 64,
+      26,
+    );
+  });
+  const cancel = vi.fn();
+  const animate = vi.fn(() => ({
+    cancel,
+    onfinish: null as (() => void) | null,
+  }));
+  Object.defineProperty(HTMLSpanElement.prototype, "animate", {
+    configurable: true,
+    value: animate,
+  });
+  return { animate, cancel };
+}
+
+afterEach(() => {
+  Reflect.deleteProperty(HTMLSpanElement.prototype, "animate");
+});
+
+it("reveals only the new part of a streamed call and stops sweeping on its result", async () => {
+  const { animate, cancel } = mockActivityMotion();
+  const { user, update } = setup([records[0]]);
+  const stream = (args: string): ActiveAttempt => ({
+    ...draft,
+    attempt_id: "thought",
+    content: [
+      {
+        type: "tool_call",
+        draft_call_id: "0",
+        name: "exec",
+        arguments_text: args,
+      },
+    ],
+  });
+  update([records[0]], stream('{"command":"pwd","description":"查'));
+  const header = group();
+  expect(header).toHaveTextContent(/^执行命令$/);
+  expect(animate).toHaveBeenCalledTimes(1);
+  expect(animate).toHaveBeenCalledWith(
+    [
+      expect.objectContaining({
+        maskPosition: "100% 0",
+        backgroundPosition: "100% 0",
+      }),
+      expect.objectContaining({
+        maskPosition: "0% 0",
+        backgroundPosition: "0% 0",
+      }),
+    ],
+    expect.objectContaining({ duration: 520 }),
+  );
+  update([records[0]], stream('{"command":"pwd","description":"查看目录"}'));
+  expect(header).toHaveTextContent(/^执行命令 · 查看目录$/);
+  expect(animate).toHaveBeenCalledTimes(2);
+  expect(animate).toHaveBeenLastCalledWith(
+    [
+      expect.objectContaining({
+        maskPosition: expect.not.stringMatching(/^100%/),
+      }),
+      expect.anything(),
+    ],
+    expect.anything(),
+  );
+  const saved: typeof thought = {
+    ...thought,
+    data: {
+      ...thought.data,
+      content: [{ type: "tool_reference", tool_call_id: "80" }],
+    },
+  };
+  update([records[0], saved]);
+  const executed: typeof call = {
+    ...call,
+    data: {
+      ...call.data,
+      model_call_id: "thought",
+      call_ordinal: 0,
+      tool_key: "exec",
+      arguments: { command: "pwd", description: "查看目录" },
+    },
+  };
+  update([records[0], saved, executed]);
+  expect(group()).toBe(header);
+  expect(header).toHaveTextContent(/^执行命令 · 查看目录$/);
+  await user.click(header);
+  expect(
+    screen.getByRole("button", { name: "执行命令 · 查看目录" }),
+  ).toBeVisible();
+  await user.click(header);
+  expect(animate).toHaveBeenCalledTimes(2);
+  update([records[0], saved, executed, result]);
+  expect(header).toHaveTextContent(/^执行命令 · 查看目录$/);
+  expect(header.querySelector("[data-sweeping=true]")).toBeNull();
+  expect(cancel).toHaveBeenCalled();
+});
+
+it("finishes the first pass for a fast success but immediately shows a failure", () => {
+  const { animate, cancel } = mockActivityMotion();
+  const { update } = setup([records[0]]);
+  update([records[0], call]);
+  update([records[0], call, result]);
+  expect(group().querySelector("[data-sweeping=true]")).toBeNull();
+  expect(group().querySelector("[data-revealing]")).toHaveTextContent(
+    "example.txt",
+  );
+  expect(cancel).not.toHaveBeenCalled();
+  animate.mock.results[0].value.onfinish();
+  expect(group().querySelector("[data-revealing]")).toBeNull();
+  update([records[0]], null, "next");
+  update([records[0], call], null, "next");
+  update(
+    [
+      records[0],
+      call,
+      { ...result, data: { ...result.data, status: "failed" } },
+    ],
+    null,
+    "next",
+  );
+  expect(group()).toHaveTextContent("读取文件 · 失败 · example.txt");
+  expect(group().querySelector("[data-revealing]")).toBeNull();
+  expect(cancel).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a parallel call selected until completion and skips entrances on restore", () => {
+  const { animate } = mockActivityMotion();
+  const { update } = setup([records[0], call]);
+  expect(group()).toHaveTextContent(/^读取文件 · example.txt$/);
+  const second: typeof call = {
+    ...call,
+    seq: "4",
+    data: {
+      ...call.data,
+      tool_call_id: "81",
+      arguments: { path: "other.txt" },
+    },
+  };
+  update([records[0], call, second]);
+  expect(group()).toHaveTextContent(/^读取文件 · example.txt$/);
+  expect(animate).not.toHaveBeenCalled();
+  const events = [records[0], call, second, { ...result, seq: "5" }];
+  update(events);
+  expect(group()).toHaveTextContent(/^读取文件 · other.txt$/);
+  expect(animate).toHaveBeenCalledTimes(1);
+  update(structuredClone(events), null, "refresh");
+  expect(group()).toHaveTextContent(/^读取文件 · other.txt$/);
+  expect(animate).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the same dots and hides streamed reasoning until explicitly opened", () => {
+  const { animate } = mockActivityMotion();
+  const { update } = setup([records[0]]);
+  update([records[0]], draft);
+  const header = screen.getByRole("button", { name: "思考中" });
+  const dots = within(header).getByText("思考中").nextElementSibling;
+  expect(dots).toHaveTextContent("...");
+  expect(header).not.toHaveTextContent("整理结果");
+  update([records[0]], {
+    ...draft,
+    content: [{ type: "reasoning", text: "整理结果，核对文件" }],
+  });
+  expect(header).toHaveTextContent(/^思考中\.\.\.$/);
+  expect(header).toContainElement(dots as HTMLElement);
+  expect(header.querySelector("[title]")).toBeNull();
+  expect(animate).toHaveBeenCalledTimes(1);
+  update([records[0]], {
+    ...draft,
+    content: [
+      { type: "reasoning", text: "整理结果，核对文件", duration_ms: 1500 },
+    ],
+  });
+  expect(header).toHaveTextContent(/^思考过程$/);
+  expect(header.querySelector("[data-sweeping=true]")).toBeNull();
+});
+
+it("shows new tool text immediately when motion is disabled", () => {
+  const { animate } = mockActivityMotion(false);
+  const { update } = setup([records[0]]);
+  update([records[0], call]);
+  expect(group()).toHaveTextContent("读取文件 · example.txt");
+  expect(animate).not.toHaveBeenCalled();
+});
+
 it("keeps a rejected streamed tool mounted, updates its status and restores it from history", async () => {
   const live: ActiveAttempt = {
     ...draft,
@@ -233,7 +427,7 @@ it("previews live file work only while collapsed and removes the preview at comp
   expect(header).toHaveAttribute("aria-expanded", "true");
   expect(header).not.toHaveTextContent(/写入文件|reports\/result.txt/);
   const tool = screen.getByRole("button", {
-    name: /写入文件\s*reports\/result.txt/,
+    name: "写入文件 · reports/result.txt",
   });
   expect(tool).toBeVisible();
   await user.click(header);
@@ -262,7 +456,7 @@ it("previews live file work only while collapsed and removes the preview at comp
   await user.click(header);
   expect(header).not.toHaveTextContent("reports/result.txt");
   expect(
-    screen.getByRole("button", { name: /^写入文件\s*reports\/result.txt/ }),
+    screen.getByRole("button", { name: "写入文件 · reports/result.txt" }),
   ).toBe(tool);
   await user.click(header);
   update([records[0], saved, written, result, reply]);
@@ -274,14 +468,25 @@ it("previews live file work only while collapsed and removes the preview at comp
   expect(group()).not.toHaveTextContent(/写入文件|reports\/result.txt/);
 });
 
-it("previews running reasoning only while collapsed and hides historical previews", async () => {
+it("keeps reasoning out of both folded headings during streaming and after completion", async () => {
   const { user, update } = setup([records[0]], draft);
   const region = screen.getByRole("region", { name: "思考过程" });
   const header = within(region).getAllByRole("button")[0];
   expect(header).toHaveAttribute("aria-expanded", "false");
-  expect(header).toHaveTextContent("整理结果");
+  expect(header).toHaveTextContent(/^思考中\.\.\.$/);
   await user.click(header);
   expect(header).not.toHaveTextContent("整理结果");
+  const step = within(region).getByRole("button", { name: "思考中" });
+  expect(step).toHaveTextContent(/^思考中\.\.\.$/);
+  expect(screen.getByText("整理结果")).not.toBeVisible();
+  await user.click(step);
+  expect(screen.getByText("整理结果")).toBeVisible();
+  await user.click(step);
+  await user.click(header);
+  update([records[0], thought]);
+  expect(screen.getByRole("button", { name: "思考过程" })).toHaveTextContent(
+    /^思考过程$/,
+  );
   update([records[0], thought, reply, end], null, "refresh");
   await user.click(turn());
   const savedHeader = within(
@@ -416,7 +621,7 @@ it("preserves manual reasoning expansion as the first draft becomes a durable mu
     content: [{ type: "reasoning" as const, text: "核对文件内容" }],
   };
   const { user, update } = setup([records[0]], first);
-  await user.click(screen.getByRole("button", { name: /^思考与工具过程/ }));
+  await user.click(screen.getByRole("button", { name: "思考中" }));
   await user.click(screen.getByRole("button", { name: "思考中" }));
   const body = screen.getByText("核对文件内容");
   update(history);

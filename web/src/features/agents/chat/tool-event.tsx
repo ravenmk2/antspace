@@ -5,7 +5,12 @@ import { Circle, CircleCheck, LoaderCircle, X } from "lucide-react";
 import { StatusHint, StatusNote } from "./status-hint";
 import { diagnosticLines, diagnosticReason } from "../data/diagnostics";
 import { reconciliationLabel, runtimeReason } from "../data/runtime-reasons";
-import { isPapiTool, toolIconActive, toolSummary } from "../data/tool-summary";
+import {
+  isPapiTool,
+  toolIconActive,
+  toolNotice,
+  toolSummary,
+} from "../data/tool-summary";
 import {
   toolNeedsAttention,
   type ToolNode,
@@ -192,20 +197,12 @@ export function ToolEvent({
           ? "结果未知"
           : execution
             ? `${status === "failed" ? "工具调用失败 · " : ""}${executionStatus(execution, !taskStatus)}`
-            : status
-              ? {
-                  succeeded: "已完成",
-                  failed: "失败",
-                  blocked: "未获准执行",
-                  cancelled: "已取消",
-                  outcome_unknown: "结果未知",
-                  running: "执行中",
-                  dispatching: "正在派发",
-                  prepared: "已准备",
-                  waiting_approval:
-                    name === "ask_question" ? "等待回答" : "等待批准",
-                }[status]
-              : "等待结果"));
+            : (toolNotice(name, status) ??
+              (status === "succeeded"
+                ? "已完成"
+                : running
+                  ? "执行中"
+                  : "等待结果"))));
   const specialized = Boolean(
     child ||
     started ||
@@ -215,6 +212,11 @@ export function ToolEvent({
     questions ||
     search ||
     (name === "web_search" && result?.data.web_result?.sources?.length),
+  );
+  const toolName =
+    builtinToolNames[name] ?? (name || (draft ? "准备工具调用" : "工具结果"));
+  const sweeping = Boolean(
+    name && !pendingQuestion && !rejected && (draft || running),
   );
   return (
     <div
@@ -227,11 +229,18 @@ export function ToolEvent({
           setVisited(true);
           setOpen(!open);
         }}
-        label={
-          builtinToolNames[name] ??
-          (name || (draft ? "准备工具调用" : "工具结果"))
+        label={toolName}
+        active={sweeping}
+        activity={
+          sweeping && !questions
+            ? {
+                id: "tool",
+                label: toolName,
+                hint: result ? [hint, label].filter(Boolean).join(" · ") : hint,
+                active: true,
+              }
+            : undefined
         }
-        active={Boolean(running) && !pendingQuestion}
         trailing={
           failed ? (
             onIssue ? (

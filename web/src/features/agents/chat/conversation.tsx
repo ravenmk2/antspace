@@ -831,6 +831,7 @@ export function Conversation({
                           />
                         )}
                       <ConversationTimeline
+                        live={state.phase === "live"}
                         onChild={setChild}
                         records={state.records}
                         submissions={submissions.visible}
@@ -1370,6 +1371,7 @@ function ChildConversation({
           )}
           <div className="mt-6">
             <ConversationTimeline
+              live={state.phase === "live"}
               sessionId={sessionId}
               records={state.records}
               attempt={visibleAttempt(state)}

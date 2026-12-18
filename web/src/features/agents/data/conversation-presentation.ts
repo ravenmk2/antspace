@@ -273,7 +273,7 @@ export function conversationPresentation(
   return result;
 }
 
-function toolPresentationKey(tool: ToolNode) {
+export function toolPresentationKey(tool: ToolNode) {
   return tool.attemptId !== undefined && tool.ordinal !== undefined
     ? `tool:${tool.attemptId}:${tool.ordinal}`
     : tool.id;

@@ -14,8 +14,9 @@ import type {
   FileRef,
 } from "@/types/agents";
 import { agentRoot } from "../data/agent-api";
-import { ChatDisclosure, ThinkingDots } from "./disclosure";
+import { ChatDisclosure } from "./disclosure";
 import { ActivityIcon } from "./activity-icon";
+import { reasoningActivity } from "./activity-line";
 
 export function MessageContent({
   blocks,
@@ -74,14 +75,13 @@ function ReasoningBlock({
       open={open}
       onToggle={() => setOpen(!open)}
       label={streaming ? "思考中" : "思考"}
+      activity={streaming ? reasoningActivity("reasoning", true) : undefined}
       active={streaming}
       icon={<ActivityIcon name="reasoning" active={streaming} />}
       detail={
-        streaming ? (
-          <ThinkingDots />
-        ) : durationMs !== undefined ? (
-          `· ${durationMs < 1000 ? "< 1 秒" : `${Math.floor(durationMs / 1000)} 秒`}`
-        ) : undefined
+        !streaming && durationMs !== undefined
+          ? `· ${durationMs < 1000 ? "< 1 秒" : `${Math.floor(durationMs / 1000)} 秒`}`
+          : undefined
       }
     >
       <div

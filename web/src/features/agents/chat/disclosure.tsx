@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from "react";
+import { ActivityLine, type Activity } from "./activity-line";
 import { DisclosureScope, useDisclosureState } from "./disclosure-state";
 import {
   DisclosureChevron,
@@ -13,7 +14,7 @@ export function ChatDisclosure({
   label,
   icon,
   detail,
-  collapsedDetail,
+  activity,
   trailing,
   children,
   active = false,
@@ -26,7 +27,7 @@ export function ChatDisclosure({
   label: string;
   icon?: ReactNode;
   detail?: ReactNode;
-  collapsedDetail?: ReactNode;
+  activity?: Activity;
   trailing?: ReactNode;
   children: ReactNode;
   active?: boolean;
@@ -38,7 +39,7 @@ export function ChatDisclosure({
   const intent = useDisclosureState();
   const open = automatic ? intent.expanded(id, defaultOpen) : defaultOpen;
   const motion = useDisclosureMotion();
-  const preview = open ? detail : (collapsedDetail ?? detail);
+  const showActivity = activity && !(automatic && open);
   return (
     <div className="agent-disclosure" data-active={active}>
       {!headingHidden && (
@@ -57,11 +58,12 @@ export function ChatDisclosure({
             }
           >
             {icon}
-            <span className={active ? "agent-activity-label" : undefined}>
-              {label}
-            </span>
-            {preview && (
-              <span className="agent-disclosure-preview">{preview}</span>
+            {activity && (
+              <ActivityLine activity={activity} hidden={!showActivity} />
+            )}
+            {!showActivity && <span>{label}</span>}
+            {!showActivity && detail && (
+              <span className="agent-disclosure-preview">{detail}</span>
             )}
             <span className="agent-disclosure-spacer" />
             {trailing && <span className="agent-disclosure-trailing-space" />}
@@ -78,20 +80,5 @@ export function ChatDisclosure({
         </DisclosureContent>
       </div>
     </div>
-  );
-}
-
-export function ThinkingDots() {
-  return (
-    <svg
-      className="agent-thinking-dots"
-      viewBox="0 0 18 18"
-      fill="currentColor"
-      aria-hidden
-    >
-      <circle cx="3" cy="9" r="1.5" />
-      <circle cx="9" cy="9" r="1.5" />
-      <circle cx="15" cy="9" r="1.5" />
-    </svg>
   );
 }

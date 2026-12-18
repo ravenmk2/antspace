@@ -4,6 +4,21 @@ export function isPapiTool(name: string) {
   return name === "papi_list" || name === "papi_desc" || name === "papi_call";
 }
 
+export function toolNotice(name: string, status: ToolNode["status"]) {
+  switch (status) {
+    case "waiting_approval":
+      return name === "ask_question" ? "等待回答" : "等待批准";
+    case "failed":
+      return "失败";
+    case "blocked":
+      return "未获准执行";
+    case "outcome_unknown":
+      return "结果未知";
+    case "cancelled":
+      return "已取消";
+  }
+}
+
 export function toolIconActive(
   name: string,
   tool: Pick<ToolNode, "call" | "result" | "status" | "rejected">,
@@ -91,7 +106,11 @@ export function toolSummary(
               args.path,
               args.file_path,
               args.destination,
-              args.command,
+              // A description can follow the command. Avoid flashing the raw
+              // command while the model is still streaming its arguments.
+              tool.draft && !tool.draft.argumentsText.trimEnd().endsWith("}")
+                ? undefined
+                : args.command,
               args.pattern,
               Array.isArray(args.queries) ? args.queries.join(" · ") : null,
               args.query,

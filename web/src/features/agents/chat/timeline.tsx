@@ -17,6 +17,7 @@ import {
 } from "../data/conversation-projection";
 import {
   ConversationPresenter,
+  toolPresentationKey,
   type PresentedNode,
   type PresentedProcess,
 } from "../data/conversation-presentation";
@@ -26,7 +27,7 @@ import { turnIssues } from "../data/turn-issues";
 import { TurnIssues } from "./turn-issues";
 import { MessageContent } from "./content";
 import { ToolEvent, builtinToolNames } from "./tool-event";
-import { toolIconActive, toolSummary } from "../data/tool-summary";
+import { toolIconActive, toolNotice, toolSummary } from "../data/tool-summary";
 import { ChatDisclosure } from "./disclosure";
 import {
   DisclosureScope,
@@ -34,6 +35,11 @@ import {
   useDisclosureState,
 } from "./disclosure-state";
 import { ActivityIcon } from "./activity-icon";
+import {
+  ActivityMotion,
+  reasoningActivity,
+  type Activity,
+} from "./activity-line";
 import { questionReplyText } from "./question-content";
 import { TurnUsage } from "./turn-usage";
 import { ArtifactCards } from "./artifact-cards";
@@ -49,11 +55,14 @@ export { runtimeReason } from "../data/runtime-reasons";
 export function ConversationTimeline(props: ConversationTimelineProps) {
   return (
     <DisclosureState key={props.sessionId}>
-      <Timeline {...props} />
+      <ActivityMotion live={props.live ?? true}>
+        <Timeline {...props} />
+      </ActivityMotion>
     </DisclosureState>
   );
 }
 type ConversationTimelineProps = {
+  live?: boolean;
   onChild?: (sessionId: string) => void;
   records: DurableRecord[];
   sessionId: string;
@@ -667,6 +676,74 @@ function WorkingTime({ startedAt }: { startedAt?: string }) {
   );
 }
 
+function useProcessActivity(node: PresentedProcess, completed: boolean) {
+  const [selected, setSelected] = useState<string>();
+  if (completed) return;
+
+  // Ignore unnamed placeholders. Keep the current parallel call until it
+  // settles, including when a later call finishes before this one.
+  const available = node.tools.filter(
+    (tool) => tool.call || tool.draft?.name || tool.question,
+  );
+  const current = selected
+    ? available.find((tool) => toolPresentationKey(tool) === selected)
+    : undefined;
+  const running = available.filter(
+    (tool) =>
+      !tool.rejected &&
+      !tool.result &&
+      (tool.draft ||
+        ["prepared", "dispatching", "running"].includes(tool.status ?? "")),
+  );
+  const pending =
+    available.find((tool) => tool.status === "waiting_approval") ??
+    (current && running.includes(current) ? current : running[0]);
+  const last =
+    !pending && available.length !== node.tools.length
+      ? [...node.entries]
+          .reverse()
+          .find(
+            (entry) =>
+              entry.kind === "assistant" ||
+              available.some((tool) => tool.id === entry.id),
+          )
+      : node.entries.at(-1);
+  if (!pending && last?.kind === "assistant") {
+    const block = last.attempt?.content.at(-1);
+    const active =
+      block?.type === "reasoning" && block.duration_ms === undefined;
+    return {
+      activity: reasoningActivity(last.id, active),
+      icon: <ActivityIcon name="reasoning" active={active} />,
+    };
+  }
+
+  const latest = available.at(-1);
+  const tool =
+    pending ??
+    (current?.attemptId === latest?.attemptId ? (current ?? latest) : latest);
+  if (!tool) return;
+  const id = toolPresentationKey(tool);
+  if (pending && selected !== id) setSelected(id);
+  const { name, hint } = toolSummary(tool);
+  const notice = toolNotice(name, tool.status);
+  const activity: Activity = {
+    id,
+    label: builtinToolNames[name] ?? name,
+    hint: notice ? [notice, hint].filter(Boolean).join(" · ") : hint,
+    active: Boolean(pending) && !notice,
+  };
+  return {
+    activity,
+    icon: (
+      <ActivityIcon
+        name={name}
+        active={toolIconActive(name, tool, activity.active)}
+      />
+    ),
+  };
+}
+
 const ProcessGroup = memo(function ProcessGroup({
   node,
   sessionId,
@@ -700,47 +777,7 @@ const ProcessGroup = memo(function ProcessGroup({
         !tool.question.answer),
   );
   const completed = historical || (closed && !pending);
-  const live =
-    !completed &&
-    (node.tools.some((tool) => tool.draft && !tool.rejected) ||
-      node.entries.some(
-        (entry) => entry.kind === "assistant" && entry.attempt,
-      ));
-  const activeTool = !historical
-    ? [...node.tools]
-        .reverse()
-        .find(
-          (tool) =>
-            !tool.rejected &&
-            !tool.result &&
-            (tool.draft ||
-              ["prepared", "dispatching", "running"].includes(
-                tool.status ?? "",
-              )),
-        )
-    : undefined;
-  const activeName = activeTool?.call?.data.tool_key ?? activeTool?.draft?.name;
-  const lastEntry = node.entries.at(-1);
-  const previewTool =
-    activeTool ??
-    (lastEntry?.kind === "tool"
-      ? node.tools.find((tool) => tool.id === lastEntry.id)
-      : undefined);
-  const summary = previewTool ? toolSummary(previewTool) : undefined;
-  const reasoning =
-    lastEntry?.kind === "assistant"
-      ? (lastEntry.attempt?.content ?? lastEntry.record?.data.content ?? [])
-          .flatMap((block) => (block.type === "reasoning" ? [block.text] : []))
-          .join(" ")
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, 160)
-      : "";
-  const preview = summary
-    ? [builtinToolNames[summary.name] ?? summary.name, summary.hint]
-        .filter(Boolean)
-        .join(" · ")
-    : reasoning;
+  const preview = useProcessActivity(node, completed);
   const content = node.entries.map((entry) => {
     if (entry.kind === "assistant")
       return (
@@ -787,23 +824,16 @@ const ProcessGroup = memo(function ProcessGroup({
         open={false}
         automatic
         label={
-          live
+          !completed
             ? "思考与工具过程"
             : node.tools.length
               ? `已使用工具 ${node.tools.length} 次`
               : "思考过程"
         }
-        active={Boolean(activeName) || live}
-        collapsedDetail={!completed && preview ? preview : undefined}
+        active={preview?.activity.active}
+        activity={preview?.activity}
         icon={
-          activeName && activeTool ? (
-            <ActivityIcon
-              name={activeName}
-              active={toolIconActive(activeName, activeTool, true)}
-            />
-          ) : (
-            <Atom aria-hidden className="agent-activity-icon" />
-          )
+          preview?.icon ?? <Atom aria-hidden className="agent-activity-icon" />
         }
       >
         <div className="agent-process-steps">

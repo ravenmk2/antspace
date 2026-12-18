@@ -19,7 +19,7 @@
   --chat-bubble-ink: #18375d;
   --chat-primary: #3a83f7;
   --chat-shimmer-base: #666;
-  --chat-shimmer-highlight: #404040;
+  --chat-shimmer-highlight: #111;
   font-family: var(--chat-font);
   color: var(--chat-ink);
   font-size: 16px;
@@ -41,7 +41,7 @@
   --chat-bubble-ink: #f1f6ff;
   --chat-primary: #2c67c5;
   --chat-shimmer-base: #999;
-  --chat-shimmer-highlight: #eee;
+  --chat-shimmer-highlight: #fff;
 }
 /* Chat owns its visual rules outside the shared component cascade. */
 @keyframes session-breathe {
@@ -1327,7 +1327,11 @@
   font-size: 16px;
   cursor: pointer;
 }
-.root :global(.agent-disclosure-trigger > span:not(.agent-disclosure-preview)) {
+.root
+  :global(
+    .agent-disclosure-trigger
+      > span:not(.agent-disclosure-preview, .agent-activity-text)
+  ) {
   flex-shrink: 0;
 }
 .root :global(.agent-disclosure-trigger:hover) {
@@ -1341,11 +1345,14 @@
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
-.root :global(.agent-disclosure-preview) {
+.root :global(.agent-disclosure-preview),
+.root :global(.agent-activity-text) {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.root :global(.agent-disclosure-preview) {
   opacity: 0.65;
 }
 .root :global(.agent-disclosure-chevron) {
@@ -1404,20 +1411,62 @@
   border-bottom: 0.5px solid var(--chat-divider);
 }
 .root :global(.agent-thinking-dots) {
-  display: block;
-  width: 18px;
-  height: 18px;
-  flex: 0 0 18px;
-  color: var(--chat-muted);
+  display: inline-flex;
+  margin-inline-start: 2px;
+  color: var(--chat-shimmer-base);
+  font-weight: 700;
 }
-.root :global(.agent-thinking-dots circle) {
-  animation: chat-dot-fade 1.5s ease-in-out infinite;
+.root :global(.agent-thinking-dots > span) {
+  width: 5px;
+  text-align: center;
 }
-.root :global(.agent-thinking-dots circle:nth-child(2)) {
-  animation-delay: 0.2s;
+@keyframes chat-thinking-bounce {
+  0%,
+  40%,
+  100% {
+    transform: translateY(0);
+  }
+  20% {
+    transform: translateY(-3px);
+  }
 }
-.root :global(.agent-thinking-dots circle:nth-child(3)) {
-  animation-delay: 0.4s;
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .root :global(.agent-thinking-dots > span) {
+    animation: chat-thinking-bounce 1.2s ease-in-out infinite;
+  }
+  .root :global(.agent-thinking-dots > span:nth-child(2)) {
+    animation-delay: 150ms;
+  }
+  .root :global(.agent-thinking-dots > span:nth-child(3)) {
+    animation-delay: 300ms;
+  }
+  @supports (background-clip: text) {
+    .root :global(.agent-activity-text[data-revealing]),
+    .root :global(.agent-activity-text[data-sweeping="true"]) {
+      background-image: linear-gradient(
+        90deg,
+        var(--chat-shimmer-base) 40%,
+        var(--chat-shimmer-highlight) 47% 48%,
+        var(--chat-shimmer-base) 55%
+      );
+      background-size: 240% 100%;
+      background-repeat: no-repeat;
+      background-clip: text;
+      color: transparent;
+    }
+    .root :global(.agent-activity-text[data-sweeping="true"]) {
+      animation: chat-activity-sweep 2.2s linear infinite;
+    }
+  }
+}
+@keyframes chat-activity-sweep {
+  0%,
+  24% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: 0% 0;
+  }
 }
 .root :global(.agent-activity-label) {
   background-size: 200% 100%;
@@ -1438,15 +1487,6 @@
   }
   to {
     background-position: -200% 0;
-  }
-}
-@keyframes chat-dot-fade {
-  0%,
-  100% {
-    opacity: 0.25;
-  }
-  50% {
-    opacity: 1;
   }
 }
 @media (max-width: 500px) {
