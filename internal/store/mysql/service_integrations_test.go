@@ -1,7 +1,10 @@
 package mysql
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ravenmk2/antspace/internal/modules/credentials"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
 	"github.com/ravenmk2/antspace/internal/modules/install"
 	"github.com/ravenmk2/antspace/internal/modules/integrations"
@@ -18,6 +22,7 @@ import (
 )
 
 func verifyServiceIntegrations(t *testing.T, db *Store, installer *install.Service, admin, member, other *apiClient, adminID, memberID string) {
+	t.Run("secret_file", func(t *testing.T) { verifySecretFile(t, db, installer, admin) })
 	t.Run("connection_scopes", func(t *testing.T) { verifyConnectionScopes(t, admin, member, other, memberID) })
 	t.Run("message_management", func(t *testing.T) { verifyMessageManagement(t, db, installer, admin, member) })
 	t.Run("project_repositories", func(t *testing.T) { verifyProjectRepositories(t, db, admin, member, other, adminID, memberID) })
@@ -324,4 +329,43 @@ func verifyServiceIntegrations(t *testing.T, db *Store, installer *install.Servi
 		t.Fatal(err)
 	}
 	expectCode(t, admin.call(t, "GET", base+"/"+broken, nil, 500, nil), "DATA_INTEGRITY_ERROR")
+}
+
+func verifySecretFile(t *testing.T, db *Store, installer *install.Service, client *apiClient) {
+	const base = "/me/credentials"
+	data := bytes.Repeat([]byte{0, 0xff, 10, 13}, credentials.MaxFileSize/4)
+	material := credentials.Material{FileName: "配置.bin", File: data}
+	entry := testData(client.call(t, "POST", base, map[string]any{"kind": "secret_file", "name": "file test", "material": material}, 201, nil))
+	path := base + "/" + entry["id"].(string)
+	check := func(m credentials.Material) {
+		t.Helper()
+		got := testData(client.call(t, "GET", path, nil, 200, nil))
+		list := testData(client.call(t, "GET", base, nil, 200, nil))
+		encoded := base64.StdEncoding.EncodeToString(m.File)
+		if fmt.Sprint(got["file_size"]) != strconv.Itoa(len(m.File)) || got["file_name"] != m.FileName || strings.Contains(fmt.Sprint(entry, got, list), encoded) {
+			t.Fatal("invalid file metadata or exposed material")
+		}
+		var sealed string
+		if err := db.db.Get(&sealed, "SELECT ciphertext FROM credential WHERE id=?", entry["id"]); err != nil || strings.Contains(sealed, encoded) {
+			t.Fatal("invalid ciphertext", err)
+		}
+		raw, err := installer.CredentialSecret("credential/"+entry["id"].(string)+"/secret_file/v1", sealed, false)
+		var opened credentials.Material
+		if err != nil || json.Unmarshal([]byte(raw), &opened) != nil || !bytes.Equal(opened.File, m.File) {
+			t.Fatal("file changed during encryption", err)
+		}
+	}
+	tag := func() map[string]string {
+		client.call(t, "GET", path, nil, 200, nil)
+		return map[string]string{"If-Match": client.last.Header().Get("ETag")}
+	}
+	check(material)
+	original := tag()
+	client.call(t, "PATCH", path, map[string]any{"material": credentials.Material{FileName: "big", File: append(data, 1)}}, 422, original)
+	client.call(t, "PATCH", path, map[string]string{"description": "metadata only"}, 200, original)
+	check(material)
+	next := credentials.Material{FileName: "config", File: []byte("apiVersion: v1\nkind: Config\n")}
+	entry = testData(client.call(t, "PATCH", path, map[string]any{"material": next}, 200, tag()))
+	check(next)
+	client.call(t, "DELETE", path, nil, 204, tag())
 }

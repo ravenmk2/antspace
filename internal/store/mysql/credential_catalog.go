@@ -8,7 +8,7 @@ import (
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
 )
 
-const entryColumns = "id,scope_kind,scope_id,code,name,description,kind,identifier,enabled,expires_at,row_version,material_version,created_by_user_id"
+const entryColumns = "id,scope_kind,scope_id,code,name,description,kind,identifier,file_name,file_size,enabled,expires_at,row_version,material_version,created_by_user_id"
 
 func (t *identityTx) Entries(scope c.Scope) ([]c.Entry, error) {
 	rows := []c.Entry{}
@@ -32,7 +32,7 @@ func (t *identityTx) Entry(id uint64) (*c.Entry, error) {
 	return &e, err
 }
 func (t *identityTx) InsertEntry(e *c.Entry) error {
-	res, err := t.tx.NamedExecContext(t.ctx, "INSERT INTO credential(scope_kind,scope_id,code,name,description,kind,identifier,ciphertext,enabled,expires_at,created_by_user_id,created_at,updated_at) VALUES(:scope_kind,:scope_id,:code,:name,:description,:kind,:identifier,'',:enabled,:expires_at,:created_by_user_id,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))", e)
+	res, err := t.tx.NamedExecContext(t.ctx, "INSERT INTO credential(scope_kind,scope_id,code,name,description,kind,identifier,file_name,file_size,ciphertext,enabled,expires_at,created_by_user_id,created_at,updated_at) VALUES(:scope_kind,:scope_id,:code,:name,:description,:kind,:identifier,:file_name,:file_size,'',:enabled,:expires_at,:created_by_user_id,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))", e)
 	if err != nil {
 		return err
 	}
@@ -41,7 +41,7 @@ func (t *identityTx) InsertEntry(e *c.Entry) error {
 	return err
 }
 func (t *identityTx) UpdateEntry(e *c.Entry) error {
-	_, err := t.tx.NamedExecContext(t.ctx, "UPDATE credential SET name=:name,description=:description,identifier=:identifier,enabled=:enabled,expires_at=:expires_at,row_version=:row_version,material_version=:material_version,updated_at=UTC_TIMESTAMP(3) WHERE id=:id", e)
+	_, err := t.tx.NamedExecContext(t.ctx, "UPDATE credential SET name=:name,description=:description,identifier=:identifier,file_name=:file_name,file_size=:file_size,enabled=:enabled,expires_at=:expires_at,row_version=:row_version,material_version=:material_version,updated_at=UTC_TIMESTAMP(3) WHERE id=:id", e)
 	return err
 }
 func (t *identityTx) MaterialCiphertext(id uint64) (string, error) {

@@ -3,12 +3,14 @@ package agents
 import (
 	"context"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ravenmk2/antspace/internal/agentcore"
 	"github.com/ravenmk2/antspace/internal/modules/credentials"
@@ -70,6 +72,8 @@ func validCredentialField(kind, field string) bool {
 		return kind == credentials.Secret || kind == credentials.Password || kind == credentials.AccessKey || kind == credentials.SSHKey
 	case "passphrase", "key_file":
 		return kind == credentials.SSHKey
+	case "file_path":
+		return kind == credentials.SecretFile
 	}
 	return false
 }
@@ -151,7 +155,7 @@ func authorizeCredentialCommand(tx identity.Tx, x agentcore.ExecutionContext, ra
 }
 
 //go:embed credential_command.py
-var keyLauncher string
+var fileLauncher string
 
 func credentialSpec(spec *sandboxcore.ExecSpec, w CommandRequest, deadline time.Time) error {
 	spec.Background = false
@@ -162,14 +166,17 @@ func credentialSpec(spec *sandboxcore.ExecSpec, w CommandRequest, deadline time.
 	var names []string
 	for _, item := range w.Credentials {
 		for name, field := range item.Env {
-			if field == "key_file" {
+			switch field {
+			case "key_file":
 				names = append(names, name)
+			case "file_path":
+				names = append(names, "base64:"+name)
 			}
 		}
 	}
 	if len(names) > 0 {
 		slices.Sort(names)
-		spec.Argv = append([]string{"/usr/bin/env", "python3", "-I", "-S", "-c", keyLauncher, w.Command}, names...)
+		spec.Argv = append([]string{"/usr/bin/env", "python3", "-I", "-S", "-c", fileLauncher, w.Command}, names...)
 		spec.Command = ""
 	}
 	return nil
@@ -220,6 +227,13 @@ func (s *CloudService) credentialEnv(tx identity.Tx, x agentcore.ExecutionContex
 				env[name] = material.Value
 			case "passphrase":
 				env[name] = material.Passphrase
+			case "file_path":
+				if material.Validate(entry.Kind, entry.Identifier) != nil ||
+					entry.FileSize == nil || *entry.FileSize != len(material.File) ||
+					entry.FileName == nil || *entry.FileName != material.FileName {
+					return nil, integrity()
+				}
+				env[name] = base64.StdEncoding.EncodeToString(material.File)
 			case "key_file":
 				if unlocked == "" {
 					unlocked, err = unlockedIdentity(material)
@@ -255,15 +269,32 @@ func (c *commandCapture) collect(_ context.Context, frame sandboxcore.Output) er
 	return nil
 }
 
-func (c *commandCapture) filtered(meta *SandboxExecutionMetadata, env map[string]string) {
+func (c *commandCapture) filtered(meta *SandboxExecutionMetadata, env map[string]string, items []CommandCredential) {
 	if meta.State != "completed" || meta.Truncated {
 		return
 	}
 	var secrets []string
-	for _, v := range env {
+	addLines := func(v string) {
 		for _, line := range strings.Split(v, "\n") {
 			if line = strings.TrimSuffix(line, "\r"); line != "" {
 				secrets = append(secrets, line)
+			}
+		}
+	}
+	for _, item := range items {
+		for name, field := range item.Env {
+			addLines(env[name])
+			if field == "file_path" {
+				data, err := base64.StdEncoding.DecodeString(env[name])
+				if err != nil {
+					return
+				}
+				// JSON streams replace undecodable bytes when a binary file is printed.
+				if !utf8.Valid(data) {
+					addLines(string([]rune(string(data))))
+				} else {
+					addLines(string(data))
+				}
 			}
 		}
 	}

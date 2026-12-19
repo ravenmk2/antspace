@@ -21,6 +21,16 @@ func (s *Store) integrationsSchemaReady(ctx context.Context) error {
 	if count != 13 {
 		return fmt.Errorf("%w: scoped connection columns", install.ErrIncompleteSchema)
 	}
+	if err := s.db.GetContext(ctx, &count, `SELECT COUNT(*) FROM information_schema.COLUMNS
+		WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='credential' AND IS_NULLABLE='YES' AND (
+			(COLUMN_NAME='file_name' AND COLUMN_TYPE='varchar(255)') OR
+			(COLUMN_NAME='file_size' AND COLUMN_TYPE='int unsigned')
+		)`); err != nil {
+		return err
+	}
+	if count != 2 {
+		return fmt.Errorf("%w: credential file metadata", install.ErrIncompleteSchema)
+	}
 	if err := s.db.GetContext(ctx, &count, `SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='service_connection' AND COLUMN_NAME IN ('fallback_credential_id','fallback_version')`); err != nil {
 		return err
 	}

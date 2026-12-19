@@ -9,6 +9,8 @@ CREATE TABLE `credential` (
     description VARCHAR(1000) NOT NULL DEFAULT '',
     kind VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     identifier VARCHAR(255) NOT NULL DEFAULT '',
+    file_name VARCHAR(255) NULL,
+    file_size INT UNSIGNED NULL,
     ciphertext MEDIUMBLOB NOT NULL,
     enabled BOOLEAN NOT NULL DEFAULT TRUE,
     expires_at DATETIME(3) NULL,

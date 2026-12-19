@@ -99,6 +99,10 @@ func (s *Service) Catalog(ctx context.Context, raw string, scope CredentialOwner
 			if err := edit.Material.Validate(entry.Kind, entry.Identifier); err != nil {
 				return err
 			}
+			if entry.Kind == credentials.SecretFile {
+				entry.FileName = &edit.Material.FileName
+				entry.FileSize = new(len(edit.Material.File))
+			}
 		}
 		action := "updated"
 		if op == "create" {

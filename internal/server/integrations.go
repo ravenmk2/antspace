@@ -29,8 +29,16 @@ func integrationInput(c *gin.Context, input any) (any, bool) {
 		}
 		return nil, true
 	}
-	if !httpx.Decode(c, input) {
-		return nil, false
+	switch input.(type) {
+	case *i.CatalogCreate, *i.CatalogEdit:
+		// Allow the base64 representation of a 64 KiB file plus metadata.
+		if !httpx.DecodeStrict(c, input, 128<<10) {
+			return nil, false
+		}
+	default:
+		if !httpx.Decode(c, input) {
+			return nil, false
+		}
 	}
 	return reflect.ValueOf(input).Elem().Interface(), true
 }

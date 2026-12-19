@@ -1,13 +1,16 @@
 package agents
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -84,9 +87,77 @@ func TestCommandCredentialValidation(t *testing.T) {
 		}
 	}
 	for _, kind := range []string{credentials.Password, credentials.AccessKey, credentials.Secret, credentials.SSHKey} {
+		if validCredentialField(kind, "file_path") {
+			t.Error("non-file credential accepted as file", kind)
+		}
 		if !validCredentialField(kind, "value") || validCredentialField(kind, "identifier") != (kind != credentials.Secret) || validCredentialField(kind, "passphrase") != (kind == credentials.SSHKey) || validCredentialField(kind, "key_file") != (kind == credentials.SSHKey) || validCredentialField(kind, "unknown") {
 			t.Error("invalid field support", kind)
 		}
+	}
+}
+
+func TestCommandSecretFile(t *testing.T) {
+	data := []byte("private-content\r\n\x00\xff")
+	name := "凭据.bin"
+	r := &commandReaderFixture{
+		entry:    credentials.Entry{ID: 42, ScopeKind: credentials.User, ScopeID: 12, Code: "test", Kind: credentials.SecretFile, FileName: &name, FileSize: new(len(data)), Enabled: true, Version: 1, MaterialVersion: 1},
+		material: credentials.Material{FileName: name, File: data},
+	}
+	x := agentcore.ExecutionContext{Principal: agentcore.PrincipalRef{Kind: "user", ID: 12}, Binding: &agentcore.BindingRef{ComputerID: 2, InstanceID: 3, CWD: "/data"}}
+	x.Authorization.AccountID = 12
+	w := CommandRequest{Description: "inspect file", Command: `test "$(stat -Lc %a "$CONFIG")" = 600 && base64 "$CONFIG" && printf %s "$CONFIG"`, Credentials: []CommandCredential{{Code: "test", Env: map[string]string{"CONFIG": "file_path"}}}}
+	for _, field := range []string{"identifier", "value", "passphrase", "key_file"} {
+		if validCredentialField(credentials.SecretFile, field) {
+			t.Fatal("file exposed via", field)
+		}
+	}
+	raw, _ := json.Marshal(w)
+	grant, err := authorizeCredentialCommand(r, x, string(raw))
+	if err != nil || r.reads != 0 {
+		t.Fatal("file authorization", err)
+	}
+	snapshot, _ := json.Marshal(map[string]json.RawMessage{"resource": grant})
+	call := &ToolCallRow{AuthorizationSnapshot: snapshot}
+	s := CloudService{CredentialCipher: func(_, value string, _ bool) (string, error) { return value, nil }}
+	env, err := s.credentialEnv(r, x, call, w)
+	encoded := base64.StdEncoding.EncodeToString(data)
+	if err != nil || len(env) != 1 || env["CONFIG"] != encoded {
+		t.Fatal("file injection", err)
+	}
+	spec := sandboxcore.ExecSpec{Command: w.Command, Env: env}
+	if err = credentialSpec(&spec, w, time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	wire, _ := json.Marshal(spec)
+	if !slices.Contains(spec.Argv, "base64:CONFIG") || bytes.Contains(wire, []byte(encoded)) || bytes.Contains(snapshot, []byte(encoded)) {
+		t.Fatal("invalid file launch specification")
+	}
+	var capture commandCapture
+	capture.stdout.WriteString("private-content\n" + encoded + "\n\x00\uFFFD")
+	meta := SandboxExecutionMetadata{State: "completed"}
+	capture.filtered(&meta, env, w.Credentials)
+	if meta.Stdout != "[REDACTED]\n[REDACTED]\n[REDACTED]" {
+		t.Fatal("file content exposed")
+	}
+	r.entry.MaterialVersion++
+	if _, err = s.credentialEnv(r, x, call, w); err == nil || r.reads != 1 {
+		t.Fatal("read rotated file")
+	}
+	if runtime.GOOS != "linux" {
+		return
+	}
+	if _, err = exec.LookPath("python3"); err != nil {
+		t.Skip("missing python3")
+	}
+	cmd := exec.CommandContext(t.Context(), spec.Argv[0], spec.Argv[1:]...)
+	cmd.Env = append(os.Environ(), "CONFIG="+encoded)
+	output, err := cmd.Output()
+	got, path, ok := strings.Cut(string(output), "\n")
+	if err != nil || !ok || got != encoded || !strings.HasPrefix(path, "/proc/") {
+		t.Fatal("file launch failed", err)
+	}
+	if _, err = os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("file survived command")
 	}
 }
 
@@ -98,14 +169,15 @@ func TestCredentialCaptureFiltersBeforeProjection(t *testing.T) {
 		}
 	}
 	env := map[string]string{"TOKEN": "my-secret", "KEY": "header\nprivate-line\n"}
+	items := []CommandCredential{{Env: map[string]string{"TOKEN": "value", "KEY": "key_file"}}}
 	for _, meta := range []SandboxExecutionMetadata{{State: "outcome_unknown"}, {State: "completed", Truncated: true}} {
-		c.filtered(&meta, env)
+		c.filtered(&meta, env, items)
 		if meta.Stdout != "" || meta.Stderr != "" {
 			t.Error("partial output exposed")
 		}
 	}
 	meta := SandboxExecutionMetadata{State: "completed"}
-	c.filtered(&meta, env)
+	c.filtered(&meta, env, items)
 	if meta.Stdout != "test-[REDACTED]" || meta.Stderr != "[REDACTED]" {
 		t.Error("unfiltered output")
 	}

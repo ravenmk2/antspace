@@ -176,6 +176,15 @@ func TestInitialMigration(t *testing.T) {
 		t.Fatal("expected baseline tables and goose history", tables, err)
 	}
 	t.Run("state store", func(t *testing.T) { stateStoreIntegration(t, ctx, s) })
+	if _, err = s.db.ExecContext(ctx, "ALTER TABLE credential RENAME COLUMN file_size TO old_file_size"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SchemaReady(ctx); !errors.Is(err, install.ErrIncompleteSchema) {
+		t.Fatal("missing credential file metadata was accepted", err)
+	}
+	if _, err = s.db.ExecContext(ctx, "ALTER TABLE credential RENAME COLUMN old_file_size TO file_size"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = s.db.ExecContext(ctx, "ALTER TABLE service_connection_grant DROP INDEX idx_service_connection_grant_subject"); err != nil {
 		t.Fatal(err)
 	}

@@ -355,7 +355,7 @@ func (s *CloudService) executeCommand(ctx context.Context, ref agentcore.Executi
 			_ = s.reconcileCommand(cleanup, claim.Row, true)
 		}
 		if w.Output == "redacted" {
-			capture.filtered(&out.Execution, env)
+			capture.filtered(&out.Execution, env, w.Credentials)
 		}
 		return out, e
 	}

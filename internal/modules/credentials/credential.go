@@ -8,20 +8,23 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/ravenmk2/antspace/internal/platform/httpx"
 	"golang.org/x/crypto/ssh"
 )
 
 const (
-	Platform  = "platform"
-	Project   = "project"
-	User      = "user"
-	Team      = "team"
-	Password  = "username_password"
-	Secret    = "secret"
-	SSHKey    = "ssh_private_key"
-	AccessKey = "access_key_pair"
+	Platform    = "platform"
+	Project     = "project"
+	User        = "user"
+	Team        = "team"
+	Password    = "username_password"
+	Secret      = "secret"
+	SecretFile  = "secret_file"
+	MaxFileSize = 64 << 10
+	SSHKey      = "ssh_private_key"
+	AccessKey   = "access_key_pair"
 )
 
 type Scope struct {
@@ -38,6 +41,8 @@ type Entry struct {
 	Description     string     `db:"description" json:"description"`
 	Kind            string     `db:"kind" json:"kind"`
 	Identifier      string     `db:"identifier" json:"identifier"`
+	FileName        *string    `db:"file_name" json:"file_name,omitempty"`
+	FileSize        *int       `db:"file_size" json:"file_size,omitempty"`
 	Enabled         bool       `db:"enabled" json:"enabled"`
 	ExpiresAt       *time.Time `db:"expires_at" json:"expires_at"`
 	Version         uint64     `db:"row_version" json:"-"`
@@ -46,7 +51,9 @@ type Entry struct {
 	EditVersion     string     `db:"-" json:"version"`
 }
 type Material struct {
-	Value      string `json:"value"`
+	Value      string `json:"value,omitempty"`
+	FileName   string `json:"file_name,omitempty"`
+	File       []byte `json:"file,omitempty"`
 	Passphrase string `json:"passphrase,omitempty"`
 }
 type Cipher func(string, string, bool) (string, error)
@@ -72,6 +79,23 @@ func (e *Entry) Compatible(service string) bool {
 	return false
 }
 func (m Material) Validate(kind, identifier string) error {
+	if kind == SecretFile {
+		if identifier != "" || m.Value != "" || m.Passphrase != "" {
+			return httpx.Invalid("material", "invalid_format")
+		}
+		name := m.FileName
+		if strings.TrimSpace(name) == "" || name == "." || name == ".." || utf8.RuneCountInString(name) > 255 ||
+			strings.ContainsAny(name, `/\`) || strings.ContainsFunc(name, unicode.IsControl) {
+			return httpx.Invalid("material.file_name", "invalid_format")
+		}
+		if len(m.File) == 0 || len(m.File) > MaxFileSize {
+			return httpx.Invalid("material.file", "invalid_size")
+		}
+		return nil
+	}
+	if m.File != nil || m.FileName != "" {
+		return httpx.Invalid("material.file", "not_allowed")
+	}
 	if m.Value == "" || strings.ContainsRune(m.Value, 0) {
 		return httpx.Invalid("material.value", "invalid_format")
 	}

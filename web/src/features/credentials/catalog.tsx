@@ -21,7 +21,8 @@ import { useAuth } from "@/app/auth";
 import { useApiQuery } from "@/hooks/use-api";
 import { useSubmission } from "@/hooks/use-form";
 import { useQueryClient } from "@tanstack/react-query";
-import { formatDate } from "@/lib/utils";
+import { formatBytes, formatDate } from "@/lib/utils";
+import { SecretFileField, fileMaterial, fileError } from "./secret-file";
 import type {
   Credential,
   CredentialKind,
@@ -30,6 +31,7 @@ import type {
 const labels: Record<CredentialKind, string> = {
   username_password: "用户名和密码",
   secret: "Secret",
+  secret_file: "文件凭据",
   ssh_private_key: "SSH 用户和私钥",
   access_key_pair: "AccessKey 密钥对",
 };
@@ -96,7 +98,7 @@ function Catalog({
   const items = (query.data?.data.items ?? []).filter(
     (c) =>
       (!kind || kind === c.kind) &&
-      [c.code, c.name, c.identifier].some((s) =>
+      [c.code, c.name, c.identifier, c.file_name ?? ""].some((s) =>
         s.toLowerCase().includes(search.trim().toLowerCase()),
       ),
   );
@@ -112,7 +114,11 @@ function Catalog({
     <div className="page grid content-start gap-5">
       <PageHeader
         title={scope + "凭据"}
-        description="集中维护登录身份和认证材料，在服务连接或远程主机中选择使用。"
+        description={
+          scope === "个人" || scope === "机器人账号"
+            ? "管理登录身份和认证材料。获授权的助手可按编码使用运行账号的凭据。"
+            : "集中维护登录身份和认证材料，在服务连接或远程主机中选择使用。"
+        }
         actions={
           <Button
             disabled={readonly || !query.data}
@@ -128,7 +134,7 @@ function Catalog({
           <StandaloneInput
             aria-label="搜索凭据"
             className="max-w-sm"
-            placeholder="搜索名称、编码或身份"
+            placeholder="搜索名称、编码、身份或文件名"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -170,7 +176,7 @@ function Catalog({
             headers={[
               "名称 / 编码",
               "类型",
-              "身份",
+              "身份 / 文件",
               "状态",
               "到期时间",
               "操作",
@@ -193,7 +199,18 @@ function Catalog({
                     </div>
                   </td>
                   <td>{labels[c.kind]}</td>
-                  <td>{c.identifier || "—"}</td>
+                  <td>
+                    {c.file_name && c.file_size != null ? (
+                      <div className="max-w-56 break-all whitespace-normal">
+                        {c.file_name}
+                        <div className="text-xs text-muted">
+                          {formatBytes(c.file_size)}
+                        </div>
+                      </div>
+                    ) : (
+                      c.identifier || "—"
+                    )}
+                  </td>
                   <td>
                     <StatusBadge
                       tone={
@@ -298,6 +315,9 @@ function CredentialEditor({
   const [description, setDescription] = useState(entry?.description ?? "");
   const [identifier, setIdentifier] = useState(entry?.identifier ?? "");
   const [value, setValue] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const needsFile = kind === "secret_file" && mode !== "edit";
+  const invalidFile = needsFile && (!file || !!fileError(file));
   const [passphrase, setPassphrase] = useState("");
   const [enabled, setEnabled] = useState(entry?.enabled ?? true);
   const [expiry, setExpiry] = useState(entry?.expires_at ?? "");
@@ -331,7 +351,7 @@ function CredentialEditor({
           type="submit"
           form="credential-form"
           pending={mutation.pending}
-          disabled={mutation.uncertain}
+          disabled={mutation.uncertain || invalidFile}
         >
           {" "}
           {mode === "rotate" ? "保存新材料" : "保存凭据"}
@@ -344,7 +364,7 @@ function CredentialEditor({
         onChange={() => setDirty(true)}
         onSubmit={(e) => {
           e.preventDefault();
-          if (mutation.pending || mutation.uncertain) return;
+          if (mutation.pending || mutation.uncertain || invalidFile) return;
           void mutation.run(async () => {
             const metadata = {
               name: name.trim(),
@@ -352,13 +372,16 @@ function CredentialEditor({
               enabled,
               expires_at: expiry || null,
             };
-            const auth = {
-              identifier: kind === "secret" ? "" : identifier,
-              material: {
-                value,
-                ...(kind === "ssh_private_key" ? { passphrase } : {}),
-              },
-            };
+            const auth =
+              needsFile && file
+                ? { material: await fileMaterial(file) }
+                : {
+                    identifier: kind === "secret" ? "" : identifier,
+                    material: {
+                      value,
+                      ...(kind === "ssh_private_key" ? { passphrase } : {}),
+                    },
+                  };
             await request(entry ? base + "/" + entry.id : base, {
               method: entry ? "PATCH" : "POST",
               etag: entry ? '"' + entry.version + '"' : undefined,
@@ -432,6 +455,7 @@ function CredentialEditor({
                   setKind(k as CredentialKind);
                   setIdentifier("");
                   setValue("");
+                  setFile(null);
                   setPassphrase("");
                   setDirty(true);
                 }}
@@ -443,7 +467,7 @@ function CredentialEditor({
                 ))}
               </Select>
             </Field>
-            {kind !== "secret" && (
+            {kind !== "secret" && !needsFile && (
               <Field
                 label={kind === "access_key_pair" ? "AccessKey ID" : "用户名"}
                 required
@@ -456,26 +480,34 @@ function CredentialEditor({
                 />
               </Field>
             )}
-            <Field label={secretLabel} required>
-              {kind === "ssh_private_key" ? (
-                <Textarea
-                  required
-                  rows={7}
-                  spellCheck={false}
-                  className="font-mono"
-                  value={value}
-                  onChange={(e) => setValue(e.target.value)}
-                />
-              ) : (
-                <Input
-                  type="password"
-                  required
-                  autoComplete="new-password"
-                  value={value}
-                  onChange={(e) => setValue(e.target.value)}
-                />
-              )}
-            </Field>
+            {needsFile ? (
+              <SecretFileField
+                initialName={entry?.file_name}
+                file={file}
+                onChange={setFile}
+              />
+            ) : (
+              <Field label={secretLabel} required>
+                {kind === "ssh_private_key" ? (
+                  <Textarea
+                    required
+                    rows={7}
+                    spellCheck={false}
+                    className="font-mono"
+                    value={value}
+                    onChange={(e) => setValue(e.target.value)}
+                  />
+                ) : (
+                  <Input
+                    type="password"
+                    required
+                    autoComplete="new-password"
+                    value={value}
+                    onChange={(e) => setValue(e.target.value)}
+                  />
+                )}
+              </Field>
+            )}
             {kind === "ssh_private_key" && (
               <Field label="私钥口令（可选）">
                 <Input

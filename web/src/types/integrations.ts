@@ -39,13 +39,19 @@ export interface Authentication {
   secret: Record<string, string>;
 }
 export type CredentialKind =
-  "username_password" | "secret" | "ssh_private_key" | "access_key_pair";
+  | "username_password"
+  | "secret"
+  | "secret_file"
+  | "ssh_private_key"
+  | "access_key_pair";
 export interface Credential {
   id: string;
   code: string;
   name: string;
   description: string;
   kind: CredentialKind;
+  file_name?: string;
+  file_size?: number;
   identifier: string;
   enabled: boolean;
   expires_at: string | null;
