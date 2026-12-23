@@ -100,14 +100,15 @@ func verifyRoute(ctx context.Context, tx identity.Tx, q *sqlx.Tx, b bot, i incom
 	if err != nil {
 		return err
 	}
-	if kind == "" {
+	if kind == "" || !validSessionMode(settings.SessionMode, kind) {
 		return revoked()
 	}
 	var gen, bindingID uint64
-	if err = q.QueryRowxContext(ctx, "SELECT session_generation,staff_binding_id FROM dingtalk_app_session WHERE id=? AND app_id=? FOR UPDATE", i.Mapping, b.ID).Scan(&gen, &bindingID); err != nil {
+	var sender string
+	if err = q.QueryRowxContext(ctx, "SELECT session_generation,staff_binding_id,sender_staff_id FROM dingtalk_app_session WHERE id=? AND app_id=? FOR UPDATE", i.Mapping, b.ID).Scan(&gen, &bindingID, &sender); err != nil {
 		return err
 	}
-	if gen != i.Generation || (kind == "chat_user") != (bindingID != 0) {
+	if gen != i.Generation || sender != settings.routeSender(i.Sender) || (kind == "chat_user") != (bindingID != 0) {
 		return revoked()
 	}
 	if bindingID != 0 {
@@ -131,20 +132,29 @@ func verifyRoute(ctx context.Context, tx identity.Tx, q *sqlx.Tx, b bot, i incom
 func revoked() error { return httpx.E(409, "CHANNEL_REVOKED", "应用或会话授权已变更") }
 
 type conversationConfig struct {
-	ReplyMode string
-	Agent     uint64
-	Enabled   bool
-	Mode      string
-	Timeout   *uint32
-	Version   uint64
+	SessionMode string
+	ReplyMode   string
+	Agent       uint64
+	Enabled     bool
+	Mode        string
+	Timeout     *uint32
+	Version     uint64
+}
+
+func (cfg conversationConfig) routeSender(sender string) string {
+	if cfg.SessionMode == sessionShared {
+		// Incoming staff IDs are nonempty. Only the route uses this shared key.
+		return ""
+	}
+	return sender
 }
 
 func conversationSettings(ctx context.Context, q *sqlx.Tx, b bot, chat, conversation string) (conversationConfig, error) {
 	if chat == "direct" {
-		return conversationConfig{Agent: b.Agent, Enabled: b.Agent != 0, Mode: b.Mode, ReplyMode: b.ReplyMode, Timeout: b.Timeout, Version: b.DirectVersion}, nil
+		return conversationConfig{Agent: b.Agent, Enabled: b.Agent != 0, SessionMode: sessionPerUser, Mode: b.Mode, ReplyMode: b.ReplyMode, Timeout: b.Timeout, Version: b.DirectVersion}, nil
 	}
 	var cfg conversationConfig
-	err := q.QueryRowxContext(ctx, `SELECT COALESCE(agent_id,0),enabled,image_input_mode,reply_mode,followup_timeout_minutes,route_version FROM dingtalk_app_group WHERE app_id=? AND conversation_id=?`, b.ID, conversation).Scan(&cfg.Agent, &cfg.Enabled, &cfg.Mode, &cfg.ReplyMode, &cfg.Timeout, &cfg.Version)
+	err := q.QueryRowxContext(ctx, `SELECT COALESCE(agent_id,0),enabled,session_mode,image_input_mode,reply_mode,followup_timeout_minutes,route_version FROM dingtalk_app_group WHERE app_id=? AND conversation_id=?`, b.ID, conversation).Scan(&cfg.Agent, &cfg.Enabled, &cfg.SessionMode, &cfg.Mode, &cfg.ReplyMode, &cfg.Timeout, &cfg.Version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return conversationConfig{Mode: "workspace_upload", ReplyMode: "final_only"}, nil
 	}
@@ -246,7 +256,7 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 			if err != nil {
 				return err
 			}
-			if kind == "" {
+			if kind == "" || !validSessionMode(cfg.SessionMode, kind) {
 				action = action.denied("当前助手不可用。", "The assistant is unavailable.")
 				break
 			}
@@ -352,7 +362,7 @@ func (s *Service) receive(ctx context.Context, held bot, m message) error {
 }
 func findRoute(ctx context.Context, q *sqlx.Tx, b bot, chat string, m message, cfg conversationConfig, bindingID uint64) (route, error) {
 	var r route
-	args := []any{b.ID, b.Binding, chat, m.ConversationID, m.SenderStaffID, cfg.Version, bindingID}
+	args := []any{b.ID, b.Binding, chat, m.ConversationID, cfg.routeSender(m.SenderStaffID), cfg.Version, bindingID}
 	e := q.GetContext(ctx, &r, "SELECT id,session_generation,agent_session_id,idle_since_at FROM dingtalk_app_session WHERE app_id=? AND binding_version=? AND chat_type=? AND conversation_id=? AND sender_staff_id=? AND route_version=? AND staff_binding_id=? FOR UPDATE", args...)
 	return r, e
 }
@@ -362,7 +372,7 @@ func expiredRoute(r route, cfg conversationConfig) bool {
 func currentRoute(ctx context.Context, q *sqlx.Tx, b bot, chat string, m message, cfg conversationConfig, bindingID uint64, reset bool) (route, error) {
 	r, e := findRoute(ctx, q, b, chat, m, cfg, bindingID)
 	if errors.Is(e, sql.ErrNoRows) {
-		args := []any{b.ID, b.Binding, chat, m.ConversationID, m.SenderStaffID, cfg.Version, bindingID}
+		args := []any{b.ID, b.Binding, chat, m.ConversationID, cfg.routeSender(m.SenderStaffID), cfg.Version, bindingID}
 		res, e := q.ExecContext(ctx, "INSERT INTO dingtalk_app_session(app_id,binding_version,chat_type,conversation_id,sender_staff_id,route_version,staff_binding_id) VALUES(?,?,?,?,?,?,?)", args...)
 		if e != nil {
 			return r, e

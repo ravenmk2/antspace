@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   useLocation,
   useNavigate,
@@ -59,6 +59,7 @@ interface Group extends AssistantSettings {
   id: string;
   name: string;
   conversation_id: string;
+  session_mode: "per_user" | "shared";
   enabled: boolean;
   version: string;
 }
@@ -509,8 +510,10 @@ function SettingsFields({
   value,
   agents,
   change,
+  children,
   requireAgent = false,
 }: {
+  children?: ReactNode;
   requireAgent?: boolean;
   value: AssistantSettings;
   agents: View["agents"];
@@ -545,6 +548,7 @@ function SettingsFields({
           ))}
         </Select>
       </Field>
+      {children}
       <div className="grid gap-4 @min-[22rem]:grid-cols-2">
         <Field label="助手回复方式">
           <Select
@@ -602,7 +606,14 @@ function Groups({
           <SimpleTable
             actions
             label="群聊配置"
-            headers={["群聊", "服务型助手", "回复方式", "状态", "操作"]}
+            headers={[
+              "群聊",
+              "服务型助手",
+              "会话模式",
+              "回复方式",
+              "状态",
+              "操作",
+            ]}
           >
             {view.groups.map((group) => (
               <tr key={group.id}>
@@ -618,6 +629,9 @@ function Groups({
                   </div>
                 </td>
                 <td>{agentName(view.agents, group.agent_id)}</td>
+                <td>
+                  {group.session_mode === "shared" ? "群内共享" : "按用户隔离"}
+                </td>
                 <td>
                   {group.reply_mode === "per_step"
                     ? "按步骤回复"
@@ -674,10 +688,14 @@ function GroupEditor({
   const dirty = hasChanges(draft, group);
   useUnsaved(dirty, submission.pending);
   const missingAgent = draft.enabled && !draft.agent_id;
+  const canShare = (id: string | null) =>
+    agents.some((a) => a.id === id && a.executor_kind === "robot");
+  const shared = draft.session_mode === "shared";
+  const allowShared = canShare(draft.agent_id);
   async function save() {
     await request(path + "/groups/" + group.id, {
       method: "PUT",
-      body: settingsBody(draft),
+      body: { ...settingsBody(draft), session_mode: draft.session_mode },
     });
     await refresh();
     notify("群聊配置已保存");
@@ -728,8 +746,43 @@ function GroupEditor({
             value={draft}
             agents={agents}
             requireAgent={draft.enabled}
-            change={(patch) => setDraft({ ...draft, ...patch })}
-          />
+            change={(patch) => {
+              const next = { ...draft, ...patch };
+              if (patch.agent_id !== undefined && !canShare(next.agent_id))
+                next.session_mode = "per_user";
+              setDraft(next);
+            }}
+          >
+            <Field
+              label="会话模式"
+              hint={
+                <>
+                  {!allowShared
+                    ? "仅以机器人账号运行的助手支持群内共享。"
+                    : shared
+                      ? "群成员共享上下文和会话文件。任何成员发送 /new 或 /stop 都会影响全群。"
+                      : "每位群成员独立续问，彼此不共享上下文。"}
+                  {draft.session_mode !== group.session_mode &&
+                    " 切换模式后将开始新会话，旧上下文不会带入。"}
+                </>
+              }
+            >
+              <Select
+                value={draft.session_mode}
+                onValueChange={(v) =>
+                  setDraft({
+                    ...draft,
+                    session_mode: v === "shared" ? "shared" : "per_user",
+                  })
+                }
+              >
+                <option value="per_user">按用户隔离</option>
+                <option value="shared" disabled={!allowShared}>
+                  群内共享
+                </option>
+              </Select>
+            </Field>
+          </SettingsFields>
           <ErrorNotice error={submission.error} />
         </fieldset>
       </form>

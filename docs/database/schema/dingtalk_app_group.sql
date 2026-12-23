@@ -7,6 +7,7 @@ CREATE TABLE `dingtalk_app_group` (
     display_name VARCHAR(255) NOT NULL,
     enabled BOOLEAN NOT NULL DEFAULT FALSE,
     agent_id BIGINT UNSIGNED NULL,
+    session_mode VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'per_user',
     reply_mode VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'final_only',
     image_input_mode VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'workspace_upload',
     followup_timeout_minutes INT UNSIGNED NULL DEFAULT 30,

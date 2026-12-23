@@ -315,7 +315,19 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 		t.Fatal("unexpected default reply mode")
 	}
 	g := v.Groups[0]
+	if g.SessionMode != "per_user" {
+		t.Fatal("group registration must isolate users by default")
+	}
 	settings := dingapps.GroupWrite{ReplyMode: new("per_step"), Agent: &agent.ID, Enabled: true, Mode: "workspace_upload", Timeout: new(uint32(120)), Version: g.Version}
+	invalid := settings
+	invalid.SessionMode = new("unknown")
+	if _, _, e = s.Admin(ctx, f.AdminToken, scope, id, g.ID, nil, &invalid); e == nil {
+		t.Fatal("unknown session mode accepted")
+	}
+	invalid.SessionMode, invalid.Agent, invalid.Enabled = new("shared"), nil, false
+	if _, _, e = s.Admin(ctx, f.AdminToken, scope, id, g.ID, nil, &invalid); e == nil {
+		t.Fatal("shared session without a robot accepted")
+	}
 	if _, _, e = s.Admin(ctx, f.AdminToken, scope, id, g.ID, nil, &settings); e != nil {
 		t.Fatal(e)
 	}
@@ -546,7 +558,7 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 			gid = group.ID
 		}
 	}
-	secondCfg := dingapps.GroupWrite{Agent: &other.ID, Enabled: true, Mode: "image_attachment", Timeout: new(uint32(10)), Version: 1}
+	secondCfg := dingapps.GroupWrite{Agent: &other.ID, Enabled: true, SessionMode: new("shared"), Mode: "image_attachment", Timeout: new(uint32(10)), Version: 1}
 	if _, _, e = s.Admin(ctx, f.AdminToken, scope, id, gid, nil, &secondCfg); e != nil {
 		t.Fatal(e)
 	}
@@ -569,8 +581,10 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	sender = "colleague"
 	emit("second-text", "hello")
 	otherSession, _ := input("second-text")
+	sender = "employee"
 	var matched bool
 	if e = f.Store.db.GetContext(ctx, &matched, `SELECT EXISTS(SELECT 1 FROM dingtalk_app_inbox i JOIN agent_session s ON s.id=i.agent_session_id WHERE i.msg_id='second-text' AND i.session_generation=2 AND s.agent_id=? AND i.image_input_mode='image_attachment')`, other.ID); e != nil || !matched || otherSession == next {
 		t.Fatal("second group route", e)
@@ -595,6 +609,51 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	// The same assistant serves both groups. Only the group being edited
+	// should change routes, and no previous private session may be resumed.
+	setMode := func(mode *string) {
+		t.Helper()
+		settings.SessionMode = mode
+		if _, _, err := s.Admin(ctx, f.AdminToken, scope, id, g.ID, nil, &settings); err != nil {
+			t.Fatal(err)
+		}
+		settings.Version++
+	}
+	setMode(new("shared"))
+	emit("shared-first", "start")
+	shared, _ := input("shared-first")
+	if shared == switched || shared == otherSession {
+		t.Fatal("shared route reused private or unrelated group history")
+	}
+	setMode(nil) // A client unaware of session modes edits the same group.
+	sender = "colleague"
+	emit("shared-next", "continue")
+	if resumed, _ := input("shared-next"); resumed != shared {
+		t.Fatal("group members did not share the same session")
+	}
+	if e = f.Store.db.GetContext(ctx, &matched, `SELECT EXISTS(SELECT 1 FROM dingtalk_app_inbox
+		WHERE msg_id='shared-next' AND sender_staff_id='colleague' AND JSON_SEARCH(message_context,'one','colleague') IS NOT NULL)`); e != nil || !matched {
+		t.Fatal("shared input lost sender identity", e)
+	}
+	emit("shared-stop", "/stop")
+	expectNotice("✅ 2 pending messages cancelled.")
+	emit("shared-reset", "/new")
+	expectNotice("已开始新会话。")
+	sender = "employee"
+	emit("shared-after-reset", "new topic")
+	reset, _ := input("shared-after-reset")
+	if reset == shared {
+		t.Fatal("new session did not reset the entire group")
+	}
+	setMode(new("per_user"))
+	emit("private-again", "private")
+	private, _ := input("private-again")
+	sender = "colleague"
+	emit("private-colleague", "private")
+	if colleague, _ := input("private-colleague"); private == switched || private == reset || colleague == private || colleague == reset {
+		t.Fatal("changing back to private mode must start fresh, isolated sessions")
+	}
+	sender = "employee"
 	settings.Enabled = false
 	if _, _, e = s.Admin(ctx, f.AdminToken, scope, id, g.ID, nil, &settings); e != nil {
 		t.Fatal(e)
@@ -746,6 +805,11 @@ func dingAppsRoundTrip(t *testing.T, f *agentIntegrationFixture) {
 	}
 	settings.Enabled = true
 	settings.Agent = &personal.ID
+	invalid = settings
+	invalid.SessionMode = new("shared")
+	if _, _, err = s.Admin(ctx, f.AdminToken, scope, id, g.ID, nil, &invalid); err == nil {
+		t.Fatal("chat user assistant accepted shared sessions")
+	}
 	if _, _, err = s.Admin(ctx, f.AdminToken, scope, id, g.ID, nil, &settings); err != nil {
 		t.Fatal(err)
 	}

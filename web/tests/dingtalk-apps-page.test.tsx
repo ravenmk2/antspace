@@ -36,11 +36,15 @@ function mount(path = "/admin/dingtalk-apps") {
     id: "2",
     name: "研发群",
     conversation_id: "group",
+    session_mode: "per_user",
     version: "3",
   };
   const data = {
     apps: [app],
-    agents: [{ id: "4", name: "开发助手", executor_kind: "robot" }],
+    agents: [
+      { id: "4", name: "开发助手", executor_kind: "robot" },
+      { id: "5", name: "个人助手", executor_kind: "chat_user" },
+    ],
     groups: [group],
     messages: [
       {
@@ -160,7 +164,13 @@ it("keeps the app draft separate from group changes, diagnostics and refreshes",
     {
       url: "/api/v1/projects/5/dingtalk/apps/1/groups/2",
       method: "PUT",
-      body: { ...settings, enabled: true, agent_id: "4", version: "3" },
+      body: {
+        ...settings,
+        enabled: true,
+        agent_id: "4",
+        session_mode: "per_user",
+        version: "3",
+      },
     },
   ]);
   await user.click(await screen.findByRole("tab", { name: "收发诊断" }));
@@ -182,6 +192,45 @@ it("keeps the app draft separate from group changes, diagnostics and refreshes",
       version: "7",
       name: "研发机器人改",
     },
+  });
+});
+
+it("shares group context only with a robot and resets to isolation on assistant change", async () => {
+  const { user, writes } = mount();
+  await user.click(await screen.findByRole("button", { name: "研发机器人" }));
+  await user.click(await screen.findByRole("tab", { name: /群聊配置/ }));
+  const table = within(await screen.findByRole("table", { name: "群聊配置" }));
+  expect(table.getByText("按用户隔离")).toBeVisible();
+  await user.click(table.getByRole("button", { name: "编辑" }));
+  const mode = () => screen.getByRole("combobox", { name: "会话模式" });
+  const selectAgent = async (name: RegExp) => {
+    await user.click(screen.getByRole("combobox", { name: "服务型助手" }));
+    await user.click(await screen.findByRole("option", { name }));
+  };
+  await selectAgent(/开发助手/);
+  await user.click(mode());
+  await user.click(await screen.findByRole("option", { name: "群内共享" }));
+  expect(screen.getByText(/任何成员发送/)).toHaveTextContent(
+    /旧上下文不会带入/,
+  );
+  await user.click(screen.getByRole("button", { name: "保存群配置" }));
+  expect(await table.findByText("群内共享")).toBeVisible();
+  expect(writes[0]).toMatchObject({
+    body: { agent_id: "4", session_mode: "shared" },
+  });
+  await user.click(table.getByRole("button", { name: "编辑" }));
+  await selectAgent(/个人助手/);
+  expect(mode()).toHaveTextContent("按用户隔离");
+  expect(screen.getByText(/仅以机器人账号运行/)).toBeVisible();
+  await user.click(mode());
+  expect(
+    await screen.findByRole("option", { name: "群内共享" }),
+  ).toHaveAttribute("aria-disabled", "true");
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "保存群配置" }));
+  expect(await table.findByText("按用户隔离")).toBeVisible();
+  expect(writes[1]).toMatchObject({
+    body: { agent_id: "5", session_mode: "per_user" },
   });
 });
 

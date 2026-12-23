@@ -57,10 +57,21 @@ type AgentOption struct {
 	ID           uint64 `json:"id,string"`
 	Name         string `json:"name"`
 }
+
+const (
+	sessionPerUser = "per_user"
+	sessionShared  = "shared"
+)
+
+func validSessionMode(mode, executor string) bool {
+	return mode == sessionPerUser || mode == sessionShared && executor == "robot"
+}
+
 type Group struct {
 	ID           uint64  `json:"id,string"`
 	Name         string  `json:"name" db:"display_name"`
 	Conversation string  `json:"conversation_id" db:"conversation_id"`
+	SessionMode  string  `json:"session_mode" db:"session_mode"`
 	Enabled      bool    `json:"enabled"`
 	Agent        *uint64 `json:"agent_id,string" db:"agent_id"`
 	ReplyMode    string  `json:"reply_mode" db:"reply_mode"`
@@ -95,12 +106,13 @@ type Write struct {
 	Version   uint64  `json:"version,string"`
 }
 type GroupWrite struct {
-	Enabled   bool    `json:"enabled"`
-	Agent     *uint64 `json:"agent_id,string"`
-	ReplyMode *string `json:"reply_mode"`
-	Mode      string  `json:"image_input_mode"`
-	Timeout   *uint32 `json:"followup_timeout_minutes"`
-	Version   uint64  `json:"version,string"`
+	SessionMode *string `json:"session_mode"`
+	Enabled     bool    `json:"enabled"`
+	Agent       *uint64 `json:"agent_id,string"`
+	ReplyMode   *string `json:"reply_mode"`
+	Mode        string  `json:"image_input_mode"`
+	Timeout     *uint32 `json:"followup_timeout_minutes"`
+	Version     uint64  `json:"version,string"`
 }
 
 func db(tx identity.Tx) (*sqlx.Tx, error) {
@@ -171,10 +183,28 @@ func (s *Service) Admin(ctx context.Context, raw string, scope Scope, id, group 
 			if d.Enabled && d.Agent == nil {
 				return httpx.Invalid("agent_id", "required")
 			}
-			if err := validateSettings(ctx, q, scope, d.Agent, d.Mode, d.ReplyMode, d.Timeout, d.Enabled); err != nil {
+			var sessionMode string
+			if d.SessionMode != nil {
+				sessionMode = *d.SessionMode
+			} else {
+				// Older clients omit the mode when editing other group settings.
+				e = q.GetContext(ctx, &sessionMode, "SELECT session_mode FROM dingtalk_app_group WHERE id=? AND app_id=? AND row_version=? FOR UPDATE", group, id, d.Version)
+				if errors.Is(e, sql.ErrNoRows) {
+					return conflict()
+				}
+				if e != nil {
+					return e
+				}
+			}
+			if err := validateSettings(ctx, q, scope, d.Agent, d.Mode, d.ReplyMode, d.Timeout, d.Enabled, sessionMode); err != nil {
 				return err
 			}
-			res, e := q.ExecContext(ctx, `UPDATE dingtalk_app_group SET route_version=route_version+((NOT(agent_id<=>?)) OR enabled<>?), agent_id=?,enabled=?,image_input_mode=?,reply_mode=COALESCE(?,reply_mode),followup_timeout_minutes=?,row_version=row_version+1,decided_at=UTC_TIMESTAMP(3),decided_by_user_id=? WHERE id=? AND app_id=? AND row_version=?`, d.Agent, d.Enabled, d.Agent, d.Enabled, d.Mode, d.ReplyMode, d.Timeout, a.User.ID, group, id, d.Version)
+			res, e := q.ExecContext(ctx, `UPDATE dingtalk_app_group SET
+				route_version=route_version+((NOT(agent_id<=>?)) OR enabled<>? OR session_mode<>?),
+				agent_id=?,enabled=?,session_mode=?,image_input_mode=?,reply_mode=COALESCE(?,reply_mode),
+				followup_timeout_minutes=?,row_version=row_version+1,decided_at=UTC_TIMESTAMP(3),decided_by_user_id=?
+				WHERE id=? AND app_id=? AND row_version=?`, d.Agent, d.Enabled, sessionMode,
+				d.Agent, d.Enabled, sessionMode, d.Mode, d.ReplyMode, d.Timeout, a.User.ID, group, id, d.Version)
 			if e != nil {
 				return e
 			}
@@ -190,7 +220,7 @@ func (s *Service) Admin(ctx context.Context, raw string, scope Scope, id, group 
 			}
 		} else {
 			view.Apps = append(view.Apps, current)
-			if e = q.SelectContext(ctx, &view.Groups, "SELECT id,display_name,conversation_id,enabled,agent_id,image_input_mode,reply_mode,followup_timeout_minutes,row_version FROM dingtalk_app_group WHERE app_id=? ORDER BY last_seen_at DESC,id", id); e != nil {
+			if e = q.SelectContext(ctx, &view.Groups, "SELECT id,display_name,conversation_id,enabled,agent_id,session_mode,image_input_mode,reply_mode,followup_timeout_minutes,row_version FROM dingtalk_app_group WHERE app_id=? ORDER BY last_seen_at DESC,id", id); e != nil {
 				return e
 			}
 			if e = q.SelectContext(ctx, &view.Messages, "SELECT i.id,i.received_at,i.status,COALESCE((SELECT r.status FROM dingtalk_app_reply r WHERE r.inbox_id=i.id ORDER BY part_no DESC LIMIT 1),'') reply_status,COALESCE(i.error_code,(SELECT r.error_code FROM dingtalk_app_reply r WHERE r.inbox_id=i.id AND r.error_code IS NOT NULL ORDER BY part_no DESC LIMIT 1),'') error_code FROM dingtalk_app_inbox i WHERE app_id=? ORDER BY id DESC LIMIT 30", id); e != nil {
@@ -225,7 +255,7 @@ func (s *Service) save(ctx context.Context, q *sqlx.Tx, scope Scope, old App, w 
 	if w.Enabled && (w.Robot == "" || !old.HasSecret && w.Secret == "") {
 		return httpx.Invalid("bot", "incomplete")
 	}
-	if err := validateSettings(ctx, q, scope, w.Agent, w.Mode, w.ReplyMode, w.Timeout, w.Enabled); err != nil {
+	if err := validateSettings(ctx, q, scope, w.Agent, w.Mode, w.ReplyMode, w.Timeout, w.Enabled, sessionPerUser); err != nil {
 		return err
 	}
 	id := old.ID
@@ -266,22 +296,26 @@ func (s *Service) save(ctx context.Context, q *sqlx.Tx, scope Scope, old App, w 
 	return e
 }
 
-func validateSettings(ctx context.Context, q *sqlx.Tx, scope Scope, agent *uint64, mode string, replyMode *string, timeout *uint32, enabled bool) error {
+func validateSettings(ctx context.Context, q *sqlx.Tx, scope Scope, agent *uint64, mode string, replyMode *string, timeout *uint32, enabled bool, sessionMode string) error {
 	if replyMode != nil && *replyMode != "final_only" && *replyMode != "per_step" {
 		return httpx.Invalid("reply_mode", "invalid")
 	}
 	if mode != "workspace_upload" && mode != "image_attachment" || timeout != nil && *timeout == 0 {
 		return httpx.Invalid("bot", "invalid")
 	}
-	if agent == nil {
-		return nil
+	var kind string
+	if agent != nil {
+		var err error
+		kind, err = availableExecutor(ctx, q, scope, *agent, enabled)
+		if err != nil {
+			return err
+		}
+		if kind == "" {
+			return httpx.Invalid("agent_id", "unavailable")
+		}
 	}
-	kind, err := availableExecutor(ctx, q, scope, *agent, enabled)
-	if err != nil {
-		return err
-	}
-	if kind == "" {
-		return httpx.Invalid("agent_id", "unavailable")
+	if !validSessionMode(sessionMode, kind) {
+		return httpx.Invalid("session_mode", "invalid")
 	}
 	return nil
 }
