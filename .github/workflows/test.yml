@@ -32,6 +32,7 @@ jobs:
         with:
           name: web-dist
           path: web/dist/
+          retention-days: 1
           if-no-files-found: error
           overwrite: true
 
