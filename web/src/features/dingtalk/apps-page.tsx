@@ -1,13 +1,40 @@
 import { useState } from "react";
-import { useParams } from "react-router";
+import {
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowLeft,
+  Bot,
+  Inbox,
+  KeyRound,
+  MessageCircle,
+  Plus,
+  Users,
+} from "lucide-react";
 import { request } from "@/api/client";
 import { Button } from "@/components/button";
+import {
+  AsyncBoundary,
+  EmptyState,
+  ErrorNotice,
+  Notice,
+  RefreshButton,
+  StatusBadge,
+} from "@/components/feedback";
 import { Field, Input, Select } from "@/components/fields";
-import { PageHeader, Panel } from "@/components/layout";
-import { AsyncBoundary } from "@/components/feedback";
+import { PageHeader, Panel, TabPanel, Tabs } from "@/components/layout";
+import { OverlayPresence } from "@/components/overlay-presence";
+import { Drawer, OverlayCancelButton } from "@/components/overlays";
 import { SimpleTable } from "@/components/table";
+import { useToast } from "@/components/toast";
+import { Switch } from "@/components/ui/switch";
 import { useApiQuery } from "@/hooks/use-api";
+import { useSubmission } from "@/hooks/use-form";
+import { useUnsaved } from "@/hooks/use-unsaved";
 import { formatDate } from "@/lib/utils";
 
 interface AssistantSettings {
@@ -88,271 +115,393 @@ export default function AppsPage() {
   return <Directory key={base} base={base} />;
 }
 function Directory({ base }: { base: string }) {
-  const [selected, setSelected] = useState("");
-  const key = ["dingtalk-apps", base, selected];
-  const path = selected && selected !== "new" ? base + "/" + selected : base;
-  const query = useApiQuery<View>(key, path);
+  const [params, setParams] = useSearchParams();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const selected = params.get("app") ?? "";
+  const id = /^[1-9]\d*$/.test(selected) ? selected : "";
+  const creating = selected === "new";
+  const path = id ? base + "/" + id : base;
+  const query = useApiQuery<View>(["dingtalk-apps", base, id], path);
   const client = useQueryClient();
+  const view = query.data?.data;
+  const app = creating ? blank : id ? view?.apps[0] : undefined;
+  const back = () => void navigate(pathname, { replace: true });
   async function refresh() {
     await client.invalidateQueries({ queryKey: ["dingtalk-apps", base] });
   }
   return (
-    <div className="page">
+    <div className="page @container">
       <PageHeader
-        title="钉钉企业应用"
+        title={creating ? "新建钉钉企业应用" : (app?.name ?? "钉钉企业应用")}
+        description={
+          id
+            ? app && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <EnabledBadge enabled={app.enabled} />
+                  <Connection app={app} />
+                </div>
+              )
+            : creating
+              ? "创建后，企业 Corp ID 和 Client ID 无法修改。"
+              : "管理企业内部应用的 Stream 机器人、单聊助手和群聊绑定。"
+        }
         actions={
-          <Button onClick={() => setSelected(selected ? "" : "new")}>
-            {selected ? "返回应用列表" : "新建应用"}
-          </Button>
+          <>
+            {(creating || id) && (
+              <Button variant="outline" onClick={back}>
+                <ArrowLeft />
+                返回应用列表
+              </Button>
+            )}
+            {!creating && (
+              <RefreshButton
+                loading={query.isFetching}
+                onClick={() => void query.refetch()}
+              />
+            )}
+            {!creating && !id && (
+              <Button onClick={() => setParams({ app: "new" })}>
+                <Plus />
+                新建应用
+              </Button>
+            )}
+          </>
         }
       />
       <AsyncBoundary
         loading={query.isPending}
-        error={query.error}
+        error={!view && query.error}
         onRetry={() => void query.refetch()}
       >
-        {query.data &&
-          (selected ? (
+        {view && query.error && (
+          <div className="mb-4">
+            <ErrorNotice error={query.error} />
+          </div>
+        )}
+        {view &&
+          (app ? (
             <Editor
-              key={selected + ":" + (query.data.data.apps[0]?.version ?? "")}
-              base={base}
-              app={selected === "new" ? blank : query.data.data.apps[0]!}
-              view={query.data.data}
-              onSaved={async () => {
-                await refresh();
-                if (selected === "new") setSelected("");
-              }}
+              key={selected}
+              app={app}
+              view={view}
+              path={path}
               refresh={refresh}
+              onCreated={back}
             />
           ) : (
-            <Panel>
-              <SimpleTable
-                label="企业内部应用"
-                headers={["名称", "机器人", "Stream 连接"]}
-              >
-                {query.data.data.apps.map((a) => (
-                  <tr key={a.id}>
-                    <td>
-                      <Button variant="ghost" onClick={() => setSelected(a.id)}>
-                        {a.name}
-                      </Button>
-                    </td>
-                    <td>{a.enabled ? "已启用" : "未启用"}</td>
-                    <td>
-                      {statusNames[a.connection_status] ?? a.connection_status}
-                    </td>
-                  </tr>
-                ))}
-                {!query.data.data.apps.length && (
-                  <tr>
-                    <td colSpan={3}>暂无企业应用</td>
-                  </tr>
-                )}
-              </SimpleTable>
-            </Panel>
+            <AppList view={view} select={(app) => setParams({ app })} />
           ))}
       </AsyncBoundary>
     </div>
   );
 }
-function Editor({
-  base,
-  app,
+
+function EnabledBadge({ enabled }: { enabled: boolean }) {
+  return (
+    <StatusBadge tone={enabled ? "success" : "neutral"}>
+      {enabled ? "已启用" : "未启用"}
+    </StatusBadge>
+  );
+}
+
+function Connection({ app }: { app: App }) {
+  const status = app.connection_status;
+  return (
+    <span className="inline-flex items-center gap-2 whitespace-nowrap text-xs text-muted">
+      <span
+        aria-hidden
+        className={`size-2 rounded-full ${status === "online" ? "bg-success" : app.enabled ? "bg-warning" : "bg-faint"}`}
+      />
+      Stream {statusNames[status] ?? status}
+    </span>
+  );
+}
+
+function agentName(agents: View["agents"], id: string | null) {
+  return id
+    ? (agents.find((a) => a.id === id)?.name ?? "助手不可用")
+    : "未绑定";
+}
+
+function AppList({
   view,
-  onSaved,
-  refresh,
+  select,
 }: {
-  base: string;
+  view: View;
+  select: (id: string) => void;
+}) {
+  return (
+    <Panel>
+      {!view.apps.length ? (
+        <EmptyState
+          icon={Bot}
+          title="暂无企业应用"
+          description="新建应用后，可绑定服务型助手并接收钉钉消息。"
+        />
+      ) : (
+        <SimpleTable
+          label="企业内部应用"
+          headers={["应用名称", "单聊助手", "机器人", "连接状态", "操作"]}
+          actions
+        >
+          {view.apps.map((app) => (
+            <tr key={app.id}>
+              <td>
+                <button
+                  type="button"
+                  className="link text-left font-medium wrap-anywhere"
+                  onClick={() => select(app.id)}
+                >
+                  {app.name}
+                </button>
+                <div
+                  className="mt-1 max-w-64 truncate font-mono text-xs text-muted"
+                  title={app.client_id}
+                >
+                  {app.client_id}
+                </div>
+              </td>
+              <td>{agentName(view.agents, app.agent_id)}</td>
+              <td>
+                <EnabledBadge enabled={app.enabled} />
+              </td>
+              <td>
+                <Connection app={app} />
+              </td>
+              <td>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => select(app.id)}
+                >
+                  配置
+                </Button>
+              </td>
+            </tr>
+          ))}
+        </SimpleTable>
+      )}
+    </Panel>
+  );
+}
+
+type EditorProps = {
   app: App;
   view: View;
-  onSaved: () => Promise<void>;
+  path: string;
   refresh: () => Promise<void>;
-}) {
-  const [form, setForm] = useState(app);
-  const [secret, setSecret] = useState("");
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
-  const set = <K extends keyof App>(k: K, v: App[K]) =>
-    setForm((x) => ({ ...x, [k]: v }));
-  async function act(fn: () => Promise<void>) {
-    if (pending) return;
-    setPending(true);
-    setError("");
-    try {
-      await fn();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "请求失败");
-    } finally {
-      setPending(false);
-    }
+  onCreated: () => void;
+};
+
+function Editor(props: EditorProps) {
+  const { app, view, path, refresh } = props;
+  const [tab, setTab] = useState("config");
+  if (!app.id) return <AppForm {...props} />;
+  return (
+    <Tabs
+      label="企业应用管理"
+      value={tab}
+      onChange={setTab}
+      listClassName="mb-5"
+      items={[
+        { value: "config", label: "机器人配置" },
+        { value: "groups", label: `群聊配置（${view.groups.length}）` },
+        { value: "diagnostics", label: "收发诊断" },
+      ]}
+    >
+      <TabPanel value="config" keepMounted>
+        <AppForm {...props} />
+      </TabPanel>
+      <TabPanel value="groups">
+        <Groups view={view} path={path} refresh={refresh} />
+      </TabPanel>
+      <TabPanel value="diagnostics">
+        <Diagnostics app={app} messages={view.messages} />
+      </TabPanel>
+    </Tabs>
+  );
+}
+
+function settingsBody(
+  value: AssistantSettings & { enabled: boolean; version: string },
+) {
+  return {
+    enabled: value.enabled,
+    agent_id: value.agent_id,
+    reply_mode: value.reply_mode,
+    image_input_mode: value.image_input_mode,
+    followup_timeout_minutes: value.followup_timeout_minutes,
+    version: value.version,
+  };
+}
+
+function appFields(app: App) {
+  return {
+    name: app.name,
+    corp_id: app.corp_id,
+    client_id: app.client_id,
+    client_secret: "",
+    robot_code: app.robot_code,
+    ...settingsBody(app),
+  };
+}
+
+function hasChanges<T extends object>(draft: T, saved: T) {
+  return (Object.keys(saved) as (keyof T)[]).some(
+    (key) => draft[key] !== saved[key],
+  );
+}
+
+function AppForm({ app, view, path, refresh, onCreated }: EditorProps) {
+  const saved = appFields(app);
+  const [draft, setDraft] = useState<typeof saved | null>(null);
+  const form = draft ?? saved;
+  const submission = useSubmission();
+  const { notify } = useToast();
+  const dirty = draft !== null;
+  const release = useUnsaved(dirty, submission.pending);
+  const conflict = form.version !== app.version;
+  const needSecret = form.enabled && !app.has_secret;
+  function change(patch: Partial<typeof saved>) {
+    const next = { ...form, ...patch };
+    setDraft(hasChanges(next, saved) ? next : null);
+  }
+  function reset() {
+    setDraft(null);
+    submission.setError(null);
   }
   async function save() {
-    await request(app.id ? base + "/" + app.id : base, {
+    await request(path, {
       method: app.id ? "PUT" : "POST",
-      body: {
-        name: form.name,
-        corp_id: form.corp_id,
-        client_id: form.client_id,
-        client_secret: secret,
-        robot_code: form.robot_code,
-        agent_id: form.agent_id,
-        enabled: form.enabled,
-        reply_mode: form.reply_mode,
-        image_input_mode: form.image_input_mode,
-        followup_timeout_minutes: form.followup_timeout_minutes,
-        version: form.version,
-      },
+      body: form,
     });
-    setSecret("");
-    await onSaved();
-  }
-  async function saveGroup(g: Group) {
-    await request(base + "/" + app.id + "/groups/" + g.id, {
-      method: "PUT",
-      body: {
-        enabled: g.enabled,
-        agent_id: g.agent_id,
-        reply_mode: g.reply_mode,
-        image_input_mode: g.image_input_mode,
-        followup_timeout_minutes: g.followup_timeout_minutes,
-        version: g.version,
-      },
-    });
+    reset();
     await refresh();
+    notify(app.id ? "机器人配置已保存" : "企业应用已创建");
+    if (!app.id) {
+      release();
+      onCreated();
+    }
   }
   return (
-    <>
-      {error && <p role="alert">{error}</p>}
-      <Panel title={app.id ? app.name : "新建企业内部应用"}>
-        <form
-          className="grid max-w-2xl gap-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void act(save);
-          }}
+    <form
+      className="grid gap-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!submission.pending && !conflict && dirty)
+          void submission.run(save);
+      }}
+    >
+      <fieldset
+        disabled={submission.pending}
+        className="grid min-w-0 gap-4 @min-[52rem]:grid-cols-2"
+      >
+        <Panel
+          title={
+            <span className="flex items-center gap-2">
+              <KeyRound className="size-4 text-muted" />
+              应用接入
+            </span>
+          }
+          action={
+            <label className="flex cursor-pointer items-center gap-2 text-sm text-text-soft">
+              启用 Stream 机器人
+              <Switch
+                checked={form.enabled}
+                onCheckedChange={(enabled) => change({ enabled })}
+              />
+            </label>
+          }
+          bodyClassName="@container grid gap-4"
         >
-          <Field label="应用名称">
+          <Field label="应用名称" required>
             <Input
               required
               maxLength={100}
+              placeholder="例如，研发助手"
               value={form.name}
-              onChange={(e) => set("name", e.target.value)}
+              onChange={(e) => change({ name: e.target.value })}
             />
           </Field>
-          <Field label="企业 Corp ID">
-            <Input
-              required
-              disabled={!!app.id}
-              value={form.corp_id}
-              onChange={(e) => set("corp_id", e.target.value)}
-            />
-          </Field>
-          <Field label="Client ID">
-            <Input
-              required
-              disabled={!!app.id}
-              value={form.client_id}
-              onChange={(e) => set("client_id", e.target.value)}
-            />
-          </Field>
-          <Field
-            label="Client Secret"
-            hint={app.has_secret ? "已配置，填写新密钥可轮换。" : undefined}
-          >
-            <Input
-              autoComplete="new-password"
-              type="password"
-              value={secret}
-              onChange={(e) => setSecret(e.target.value)}
-            />
-          </Field>
-          <Field label="机器人编码">
-            <Input
-              value={form.robot_code}
-              required={form.enabled}
-              onChange={(e) => set("robot_code", e.target.value)}
-            />
-          </Field>
-          <label>
-            <input
-              type="checkbox"
-              checked={form.enabled}
-              onChange={(e) => set("enabled", e.target.checked)}
-            />{" "}
-            启用 Stream 机器人
-          </label>
-          <fieldset className="grid gap-4">
-            <legend>单聊设置</legend>
-            <SettingsFields
-              value={form}
-              agents={view.agents}
-              change={(patch) => setForm((f) => ({ ...f, ...patch }))}
-            />
-          </fieldset>
-          <Button type="submit" disabled={pending}>
-            保存配置
-          </Button>
-        </form>
-      </Panel>
-      {app.id && (
-        <>
-          <Panel
-            title="群聊配置"
-            action={
-              <Button disabled={pending} onClick={() => void act(refresh)}>
-                刷新
-              </Button>
-            }
-          >
-            <p>
-              在钉钉群中 @机器人 并发送 /登记群 或
-              /register，然后在这里绑定助手。
+          <div className="grid gap-4 @min-[22rem]:grid-cols-2">
+            <Field label="企业 Corp ID" required={!app.id}>
+              <Input
+                required
+                readOnly={!!app.id}
+                maxLength={128}
+                value={form.corp_id}
+                onChange={(e) => change({ corp_id: e.target.value })}
+              />
+            </Field>
+            <Field label="Client ID" required={!app.id}>
+              <Input
+                required
+                readOnly={!!app.id}
+                maxLength={128}
+                value={form.client_id}
+                onChange={(e) => change({ client_id: e.target.value })}
+              />
+            </Field>
+          </div>
+          <div className="grid gap-4 @min-[22rem]:grid-cols-2">
+            <Field label="Client Secret" required={needSecret}>
+              <Input
+                required={needSecret}
+                maxLength={512}
+                autoComplete="new-password"
+                type="password"
+                value={form.client_secret}
+                onChange={(e) => change({ client_secret: e.target.value })}
+              />
+            </Field>
+            <Field label="机器人编码" required={form.enabled}>
+              <Input
+                required={form.enabled}
+                maxLength={128}
+                placeholder="Robot Code"
+                value={form.robot_code}
+                onChange={(e) => change({ robot_code: e.target.value })}
+              />
+            </Field>
+            <p className="col-span-full -mt-2.5 text-[11px] leading-5 text-muted">
+              {app.has_secret
+                ? "密钥已配置，留空可保留原密钥。"
+                : "启用机器人时，需填写 Client Secret 和机器人编码。"}
             </p>
-            <SimpleTable label="群聊配置" headers={["群聊", "配置", "操作"]}>
-              {view.groups.map((g) => (
-                <GroupEditor
-                  key={g.id + ":" + g.version}
-                  group={g}
-                  agents={view.agents}
-                  pending={pending}
-                  save={(g) => void act(() => saveGroup(g))}
-                />
-              ))}
-              {!view.groups.length && (
-                <tr>
-                  <td colSpan={3}>尚未登记群聊</td>
-                </tr>
-              )}
-            </SimpleTable>
-          </Panel>
-          <Panel title="收发诊断">
-            <p>
-              Stream{" "}
-              {statusNames[app.connection_status] ?? app.connection_status}{" "}
-              {app.last_error_code}
-            </p>
-            <SimpleTable
-              label="最近收件"
-              headers={["收件时间", "处理状态", "回发结果", "错误码"]}
-            >
-              {view.messages.map((m) => (
-                <tr key={m.id}>
-                  <td>{formatDate(m.received_at)}</td>
-                  <td>{statusNames[m.status] ?? m.status}</td>
-                  <td>{statusNames[m.reply_status] ?? "—"}</td>
-                  <td>{m.error_code || "—"}</td>
-                </tr>
-              ))}
-              {!view.messages.length && (
-                <tr>
-                  <td colSpan={4}>暂无收件</td>
-                </tr>
-              )}
-            </SimpleTable>
-          </Panel>
-        </>
+          </div>
+        </Panel>
+        <Panel
+          title={
+            <span className="flex items-center gap-2">
+              <MessageCircle className="size-4 text-muted" />
+              单聊设置
+            </span>
+          }
+          bodyClassName="@container grid gap-4"
+        >
+          <SettingsFields value={form} agents={view.agents} change={change} />
+        </Panel>
+      </fieldset>
+      {conflict && (
+        <Notice tone="warning">应用配置已更新，请撤销修改后重新编辑。</Notice>
       )}
-    </>
+      <ErrorNotice error={submission.error} />
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        {dirty && (
+          <Button variant="ghost" disabled={submission.pending} onClick={reset}>
+            撤销修改
+          </Button>
+        )}
+        <Button
+          type="submit"
+          pending={submission.pending}
+          disabled={conflict || (!!app.id && !dirty)}
+        >
+          {app.id ? "保存配置" : "创建应用"}
+        </Button>
+      </div>
+    </form>
   );
 }
 
@@ -360,19 +509,34 @@ function SettingsFields({
   value,
   agents,
   change,
+  requireAgent = false,
 }: {
+  requireAgent?: boolean;
   value: AssistantSettings;
   agents: View["agents"];
   change: (patch: Partial<AssistantSettings>) => void;
 }) {
   return (
     <>
-      <Field label="服务型助手">
+      <Field
+        label="服务型助手"
+        required={requireAgent}
+        error={
+          requireAgent && !value.agent_id
+            ? "启用此群前，请先绑定服务型助手。"
+            : undefined
+        }
+      >
         <Select
           value={value.agent_id ?? ""}
           onValueChange={(v) => change({ agent_id: v || null })}
         >
           <option value="">未绑定</option>
+          {value.agent_id && !agents.some((a) => a.id === value.agent_id) && (
+            <option value={value.agent_id} disabled>
+              助手不可用
+            </option>
+          )}
           {agents.map((a) => (
             <option key={a.id} value={a.id}>
               {a.name} ·{" "}
@@ -381,24 +545,26 @@ function SettingsFields({
           ))}
         </Select>
       </Field>
-      <Field label="助手回复方式">
-        <Select
-          value={value.reply_mode}
-          onValueChange={(v) => change({ reply_mode: v })}
-        >
-          <option value="final_only">仅最终回复</option>
-          <option value="per_step">按步骤回复</option>
-        </Select>
-      </Field>
-      <Field label="收到图片时">
-        <Select
-          value={value.image_input_mode}
-          onValueChange={(v) => change({ image_input_mode: v })}
-        >
-          <option value="workspace_upload">上传到工作区</option>
-          <option value="image_attachment">作为图片附件</option>
-        </Select>
-      </Field>
+      <div className="grid gap-4 @min-[22rem]:grid-cols-2">
+        <Field label="助手回复方式">
+          <Select
+            value={value.reply_mode}
+            onValueChange={(v) => change({ reply_mode: v })}
+          >
+            <option value="final_only">仅最终回复</option>
+            <option value="per_step">按步骤回复</option>
+          </Select>
+        </Field>
+        <Field label="收到图片时">
+          <Select
+            value={value.image_input_mode}
+            onValueChange={(v) => change({ image_input_mode: v })}
+          >
+            <option value="workspace_upload">上传到工作区</option>
+            <option value="image_attachment">作为图片附件</option>
+          </Select>
+        </Field>
+      </div>
       <Field label="续问超时（分钟）" hint="留空表示永不超时。">
         <Input
           type="number"
@@ -417,60 +583,205 @@ function SettingsFields({
   );
 }
 
+function Groups({
+  view,
+  path,
+  refresh,
+}: Pick<EditorProps, "view" | "path" | "refresh">) {
+  const [editing, setEditing] = useState<Group | null>(null);
+  return (
+    <>
+      <Panel>
+        <p className="px-5 py-4 text-sm leading-6 text-muted">
+          在钉钉群中 @机器人 并发送{" "}
+          <code className="text-foreground">/登记群</code> 或{" "}
+          <code className="text-foreground">/register</code>
+          ，刷新后即可绑定助手。
+        </p>
+        {view.groups.length ? (
+          <SimpleTable
+            actions
+            label="群聊配置"
+            headers={["群聊", "服务型助手", "回复方式", "状态", "操作"]}
+          >
+            {view.groups.map((group) => (
+              <tr key={group.id}>
+                <td>
+                  <div className="font-medium text-foreground">
+                    {group.name}
+                  </div>
+                  <div
+                    className="mt-1 max-w-56 truncate font-mono text-xs text-muted"
+                    title={group.conversation_id}
+                  >
+                    {group.conversation_id}
+                  </div>
+                </td>
+                <td>{agentName(view.agents, group.agent_id)}</td>
+                <td>
+                  {group.reply_mode === "per_step"
+                    ? "按步骤回复"
+                    : "仅最终回复"}
+                </td>
+                <td>
+                  <EnabledBadge enabled={group.enabled} />
+                </td>
+                <td>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setEditing(group)}
+                  >
+                    编辑
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </SimpleTable>
+        ) : (
+          <EmptyState icon={Users} title="尚未登记群聊" compact />
+        )}
+      </Panel>
+      <OverlayPresence>
+        {editing && (
+          <GroupEditor
+            group={editing}
+            agents={view.agents}
+            path={path}
+            refresh={refresh}
+            onClose={() => setEditing(null)}
+          />
+        )}
+      </OverlayPresence>
+    </>
+  );
+}
+
 function GroupEditor({
   group,
   agents,
-  pending,
-  save,
-}: {
+  path,
+  refresh,
+  onClose,
+}: Pick<EditorProps, "path" | "refresh"> & {
   group: Group;
   agents: View["agents"];
-  pending: boolean;
-  save: (group: Group) => void;
+  onClose: () => void;
 }) {
   const [draft, setDraft] = useState(group);
-  const formId = "ding-group-" + group.id;
+  const submission = useSubmission();
+  const { notify } = useToast();
+  const dirty = hasChanges(draft, group);
+  useUnsaved(dirty, submission.pending);
+  const missingAgent = draft.enabled && !draft.agent_id;
+  async function save() {
+    await request(path + "/groups/" + group.id, {
+      method: "PUT",
+      body: settingsBody(draft),
+    });
+    await refresh();
+    notify("群聊配置已保存");
+    onClose();
+  }
   return (
-    <tr>
-      <td>
-        {group.name}
-        <div>{group.conversation_id}</div>
-      </td>
-      <td>
-        <form
-          id={formId}
-          className="grid gap-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            save(draft);
-          }}
+    <Drawer
+      open
+      title={group.name}
+      description={<span className="break-all">{group.conversation_id}</span>}
+      onClose={onClose}
+      dirty={dirty}
+      pending={submission.pending}
+      footer={
+        <>
+          <OverlayCancelButton />
+          <Button
+            form="ding-group"
+            type="submit"
+            disabled={!dirty || missingAgent}
+            pending={submission.pending}
+          >
+            保存群配置
+          </Button>
+        </>
+      }
+    >
+      <form
+        id="ding-group"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (dirty && !missingAgent && !submission.pending)
+            void submission.run(save);
+        }}
+      >
+        <fieldset
+          disabled={submission.pending}
+          className="@container grid min-w-0 gap-4"
         >
+          <label className="flex cursor-pointer items-center justify-between border-b border-border-subtle pb-4 font-medium">
+            启用此群
+            <Switch
+              checked={draft.enabled}
+              onCheckedChange={(enabled) => setDraft({ ...draft, enabled })}
+            />
+          </label>
           <SettingsFields
             value={draft}
             agents={agents}
-            change={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+            requireAgent={draft.enabled}
+            change={(patch) => setDraft({ ...draft, ...patch })}
           />
-          <label>
-            <input
-              type="checkbox"
-              checked={draft.enabled}
-              onChange={(e) =>
-                setDraft({ ...draft, enabled: e.target.checked })
-              }
-            />{" "}
-            启用此群
-          </label>
-        </form>
-      </td>
-      <td>
-        <Button
-          form={formId}
-          type="submit"
-          disabled={pending || (draft.enabled && !draft.agent_id)}
-        >
-          保存群配置
-        </Button>
-      </td>
-    </tr>
+          <ErrorNotice error={submission.error} />
+        </fieldset>
+      </form>
+    </Drawer>
+  );
+}
+
+function Diagnostics({
+  app,
+  messages,
+}: {
+  app: App;
+  messages: View["messages"];
+}) {
+  return (
+    <div className="grid gap-4">
+      {app.last_error_code && (
+        <Notice tone="warning" title="最近一次 Stream 连接错误">
+          <code className="break-all">{app.last_error_code}</code>
+        </Notice>
+      )}
+      <Panel title="最近收件" bodyClassName="p-0">
+        {messages.length ? (
+          <SimpleTable
+            label="最近收件"
+            headers={["收件时间", "处理状态", "回发结果", "错误码"]}
+          >
+            {messages.map((m) => (
+              <tr key={m.id}>
+                <td className="whitespace-nowrap">
+                  {formatDate(m.received_at)}
+                </td>
+                <td>{statusNames[m.status] ?? m.status}</td>
+                <td>
+                  {statusNames[m.reply_status] ?? (m.reply_status || "—")}
+                </td>
+                <td
+                  className={m.error_code ? "font-mono text-danger" : undefined}
+                >
+                  {m.error_code || "—"}
+                </td>
+              </tr>
+            ))}
+          </SimpleTable>
+        ) : (
+          <EmptyState
+            icon={Inbox}
+            title="暂无收件"
+            description="收到钉钉消息后，这里会显示处理状态和回发结果。"
+          />
+        )}
+      </Panel>
+    </div>
   );
 }
