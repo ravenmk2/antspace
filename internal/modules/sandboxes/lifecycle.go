@@ -15,7 +15,24 @@ import (
 // it only observes the original request. force is a caller-authorized destructive
 // action and is only accepted for terminating an instance with unresolved work.
 func (s *Service) Transition(ctx context.Context, id uint64, kind, token string, force bool) error {
-	if token == "" || (kind != "delete" && kind != "pause" && kind != "resume") || force && kind != "delete" {
+	return s.transition(ctx, id, kind, token, force, "")
+}
+
+type exitedTerminator interface {
+	TerminateExited(context.Context, sandboxcore.ResourceRef, string) error
+}
+
+// DeleteExited is reserved for automatic replacement. A running or paused
+// container must survive even if it changed state after the operation was queued.
+func (s *Service) DeleteExited(ctx context.Context, id uint64, token, volumeID string) error {
+	if volumeID == "" {
+		return fail("SANDBOX_VOLUME_INVALID")
+	}
+	return s.transition(ctx, id, "delete", token, false, volumeID)
+}
+
+func (s *Service) transition(ctx context.Context, id uint64, kind, token string, force bool, volumeID string) error {
+	if volumeID != "" && (kind != "delete" || force) || token == "" || (kind != "delete" && kind != "pause" && kind != "resume") || force && kind != "delete" {
 		return fail("SANDBOX_REQUEST_INVALID")
 	}
 	var instance *Instance
@@ -30,7 +47,11 @@ func (s *Service) Transition(ctx context.Context, id uint64, kind, token string,
 		if instance == nil {
 			return fail("SANDBOX_NOT_FOUND")
 		}
-		intent, _ := json.Marshal(map[string]any{"kind": kind, "force": force})
+		fields := map[string]any{"kind": kind, "force": force}
+		if volumeID != "" {
+			fields["exited_volume_id"] = volumeID
+		}
+		intent, _ := json.Marshal(fields)
 		hash := sha256.Sum256(intent)
 		op, e = r.OperationByToken(token)
 		if e != nil {
@@ -95,11 +116,32 @@ func (s *Service) Transition(ctx context.Context, id uint64, kind, token string,
 	if err != nil {
 		return err
 	}
-	actual, cause := p.Inspect(ctx, ref)
+	expired := volumeID != "" && !nowUTC().Before(op.DeadlineAt)
+	var actual sandboxcore.Observation
+	var cause error
+	if expired {
+		cause = fail("SANDBOX_RECOVERY_TIMEOUT")
+	} else {
+		actual, cause = p.Inspect(ctx, ref)
+	}
+	// A failed precondition is definitive. An ambiguous DELETE must only be observed.
+	refused := volumeID != "" && fresh && (cause != nil || actual.ExitedVolumeID != volumeID)
+	if refused && cause == nil {
+		cause = fail("SANDBOX_STATE_CONFLICT")
+	}
 	target := map[string]string{"delete": "terminated", "pause": "paused", "resume": "ready"}[kind]
 	done := func() bool { return actual.State == target || kind == "delete" && actual.State == "absent" }
 	if cause == nil && !done() && fresh {
-		if kind == "delete" {
+		if volumeID != "" {
+			control, ok := p.(exitedTerminator)
+			if !ok {
+				cause = fail("SANDBOX_LIFECYCLE_UNSUPPORTED")
+				refused = true
+			} else {
+				cause = control.TerminateExited(ctx, ref, volumeID)
+				refused = cause != nil && !uncertain(cause)
+			}
+		} else if kind == "delete" {
 			cause = p.Terminate(ctx, ref)
 		} else {
 			control, ok := p.(sandboxcore.LifecycleControl)
@@ -114,7 +156,7 @@ func (s *Service) Transition(ctx context.Context, id uint64, kind, token string,
 		// Inspect even after a lost acknowledgement; never repeat the mutation.
 		if observed, e := p.Inspect(ctx, ref); e == nil {
 			actual = observed
-			if done() {
+			if done() && !refused {
 				cause = nil
 			}
 		} else {
@@ -156,6 +198,15 @@ func (s *Service) Transition(ctx context.Context, id uint64, kind, token string,
 			v.State = target
 			if kind == "delete" {
 				v.FinishedAt = &now
+			}
+		} else if refused || expired {
+			row.Status = "failed"
+			row.FinishedAt = &now
+			code := errorCode(cause)
+			row.ErrorCode = &code
+			v.State = actual.State
+			if expired || v.State == "" || v.State == "absent" {
+				v.State = "unknown"
 			}
 		} else {
 			row.Status = "outcome_unknown"

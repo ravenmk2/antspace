@@ -71,6 +71,25 @@ func (t *agentsTx) PoolComputers(agent uint64, lock bool) ([]a.CloudComputerRow,
 	}
 	return v, e
 }
+
+// Keyset pagination keeps a startup pass stable as earlier rows leave ready.
+func (t *agentsTx) RecoveryComputers(generation, instance, after uint64, limit int) ([]a.CloudComputerRow, error) {
+	query := `SELECT c.id,c.sandbox_instance_id,c.backend_generation,c.storage_generation,c.volume_id,
+        s.remote_id AS runtime_id,s.creation_token AS runtime_creation_token
+        FROM cloud_computer c JOIN sandbox_instance s ON s.id=c.sandbox_instance_id
+        WHERE c.id>? AND c.backend_generation=? AND s.backend_generation=c.backend_generation
+        AND c.state='ready' AND c.deleted_at IS NULL AND c.volume_state='ready' AND c.volume_id IS NOT NULL
+        AND s.state='ready' AND s.finished_at IS NULL AND s.remote_id IS NOT NULL AND s.expires_at IS NULL`
+	args := []any{after, generation}
+	if instance != 0 {
+		query += " AND c.sandbox_instance_id=?"
+		args = append(args, instance)
+	}
+	var rows []a.CloudComputerRow
+	err := t.tx.SelectContext(t.ctx, &rows, query+" ORDER BY c.id LIMIT ?", append(args, limit)...)
+	return rows, err
+}
+
 func (t *agentsTx) Computers(q a.CloudQuery) ([]a.CloudComputerRow, int, error) {
 	where, args := " WHERE 1=1", []any{}
 	if q.OwnerUserID != 0 {

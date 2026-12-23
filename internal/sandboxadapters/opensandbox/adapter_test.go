@@ -399,3 +399,59 @@ func TestNativeFileTransportAcceptsCleanAbsolutePaths(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestExitedVolumeRecoveryGuard(t *testing.T) {
+	volume := strings.Repeat("c", 32)
+	for _, tc := range []struct {
+		name           string
+		state          sdk.SandboxState
+		reason, volume string
+		eligible       bool
+	}{
+		{"exit", sdk.StateFailed, "CONTAINER_EXITED_ERROR", volume, true},
+		{"other failure", sdk.StateFailed, "OTHER", volume, false},
+		{"running", sdk.StateRunning, "CONTAINER_EXITED_ERROR", volume, false},
+		{"paused", sdk.StatePaused, "", volume, false},
+		{"volume missing", sdk.StateFailed, "CONTAINER_EXITED_ERROR", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			info := testInfo()
+			info.Status.State, info.Status.Reason = tc.state, tc.reason
+			info.Metadata["antspace_volume_id"] = tc.volume
+			var deletes atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == "DELETE" {
+					deletes.Add(1)
+					w.WriteHeader(204)
+					return
+				}
+				jsonReply(t, w, info)
+			}))
+			defer server.Close()
+			f := testFactory(t)
+			var notified uint64
+			f.OnContainerExit = func(id uint64) { notified = id }
+			p, err := f.Open(t.Context(), sandboxcore.Connection{Endpoint: server.URL, AccessMode: "direct", APIKey: "test", ControlKey: []byte(strings.Repeat("k", 32))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref := testRef()
+			if tc.state != sdk.StateRunning {
+				if err = p.Health(t.Context(), &ref); err == nil {
+					t.Fatal("unexpected health")
+				}
+				if (notified == ref.Ownership.InstanceID) != tc.eligible {
+					t.Fatal("wrong notification", notified)
+				}
+			}
+			adapter := p.(*Provider)
+			if err = adapter.TerminateExited(t.Context(), ref, strings.Repeat("e", 32)); err == nil {
+				t.Fatal("accepted a different volume")
+			}
+			err = adapter.TerminateExited(t.Context(), ref, volume)
+			if (err == nil) != tc.eligible || (deletes.Load() == 1) != tc.eligible {
+				t.Fatal("unexpected delete", deletes.Load(), err)
+			}
+		})
+	}
+}

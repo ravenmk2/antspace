@@ -88,9 +88,11 @@ type CreateSpec struct {
 }
 
 type Observation struct {
-	Ref       ResourceRef
-	State     string // starting, ready, unhealthy, terminated, absent, unknown
-	ExpiresAt *time.Time
+	// ExitedVolumeID is set only for confirmed container exits with a named data volume.
+	ExitedVolumeID string `json:"-"`
+	Ref            ResourceRef
+	State          string // starting, ready, unhealthy, terminated, absent, unknown
+	ExpiresAt      *time.Time
 }
 
 type ResourcePage struct {

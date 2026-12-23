@@ -31,8 +31,9 @@ const (
 )
 
 type Factory struct {
-	endpoints *endpointCache
-	streams   *commandStreams
+	OnContainerExit func(uint64)
+	endpoints       *endpointCache
+	streams         *commandStreams
 }
 
 // NewFactory shares validated download addresses across short-lived providers.
@@ -46,13 +47,14 @@ var _ sandboxcore.Factory = Factory{}
 var _ sandboxcore.Provider = (*Provider)(nil)
 
 type Provider struct {
-	streams       *commandStreams
-	connection    sandboxcore.Connection
-	base          *url.URL
-	lifecycle     *sdk.LifecycleClient
-	http          *http.Client
-	endpoints     *endpointCache
-	connectionKey [32]byte
+	onContainerExit func(uint64)
+	streams         *commandStreams
+	connection      sandboxcore.Connection
+	base            *url.URL
+	lifecycle       *sdk.LifecycleClient
+	http            *http.Client
+	endpoints       *endpointCache
+	connectionKey   [32]byte
 }
 
 func (f Factory) Open(ctx context.Context, c sandboxcore.Connection) (sandboxcore.Provider, error) {
@@ -82,7 +84,7 @@ func (f Factory) Open(ctx context.Context, c sandboxcore.Connection) (sandboxcor
 	client := &http.Client{Transport: boundedTransport{base: transport}, Timeout: c.OperationTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	c.ControlKey = append([]byte(nil), c.ControlKey...)
-	return &Provider{streams: f.streams, connection: c, base: base, http: client, endpoints: f.endpoints, connectionKey: endpointConnectionKey(c), lifecycle: sdk.NewLifecycleClientWithCache(strings.TrimRight(base.String(), "/")+"/v1", c.APIKey, nil, sdk.WithHTTPClient(client))}, nil
+	return &Provider{onContainerExit: f.OnContainerExit, streams: f.streams, connection: c, base: base, http: client, endpoints: f.endpoints, connectionKey: endpointConnectionKey(c), lifecycle: sdk.NewLifecycleClientWithCache(strings.TrimRight(base.String(), "/")+"/v1", c.APIKey, nil, sdk.WithHTTPClient(client))}, nil
 }
 
 func connectionURL(raw string) (*url.URL, error) {
@@ -191,9 +193,24 @@ func (p *Provider) Find(ctx context.Context, owner sandboxcore.Ownership, page, 
 }
 
 func (p *Provider) Terminate(ctx context.Context, ref sandboxcore.ResourceRef) error {
+	return p.terminate(ctx, ref, "")
+}
+
+// TerminateExited rechecks the condition immediately before sending DELETE.
+func (p *Provider) TerminateExited(ctx context.Context, ref sandboxcore.ResourceRef, volumeID string) error {
+	if !lowerHex32(volumeID) {
+		return failure("SANDBOX_VOLUME_INVALID", false)
+	}
+	return p.terminate(ctx, ref, volumeID)
+}
+
+func (p *Provider) terminate(ctx context.Context, ref sandboxcore.ResourceRef, volumeID string) error {
 	observed, err := p.Inspect(ctx, ref)
 	if err != nil {
 		return err
+	}
+	if volumeID != "" && observed.ExitedVolumeID != volumeID {
+		return failure("SANDBOX_STATE_CONFLICT", false)
 	}
 	if observed.State == "absent" || observed.State == "terminated" {
 		return nil
@@ -264,6 +281,9 @@ func (p *Provider) dataEndpoint(ctx context.Context, ref sandboxcore.ResourceRef
 		return nil, err
 	}
 	if observed.State != "ready" {
+		if observed.ExitedVolumeID != "" && p.onContainerExit != nil {
+			p.onContainerExit(ref.Ownership.InstanceID)
+		}
 		return nil, failure("SANDBOX_NOT_READY", false)
 	}
 	proxy := p.connection.AccessMode == "server_proxy"
@@ -403,6 +423,9 @@ func observe(ref sandboxcore.ResourceRef, info *sdk.SandboxInfo) (sandboxcore.Ob
 		out.State = "pausing"
 	case sdk.StateFailed:
 		out.State = "unhealthy"
+		if info.Status.Reason == "CONTAINER_EXITED_ERROR" && lowerHex32(info.Metadata["antspace_volume_id"]) {
+			out.ExitedVolumeID = info.Metadata["antspace_volume_id"]
+		}
 	}
 	return out, nil
 }

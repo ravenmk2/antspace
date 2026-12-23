@@ -100,6 +100,7 @@ type CloudRepository interface {
 	PersonalComputer(uint64, bool) (*CloudComputerRow, error)
 	DedicatedComputer(agent, user uint64) (*CloudComputerRow, error)
 	PoolComputers(uint64, bool) ([]CloudComputerRow, error)
+	RecoveryComputers(generation, instance, after uint64, limit int) ([]CloudComputerRow, error)
 	Computers(CloudQuery) ([]CloudComputerRow, int, error)
 	InsertComputer(*CloudComputerRow) error
 	SaveComputer(*CloudComputerRow) error

@@ -354,7 +354,7 @@ func (s *CloudService) createCloudLease(tx identity.Tx, computer *CloudComputerR
 
 type cloudOperationIntent = cloudcomputers.OperationIntent
 
-func (s *CloudService) queueCloudOperation(cr CloudRepository, connection *SandboxConnection, v *CloudComputerRow, kind, actorKind, actorID string, receipt, _ *uint64, now time.Time) (*CloudOperationRow, error) {
+func (s *CloudService) queueCloudOperation(cr CloudRepository, connection *SandboxConnection, v *CloudComputerRow, kind, actorKind, actorID string, receipt *uint64, recovery *cloudcomputers.Environment, now time.Time) (*CloudOperationRow, error) {
 	if connection.Endpoint == nil && (kind != "delete" || v.RuntimeID != nil || v.VolumeID != nil) {
 		return nil, httpx.E(409, "SANDBOX_NOT_CONFIGURED", "请管理员配置沙箱服务连接")
 	}
@@ -382,16 +382,24 @@ func (s *CloudService) queueCloudOperation(cr CloudRepository, connection *Sandb
 	op := &CloudOperationRow{ComputerID: v.ID, Kind: kind, Status: "queued", OperationToken: cryptox.ID(), CommandReceiptID: receipt, BackendGeneration: v.BackendGeneration, InstanceID: v.InstanceID, StorageGeneration: v.StorageGeneration, Intent: json.RawMessage(`{}`), Observation: json.RawMessage(`{}`), ActorKind: actorKind, ActorID: actorID, ExecutorEpoch: s.Epoch, FenceVersion: 1, CreatedAt: now, UpdatedAt: now, DeadlineAt: now.Add(5 * time.Minute)}
 	switch kind {
 	case "create", "rebuild":
-		spec, e := cr.BoundSandboxSpec(v.PoolAgentID)
-		if e != nil {
-			return nil, e
-		}
-		if spec == nil {
-			return nil, httpx.E(409, "CLOUD_SPEC_NOT_CONFIGURED", "尚未选择云电脑沙箱规格，请联系管理员")
-		}
-		frozen, e := spec.snapshot()
-		if e != nil {
-			return nil, e
+		var frozen cloudcomputers.Environment
+		if recovery != nil {
+			frozen = *recovery
+			op.TargetSpecID, op.TargetSpecVersion = v.AppliedSpecID, v.AppliedSpecVersion
+			intent.ExitRecovery = true
+		} else {
+			spec, err := cr.BoundSandboxSpec(v.PoolAgentID)
+			if err != nil {
+				return nil, err
+			}
+			if spec == nil {
+				return nil, httpx.E(409, "CLOUD_SPEC_NOT_CONFIGURED", "尚未选择云电脑沙箱规格，请联系管理员")
+			}
+			frozen, e = spec.snapshot()
+			if e != nil {
+				return nil, e
+			}
+			op.TargetSpecID, op.TargetSpecVersion = &spec.ID, &spec.ConfigVersion
 		}
 		op.TargetEnvironment, e = json.Marshal(frozen)
 		if e != nil {
@@ -401,7 +409,6 @@ func (s *CloudService) queueCloudOperation(cr CloudRepository, connection *Sandb
 		if e != nil {
 			return nil, e
 		}
-		op.TargetSpecID, op.TargetSpecVersion = &spec.ID, &spec.ConfigVersion
 		if kind == "rebuild" && v.VolumeID == nil {
 			return nil, httpx.E(409, "CLOUD_VOLUME_MISSING", "原数据卷身份缺失，不能自动建立空卷")
 		}

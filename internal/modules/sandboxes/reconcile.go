@@ -76,13 +76,14 @@ func (s *Service) Reconcile(ctx context.Context, limit int) error {
 			_, err = s.Create(ctx, op.InstanceID, spec)
 		case "delete", "pause", "resume":
 			var intent struct {
-				Force bool `json:"force"`
+				Force          bool   `json:"force"`
+				ExitedVolumeID string `json:"exited_volume_id"`
 			}
 			if json.Unmarshal(op.Intent, &intent) != nil {
 				failures = append(failures, fail("SANDBOX_INTENT_INVALID"))
 				continue
 			}
-			err = s.Transition(ctx, op.InstanceID, op.Kind, op.Token, intent.Force)
+			err = s.transition(ctx, op.InstanceID, op.Kind, op.Token, intent.Force, intent.ExitedVolumeID)
 		default:
 			continue
 		}

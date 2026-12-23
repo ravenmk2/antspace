@@ -42,6 +42,7 @@ type CloudService struct {
 	skillMu             sync.Mutex
 	skillPreparations   map[string]chan struct{}
 	resourceRecovery    sandboxes.RecoveryCursor
+	Recovery            *CloudRecovery
 }
 
 // SandboxAccess is an internal capability for one exact computer generation.

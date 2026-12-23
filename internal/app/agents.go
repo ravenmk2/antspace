@@ -71,7 +71,9 @@ func newAgentApplication(dataDir string, installer *install.Service, accounts *i
 		return client.Open(ctx)
 	}
 	streams := opensandbox.NewFactory(filepath.Join(dataDir, "agents", "command-logs"))
-	sandboxes := &agents.CloudService{Host: service, CredentialCipher: installer.CredentialSecret, Connection: installer.SandboxConnection, ControlKey: installer.SandboxControlKey, InstallationID: installer.SandboxInstallationID, Epoch: epoch, ReadSavedOutput: streams.ReadSavedOutput, Factory: streams, ProtectedTargets: func() ([]string, error) { return agentSandboxProtectedTargets(installer) }}
+	recovery := agents.NewCloudRecovery()
+	streams.OnContainerExit = recovery.Notify
+	sandboxes := &agents.CloudService{Recovery: recovery, Host: service, CredentialCipher: installer.CredentialSecret, Connection: installer.SandboxConnection, ControlKey: installer.SandboxControlKey, InstallationID: installer.SandboxInstallationID, Epoch: epoch, ReadSavedOutput: streams.ReadSavedOutput, Factory: streams, ProtectedTargets: func() ([]string, error) { return agentSandboxProtectedTargets(installer) }}
 	sandboxes.PrepareWorkspace = sandboxes.InitializeComputer
 	sandboxes.VerifyEnvironment = sandboxes.VerifyWorkspaceEnvironment
 	sandboxes.ExecutionReconciler = sandboxes.ReconcileExecutions
@@ -271,6 +273,11 @@ func maintainAgentResources(ctx context.Context, installer *install.Service, app
 			}, func(err error) { logger.Error("sandbox maintenance failed", "error", err) })
 		})
 	}
+	workers.Go(func() {
+		app.Sandboxes.RunCloudRecovery(ctx, func(err error) {
+			logger.Error("cloud computer recovery failed", "error", err)
+		})
+	})
 	workers.Go(func() { app.Resources.RunMCPDebugCleanup(ctx) })
 	workers.Wait()
 }

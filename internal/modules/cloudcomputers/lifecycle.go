@@ -92,7 +92,9 @@ func (s *Service) claimCloudOperation(ctx context.Context, id uint64) (*cloudCla
 		op.FenceVersion++
 		op.Status = "running"
 		op.UpdatedAt = now
-		op.DeadlineAt = now.Add(5 * time.Minute)
+		if !c.Intent.ExitRecovery {
+			op.DeadlineAt = now.Add(5 * time.Minute)
+		}
 		if op.StartedAt == nil {
 			op.StartedAt = &now
 		}
@@ -162,6 +164,12 @@ func (s *Service) terminateCloudRuntime(ctx context.Context, c *cloudClaim, _ sa
 	if c.Intent.OriginalRuntime == nil {
 		return nil
 	}
+	if c.Intent.ExitRecovery {
+		if c.Computer.VolumeID == nil || c.Intent.VolumeNew {
+			return integrity()
+		}
+		return s.Sandboxes.DeleteExited(ctx, c.Intent.OriginalRuntime.Ownership.InstanceID, "delete/"+c.Operation.OperationToken, *c.Computer.VolumeID)
+	}
 	return s.Sandboxes.Transition(ctx, c.Intent.OriginalRuntime.Ownership.InstanceID, "delete", "delete/"+c.Operation.OperationToken, false)
 }
 
@@ -197,15 +205,7 @@ func (s *Service) observeCreated(ctx context.Context, c *cloudClaim, actual sand
 	})
 }
 func (s *Service) provisionCloud(ctx context.Context, c *cloudClaim, p sandboxcore.Provider) error {
-	if c.Operation.Kind == "rebuild" && c.Intent.Phase == "start" {
-		if e := s.terminateCloudRuntime(ctx, c, p); e != nil {
-			return e
-		}
-		c.Intent.Phase = "create"
-		if e := s.recordCloudIntent(ctx, c); e != nil {
-			return e
-		}
-	}
+	// Validate the replacement environment and network policy before retiring the original.
 	if c.Intent.Create == nil {
 		spec, e := s.createSpec(c)
 		if e != nil {
@@ -213,6 +213,15 @@ func (s *Service) provisionCloud(ctx context.Context, c *cloudClaim, p sandboxco
 		}
 		c.Intent.Create = &spec
 		if e = s.recordCloudIntent(ctx, c); e != nil {
+			return e
+		}
+	}
+	if c.Operation.Kind == "rebuild" && c.Intent.Phase == "start" {
+		if e := s.terminateCloudRuntime(ctx, c, p); e != nil {
+			return e
+		}
+		c.Intent.Phase = "create"
+		if e := s.recordCloudIntent(ctx, c); e != nil {
 			return e
 		}
 	}
@@ -371,7 +380,13 @@ func (s *Service) finishCloudOperation(ctx context.Context, c *cloudClaim, cause
 				v.VolumeCleanupState = "completed"
 			}
 		case "failed":
-			if op.Kind == "delete" {
+			if c.Intent.ExitRecovery && c.Intent.Phase == "start" && c.Intent.OriginalRuntime != nil {
+				// The replacement has not been created. Keep the original identity
+				// when host recovery won the race or termination was refused.
+				if e = restoreOriginal(cr, v, c.Intent.OriginalRuntime, now); e != nil {
+					return e
+				}
+			} else if op.Kind == "delete" {
 				v.State = "deleting"
 				v.VolumeCleanupState = "failed"
 			} else {
@@ -400,12 +415,52 @@ func (s *Service) finishCloudOperation(ctx context.Context, c *cloudClaim, cause
 		return nil
 	})
 }
+func restoreOriginal(cr Repository, v *Computer, ref *sandboxcore.ResourceRef, now time.Time) error {
+	repo := cr.Sandbox()
+	old, e := repo.Instance(ref.Ownership.InstanceID, true)
+	if e != nil {
+		return e
+	}
+	if old == nil || old.RemoteID == nil || *old.RemoteID != ref.RemoteID || old.CreationToken != ref.Ownership.CreationToken {
+		return integrity()
+	}
+	reserved, e := repo.Instance(v.InstanceID, true)
+	if e != nil {
+		return e
+	}
+	if reserved == nil || reserved.State != "reserved" {
+		return integrity()
+	}
+	reserved.State = "terminated"
+	reserved.FinishedAt = &now
+	reserved.UpdatedAt = now
+	reserved.RowVersion++
+	if e = repo.SaveInstance(reserved); e != nil {
+		return e
+	}
+	v.InstanceID, v.RuntimeID, v.RuntimeCreationToken = old.ID, old.RemoteID, &old.CreationToken
+	v.EffectiveEnvironment, v.Capabilities, v.LastObservedAt = old.EffectiveConfig, old.Capabilities, old.LastObservedAt
+	v.State = "unavailable"
+	if old.State == "ready" || old.State == "paused" {
+		v.State = old.State
+		v.ErrorCode = nil
+	}
+	return nil
+}
+
 func (s *Service) ProcessOperation(ctx context.Context, id uint64) error {
 	c, e := s.claimCloudOperation(ctx, id)
 	if e != nil || c == nil {
 		return e
 	}
-	bounded, cancel := context.WithTimeout(ctx, 4*time.Minute)
+	deadline := time.Now().Add(4 * time.Minute)
+	if c.Intent.ExitRecovery && c.Operation.DeadlineAt.Before(deadline) {
+		deadline = c.Operation.DeadlineAt
+		if !time.Now().Before(deadline) {
+			return s.finishCloudOperation(ctx, c, &sandboxcore.Error{Code: "CLOUD_RECOVERY_TIMEOUT"})
+		}
+	}
+	bounded, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	if c.Operation.Kind == "delete" && c.Computer.RuntimeID == nil && c.Computer.VolumeID == nil {
 		return s.finishCloudOperation(ctx, c, nil)

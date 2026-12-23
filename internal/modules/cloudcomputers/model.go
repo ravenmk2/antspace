@@ -105,6 +105,7 @@ type Connection struct {
 }
 
 type OperationIntent struct {
+	ExitRecovery    bool                     `json:"exit_recovery,omitempty"`
 	OriginalRuntime *sandboxcore.ResourceRef `json:"original_runtime,omitempty"`
 	Create          *sandboxcore.CreateSpec  `json:"create,omitempty"`
 	CreateSent      bool                     `json:"create_sent"`
@@ -127,6 +128,7 @@ type Access struct {
 	CWD                                                          string
 }
 type Repository interface {
+	Sandbox() sandboxes.Repository
 	Computer(uint64, bool) (*Computer, error)
 	SaveComputer(*Computer) error
 	CloudOperation(uint64, bool) (*Operation, error)

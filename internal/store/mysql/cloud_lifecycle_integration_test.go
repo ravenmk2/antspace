@@ -18,6 +18,14 @@ import (
 	sb "github.com/ravenmk2/antspace/internal/sandboxcore"
 )
 
+func (p *sandboxMemoryProvider) TerminateExited(ctx context.Context, ref sb.ResourceRef, volume string) error {
+	actual, err := p.Inspect(ctx, ref)
+	if err != nil || actual.ExitedVolumeID != volume {
+		return &sb.Error{Code: "SANDBOX_STATE_CONFLICT"}
+	}
+	return p.Terminate(ctx, ref)
+}
+
 func fixtureConnection() (*a.SandboxConnection, error) {
 	return &a.SandboxConnection{BackendType: "opensandbox", Endpoint: new("https://cloud.invalid"), AccessMode: "direct", APIKey: "fixture", ConnectTimeout: 10, OperationTimeout: 300, BackendGeneration: 1, MaintenanceState: "normal"}, nil
 }
@@ -217,6 +225,21 @@ func cloudLifecycleIntegration(t *testing.T, f *agentIntegrationFixture) {
 		}
 		_, err = svc.MaintainComputer(ctx, f.AdminToken, before.ID, current.Tag, cryptox.ID(), a.CloudMaintenanceWrite{Action: "rebuild"})
 		modelsExpectCode(t, err, "CLOUD_COMPUTER_BUSY")
+		original := remote.resources[*before.RuntimeID]
+		exited := original
+		exited.State, exited.ExitedVolumeID = "unhealthy", *before.VolumeID
+		recoverExit := func(id uint64) {
+			t.Helper()
+			if e := svc.RecoverExited(ctx, id); e != nil {
+				t.Fatal(e)
+			}
+		}
+		remote.resources[*before.RuntimeID] = exited
+		recoverExit(before.InstanceID)
+		if v := readComputer(first.Binding.ComputerID); v.InstanceID != before.InstanceID || v.State != "ready" {
+			t.Fatal("replaced busy computer")
+		}
+		remote.resources[*before.RuntimeID] = original
 		finish(first)
 		finish(second)
 		detail, err := host.GetSession(ctx, f.AdminToken, uint64(first.Ref.SessionID))
@@ -240,6 +263,36 @@ func cloudLifecycleIntegration(t *testing.T, f *agentIntegrationFixture) {
 		if string(unchanged.Environment) != string(before.Environment) {
 			t.Fatal("template edit changed an existing computer")
 		}
+		remote.resources[*before.RuntimeID] = exited
+		recoverExit(0)
+		queued := readComputer(first.Binding.ComputerID)
+		if queued.InstanceID == before.InstanceID || queued.State != "provisioning" {
+			t.Fatal("missing recovery", queued.State)
+		}
+		// Host recovered after inspection. Do not delete a healthy container.
+		remote.resources[*before.RuntimeID] = original
+		if err = svc.ProcessPending(ctx, 50); err != nil {
+			t.Fatal(err)
+		}
+		if v := readComputer(first.Binding.ComputerID); v.InstanceID != before.InstanceID || v.State != "ready" || *v.RuntimeID != *before.RuntimeID {
+			t.Fatal("lost recovered instance", v.State)
+		}
+		remote.resources[*before.RuntimeID] = exited
+		count := len(remote.specs)
+		recoverExit(before.InstanceID)
+		recoverExit(before.InstanceID)
+		if err = svc.ProcessPending(ctx, 50); err != nil {
+			t.Fatal(err)
+		}
+		restored := readComputer(first.Binding.ComputerID)
+		if restored.State != "ready" || restored.InstanceID == before.InstanceID || restored.StorageGeneration != before.StorageGeneration || len(remote.specs) != count+1 {
+			t.Fatal("recovery did not complete exactly once", restored.State)
+		}
+		specUsed := remote.specs[count]
+		if specUsed.Mount.CreateIfMissing || specUsed.Mount.VolumeName != *before.VolumeName || specUsed.Config.Environment.Image != "test/runtime:fixed" {
+			t.Fatal("recovery changed volume or used an edited template")
+		}
+		before = restored
 		maintain(first.Binding.ComputerID, "rebuild")
 		after := readComputer(first.Binding.ComputerID)
 		if after.State != "ready" || after.StorageGeneration != before.StorageGeneration || after.InstanceID != before.InstanceID+1 || after.VolumeName == nil || before.VolumeName == nil || *after.VolumeName != *before.VolumeName {
