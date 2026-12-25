@@ -57,6 +57,7 @@ type SandboxAccess struct {
 	CWD                                                          string
 	ReferenceIDs                                                 []uint64
 	Execution                                                    *agentcore.ExecutionRef
+	commandReadID                                                uint64
 }
 type CloudConnection = cloudcomputers.Connection
 

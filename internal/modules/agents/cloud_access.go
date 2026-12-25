@@ -135,6 +135,9 @@ func (s *CloudService) AcquireExecutionComputer(ctx context.Context, ref agentco
 		}
 		out.CWD = x.Context.Row.CWD
 		out.Execution = &ref
+		if holderKind == "tool_call" && holderID == idString(call.ID) && isCommandRead(call) {
+			out.commandReadID = call.ID
+		}
 		return s.acquireReferences(st, repo, out, holderKind, holderID)
 	})
 	if e != nil {
@@ -196,7 +199,30 @@ func (s *CloudService) finishReferences(ctx context.Context, access *SandboxAcce
 	}
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	return s.cloudBackground(cleanup, func(_ identity.Tx, _ Repository, st StateRepository, repo CloudRepository) error {
+	var receipt agentcore.CommitReceipt
+	err := s.cloudBackground(cleanup, func(_ identity.Tx, _ Repository, st StateRepository, repo CloudRepository) error {
+		receipt = agentcore.CommitReceipt{}
+		// Serialize the observer's return with EndRoot, in the same lock
+		// order as acquisition. The later transaction sees both facts.
+		var session *SessionRow
+		var read *ToolCallRow
+		if state == "released" && access.commandReadID != 0 {
+			ref := access.Execution
+			var err error
+			session, err = st.Session(uint64(ref.SessionID), true)
+			if err != nil {
+				return err
+			}
+			read, err = st.ToolCall(access.commandReadID, true)
+			if err != nil {
+				return err
+			}
+			if session == nil || read == nil || !isCommandRead(read) || read.SessionID != session.ID ||
+				read.RunID != uint64(ref.RunID) || read.RootRunID != access.BindingID ||
+				read.ExecutorEpoch != ref.Epoch || read.FenceVersion != ref.Fence {
+				return integrity()
+			}
+		}
 		// Lock the same resource before references: maintenance/GC cannot slip
 		// between the verification and reference transition.
 		if _, e := repo.Computer(access.ComputerID, true); e != nil {
@@ -233,8 +259,17 @@ func (s *CloudService) finishReferences(ctx context.Context, access *SandboxAcce
 				return e
 			}
 		}
+		if read != nil && read.Status == "outcome_unknown" && read.ReconciledOutcome == nil {
+			var err error
+			receipt, err = saveReconciliation(st, session, read, "cancelled", nil, "command_observer_stopped", now)
+			return err
+		}
 		return nil
 	})
+	if err == nil && len(receipt.Ranges) != 0 && s.Host.Committed != nil {
+		s.Host.Committed(cleanup, receipt)
+	}
+	return err
 }
 
 // ReleaseReferences is called only by trusted host code after verified physical

@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"time"
 	"unicode/utf8"
@@ -42,6 +43,38 @@ type CommandTask struct {
 	Description string `json:"description"`
 	State       string `json:"state"`
 	ExitCode    *int   `json:"exit_code"`
+}
+
+// These built-ins observe a process. Its launch and cancellation have
+// independent execution records and must never be inferred from a read.
+func isCommandRead(call *ToolCallRow) bool {
+	return call.MCPBindingID == nil && call.ExecutionClass == "read_only" && call.DispatchToken != nil &&
+		(call.ToolKey == "task_list" || call.ToolKey == "task_output")
+}
+
+func reconcileEndedCommandReads(st StateRepository, session *SessionRow, tools []ToolCallRow, now time.Time) error {
+	for i := range tools {
+		call := &tools[i]
+		if !isCommandRead(call) || call.Status != "outcome_unknown" || call.ReconciledOutcome != nil {
+			continue
+		}
+		// TaskList is local and serialized by this session lock. TaskOutput
+		// must acquire its references under the same lock before remote I/O.
+		// If still active, finishReferences will reconcile on return.
+		refs, err := st.HolderReferences("tool_call", idString(call.ID), true)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(refs, func(ref ResourceReferenceRow) bool {
+			return ref.State != "released" || ref.ReleasedAt == nil
+		}) {
+			continue
+		}
+		if _, err = saveReconciliation(st, session, call, "cancelled", nil, "command_observer_stopped", now); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *CloudService) TaskList(ctx context.Context, ref agentcore.ExecutionRef, callID uint64) ([]CommandTask, error) {

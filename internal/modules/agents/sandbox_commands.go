@@ -846,6 +846,11 @@ func (s *CloudService) reconcileCommandReadReferences(ctx context.Context, bindi
 			if call.ToolKey != "task_list" && call.ToolKey != "task_output" && call.ToolKey != "task_kill" {
 				continue
 			}
+			// A logical stop does not prove the current observer has returned.
+			// Its own release callback will publish that evidence.
+			if isCommandRead(call) && call.ExecutorEpoch == s.Epoch && call.Status == "outcome_unknown" && call.ReconciledOutcome == nil {
+				continue
+			}
 			// These calls only observe or request cancellation. The actual process
 			// keeps independent sandbox_execution references until its exit is known.
 			held, e := repo.HolderReferences("tool_call", ref.HolderID, true)

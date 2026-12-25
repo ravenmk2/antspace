@@ -13,6 +13,8 @@ import (
 	"github.com/ravenmk2/antspace/internal/modelcore"
 	a "github.com/ravenmk2/antspace/internal/modules/agents"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
+	"github.com/ravenmk2/antspace/internal/platform/cryptox"
+	"github.com/ravenmk2/antspace/internal/platform/workqueue"
 	sb "github.com/ravenmk2/antspace/internal/sandboxcore"
 )
 
@@ -104,7 +106,11 @@ func sandboxCommandsIntegration(t *testing.T, f *agentIntegrationFixture) {
 	t.Cleanup(func() { host.Catalog, host.Epoch, host.Sandboxes = oldCatalog, oldEpoch, oldSandboxes })
 	host.Epoch = "sandbox-command-test"
 	host.Catalog = a.ResourceCatalog{Tool: func(_ context.Context, _ identity.Tx, key string) (*a.ToolDescriptor, error) {
-		return &a.ToolDescriptor{Key: key, Name: key, Source: a.ToolSource{Kind: "builtin"}, ExecutionClass: "sandbox", RequiresSandbox: true, ParallelSafe: true, SupportedPolicies: []string{"allow", "deny", "confirm"}, Availability: a.Availability{Available: true}, Definition: modelcore.Tool{Name: key, Description: "Controlled command fixture", InputSchema: json.RawMessage(`{"type":"object"}`)}}, nil
+		class := "side_effect"
+		if key == "task_output" || key == "task_list" {
+			class = "read_only"
+		}
+		return &a.ToolDescriptor{Key: key, Name: key, Source: a.ToolSource{Kind: "builtin"}, ExecutionClass: class, RequiresSandbox: true, ParallelSafe: true, SupportedPolicies: []string{"allow", "deny", "confirm"}, Availability: a.Availability{Available: true}, Definition: modelcore.Tool{Name: key, Description: "Controlled command fixture", InputSchema: json.RawMessage(`{"type":"object"}`)}}, nil
 	}, AuthorizeTool: func(context.Context, identity.Tx, core.ExecutionContext, a.ToolDescriptor, json.RawMessage, json.RawMessage) (json.RawMessage, error) {
 		return json.RawMessage(`{"authorized":true}`), nil
 	}}
@@ -251,6 +257,11 @@ func sandboxCommandsIntegration(t *testing.T, f *agentIntegrationFixture) {
 	if task := readTask(); task.State != "completed" || task.ExitCode == nil || *task.ExitCode != 143 {
 		t.Fatalf("replayed task: %+v", task)
 	}
+	for _, order := range []string{"read_first", "stop_first", "restart", "task_list"} {
+		t.Run(order, func(t *testing.T) {
+			stoppedObservationIntegration(t, f, agent.ID, svc, remote, order)
+		})
+	}
 	// Unknown-without-ID survives root termination and process restart without
 	// repeating the POST. Only physical instance termination frees occupancy.
 	y := runtimeClaim(t, f, runtimeSession(t, f, agent.ID).Configuration.ID, "uncertain command")
@@ -316,6 +327,138 @@ func sandboxCommandsIntegration(t *testing.T, f *agentIntegrationFixture) {
 	if e = f.Store.db.GetContext(ctx, &unavailable, "SELECT COUNT(*) FROM cloud_computer WHERE id=? AND state='unavailable' AND deleted_at IS NULL", uint64(yBinding.ComputerID)); e != nil || unavailable != 1 {
 		t.Fatal("runtime absence changed the logical computer identity", e)
 	}
+}
+
+func stoppedObservationIntegration(t *testing.T, f *agentIntegrationFixture, agent uint64, svc *a.CloudService, remote *commandMemoryProvider, order string) {
+	t.Helper()
+	ctx, host := f.Context, f.Agents
+	session := runtimeSession(t, f, agent).Configuration.ID
+	x := runtimeClaim(t, f, session, "stop during output")
+	binding, err := svc.Acquire(ctx, x)
+	if err != nil || binding == nil {
+		t.Fatal("acquire", err)
+	}
+	if _, err = host.ActivateBinding(ctx, x.Ref, *binding); err != nil {
+		t.Fatal(err)
+	}
+	x.Binding = binding
+	req := a.CommandRequest{Description: "Background task", Command: "printf output", WaitMS: new(int)}
+	args, _ := json.Marshal(req)
+	launch := commandDeclare(t, f, x, 1, "exec", string(args))
+	result, err := svc.ExecuteCommand(ctx, x.Ref, uint64(launch.ID), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commandComplete(t, f, x, launch, result)
+	id := result.Execution.ExecutionID
+	key, input := "task_output", fmt.Sprintf(`{"task_id":"%d"}`, id)
+	if order == "task_list" {
+		key, input = "task_list", "{}"
+	}
+	read := commandDeclare(t, f, x, 2, key, input)
+	var access *a.SandboxAccess
+	switch order {
+	case "task_list":
+		if _, err = svc.TaskList(ctx, x.Ref, uint64(read.ID)); err != nil {
+			t.Fatal(err)
+		}
+	case "read_first":
+		// Stop fences the callback between releasing the references and
+		// committing the tool result.
+		if _, err = svc.TaskOutput(ctx, x.Ref, uint64(read.ID), id, "", 0); err != nil {
+			t.Fatal(err)
+		}
+	default:
+		// Hold the same references as TaskOutput during its remote read.
+		access, err = svc.AcquireExecutionComputer(ctx, x.Ref, uint64(read.ID), "tool_call", fmt.Sprint(uint64(read.ID)))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = host.StopRun(ctx, f.AdminToken, uint64(x.Ref.RunID), cryptox.ID(), a.StopRunWrite{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = host.EndRoot(ctx, x.Ref, core.RunEnd{Status: core.Cancelled}); err != nil {
+		t.Fatal(err)
+	}
+	if access != nil {
+		if err = svc.ReconcileExecutions(ctx, uint64(binding.ID)); err != nil {
+			t.Fatal(err)
+		}
+		var active bool
+		if err = f.Store.db.GetContext(ctx, &active, `SELECT reconciled_outcome IS NULL AND EXISTS(
+			SELECT 1 FROM agent_resource_reference WHERE id=? AND released_at IS NULL)
+			FROM agent_tool_call WHERE id=?`, access.ReferenceIDs[0], read.ID); err != nil || !active {
+			t.Fatal("stop inferred the end of an active read", err)
+		}
+		wake := f.Store.WorkSignal(workqueue.Cloud)
+		takeWake(wake)
+		if order == "restart" {
+			old := svc.Epoch
+			svc.Epoch = "replacement-observer"
+			defer func() { svc.Epoch = old }()
+			if _, err = host.Recover(ctx, svc.Epoch, 100); err != nil {
+				t.Fatal(err)
+			}
+		} else if err = svc.ReleaseReferences(ctx, access, json.RawMessage(`{"observation_finished":true}`)); err != nil {
+			t.Fatal(err)
+		}
+		if !takeWake(wake) {
+			t.Fatal("missing lease notification")
+		}
+	}
+	assertObservation := func() {
+		t.Helper()
+		var n int
+		if err := f.Store.db.GetContext(ctx, &n, `SELECT COUNT(*) FROM agent_tool_call c
+			JOIN agent_event e ON e.run_id=c.run_id AND e.event_type='tool/reconciled'
+			WHERE c.id=? AND c.status='outcome_unknown' AND c.reconciled_outcome='cancelled'
+			AND c.result_event_seq<c.last_reconciled_seq`, read.ID); err != nil || n != 1 {
+			t.Fatal("missing cancelled observation after stop", n, err)
+		}
+	}
+	assertObservation()
+	if _, err = host.RecordReconciliation(ctx, core.ReconciliationEvidence{Ref: x.Ref, CallID: read.ID, ObservedStatus: "failed", Executed: new(false), ObservedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	assertObservation()
+	next, err := host.SubmitInput(ctx, f.AdminToken, session, cryptox.ID(), a.InputCreate{Content: []core.TextBlock{{Type: "text", Text: "after stop"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	launches := remote.launches
+	drain := func() {
+		t.Helper()
+		if err := svc.ReconcileExecutions(ctx, uint64(binding.ID)); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.ProcessPending(ctx, 50); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := host.ConvergeDue(ctx, time.Now().UTC(), 100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drain()
+	commandAssertHeld(t, f, id, true)
+	var held bool
+	if err = f.Store.db.GetContext(ctx, &held, "SELECT active_run_id=? FROM agent_session WHERE id=?", x.Ref.RunID, session); err != nil || !held {
+		t.Fatal("a running process lost its session", err)
+	}
+	for key, proc := range remote.executions {
+		if proc.Running {
+			proc.Running, proc.ExitCode = false, new(int32(143))
+			remote.executions[key] = proc
+		}
+	}
+	drain()
+	commandAssertHeld(t, f, id, false)
+	claim, err := claimCloudRoot(t, f, svc, core.ClaimRequest{Candidate: core.Candidate{SessionID: x.Ref.SessionID, InputID: core.ID(next.Data.(a.InputAccepted).InputID)}, Epoch: host.Epoch})
+	if err != nil || !claim.Claimed || remote.launches != launches {
+		t.Fatal("follow-up was blocked or command was replayed", err)
+	}
+	runtimeEnd(t, f, claim.Execution)
+	drain()
 }
 
 func credentialCommandIntegration(t *testing.T, f *agentIntegrationFixture, x core.ExecutionContext, svc *a.CloudService, remote *commandMemoryProvider) {

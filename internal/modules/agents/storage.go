@@ -404,6 +404,7 @@ type StateRepository interface {
 	Artifacts(uint64, *uint64, ArtifactQuery) ([]ArtifactRow, int, error)
 	FileActiveReferences(uint64) (int, error)
 	RecoverableRoots(string, int) ([]RunRow, error)
+	RecoverableCommandReads(string, int) ([]ToolCallRow, error)
 	DueRoots(time.Time, int) ([]RunRow, error)
 	DueInputs(time.Time, int) ([]InputRow, error)
 	DueInteractions(time.Time, int) ([]InteractionRow, error)
@@ -484,6 +485,7 @@ type StateRepository interface {
 	InsertFileOperationItem(*FileOperationItemRow) error
 	SaveFileOperationItem(*FileOperationItemRow) error
 	ResourceReference(uint64, bool) (*ResourceReferenceRow, error)
+	HolderReferences(string, string, bool) ([]ResourceReferenceRow, error)
 	InsertResourceReference(*ResourceReferenceRow) error
 	SaveResourceReference(*ResourceReferenceRow) error
 	WorkerReference(uint64, bool) (*ResourceReferenceRow, error)

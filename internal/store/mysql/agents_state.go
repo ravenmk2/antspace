@@ -85,6 +85,9 @@ func (t *agentsTx) InsertRun(v *a.RunRow) error {
 }
 func (t *agentsTx) SaveRun(v *a.RunRow) error {
 	t.owner.markWork(workqueue.Deadlines)
+	if v.FinishedAt != nil && v.SettledAt == nil {
+		t.owner.markWork(workqueue.Cloud)
+	}
 	_, e := t.named("UPDATE agent_run SET `session_id`=:session_id,`root_run_id`=:root_run_id,`parent_run_id`=:parent_run_id,`trigger_input_id`=:trigger_input_id,`retry_of_run_id`=:retry_of_run_id,`run_as_user_id`=:run_as_user_id,`origin_kind`=:origin_kind,`actor_kind`=:actor_kind,`actor_id`=:actor_id,`source_kind`=:source_kind,`source_id`=:source_id,`status`=:status,`agent_config_version`=:agent_config_version,`resource_config_version`=:resource_config_version,`execution_policy_snapshot`=:execution_policy_snapshot,`model_selection_hash`=:model_selection_hash,`budget_limit`=:budget_limit,`budget_reserved`=:budget_reserved,`budget_used`=:budget_used,`budget_revision`=:budget_revision,`current_step_no`=:current_step_no,`executor_epoch`=:executor_epoch,`fence_version`=:fence_version,`started_seq`=:started_seq,`ended_seq`=:ended_seq,`continuation_seq`=:continuation_seq,`end_reason`=:end_reason,`usage_completeness`=:usage_completeness,`created_at`=:created_at,`started_at`=:started_at,`deadline_at`=:deadline_at,`stop_requested_at`=:stop_requested_at,`stop_actor_kind`=:stop_actor_kind,`stop_actor_id`=:stop_actor_id,`stop_deadline_at`=:stop_deadline_at,`finished_at`=:finished_at,`settled_at`=:settled_at,`updated_at`=:updated_at,`projection_seq`=:projection_seq WHERE id=:id", v)
 	return e
 }
@@ -160,6 +163,9 @@ func (t *agentsTx) InsertToolCall(v *a.ToolCallRow) error {
 	return modelID(r, e, &v.ID)
 }
 func (t *agentsTx) SaveToolCall(v *a.ToolCallRow) error {
+	if v.ReconciledOutcome != nil {
+		t.owner.markWork(workqueue.Cloud)
+	}
 	if v.ResultEventSeq != nil {
 		t.owner.markWork(workqueue.Deadlines)
 	}
@@ -355,6 +361,12 @@ func (t *agentsTx) InsertResourceReference(v *a.ResourceReferenceRow) error {
 	return modelID(r, e, &v.ID)
 }
 func (t *agentsTx) SaveResourceReference(v *a.ResourceReferenceRow) error {
+	// Normal task_output reads do not wake lease maintenance. If Stop won,
+	// SaveToolCall publishes the reconciliation in the same transaction.
+	if v.ReleasedAt != nil && (v.ResourceKind == "local_worker" ||
+		v.ResourceKind == "cloud_lease" && v.HolderKind == "cloud_execution") {
+		t.owner.markWork(workqueue.Cloud)
+	}
 	if v.ResourceKind == "local_worker" && v.ReleasedAt != nil {
 		t.owner.markWork(workqueue.Deadlines)
 	}

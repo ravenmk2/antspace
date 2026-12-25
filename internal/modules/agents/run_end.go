@@ -360,7 +360,7 @@ func (s *Service) endOne(st StateRepository, session *SessionRow, row *RunRow, e
 	for i := range tools {
 		call := &tools[i]
 		if call.ResultEventSeq != nil {
-			if call.Status == "outcome_unknown" {
+			if call.Status == "outcome_unknown" && call.ReconciledOutcome == nil {
 				physical = "reconciling"
 			}
 			continue
@@ -449,5 +449,10 @@ func (s *Service) endOne(st StateRepository, session *SessionRow, row *RunRow, e
 		return e
 	}
 	row.EndedSeq = &seq
+	if physical == "reconciling" {
+		if e = reconcileEndedCommandReads(st, session, tools, now); e != nil {
+			return e
+		}
+	}
 	return st.SaveRun(row)
 }

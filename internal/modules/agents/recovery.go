@@ -46,7 +46,31 @@ func (s *Service) Recover(ctx context.Context, epoch string, limit int) (bool, e
 			s.Committed(ctx, receipt)
 		}
 	}
-	return len(rows) < limit, nil
+	if len(rows) == limit {
+		return false, nil
+	}
+	var reads []ToolCallRow
+	e = s.background(ctx, func(_ identity.Tx, _ Repository, st StateRepository) error {
+		var err error
+		reads, err = st.RecoverableCommandReads(epoch, limit)
+		return err
+	})
+	if e != nil {
+		return false, e
+	}
+	for _, call := range reads {
+		receipt, err := s.RecordReconciliation(ctx, agentcore.ReconciliationEvidence{
+			Ref:    agentcore.ExecutionRef{SessionID: agentcore.ID(call.SessionID), RunID: agentcore.ID(call.RunID), RootRunID: agentcore.ID(call.RootRunID), Epoch: call.ExecutorEpoch, Fence: call.FenceVersion},
+			CallID: agentcore.ID(call.ID), ObservedStatus: "cancelled", Reason: "command_observer_restarted", ObservedAt: time.Now().UTC(),
+		})
+		if err != nil {
+			return false, err
+		}
+		if s.Committed != nil && len(receipt.Ranges) != 0 {
+			s.Committed(ctx, receipt)
+		}
+	}
+	return len(reads) < limit, nil
 }
 
 func (s *Service) ConvergeDue(ctx context.Context, now time.Time, limit int) ([]agentcore.CommitReceipt, error) {

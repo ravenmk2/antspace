@@ -45,6 +45,21 @@ func (t *agentsTx) RecoverableRoots(epoch string, limit int) ([]a.RunRow, error)
 	e := t.tx.SelectContext(t.ctx, &rows, "SELECT "+agentRunColumns+" FROM agent_run WHERE root_run_id IS NULL AND finished_at IS NULL AND executor_epoch<>? ORDER BY id LIMIT ?", epoch, limit)
 	return rows, e
 }
+
+// Only startup recovery examines past executors. An old local observer cannot
+// survive the executor, but its remote process may still hold its own lease.
+func (t *agentsTx) RecoverableCommandReads(epoch string, limit int) ([]a.ToolCallRow, error) {
+	var rows []a.ToolCallRow
+	err := t.tx.SelectContext(t.ctx, &rows, `SELECT c.id,c.session_id,c.run_id,c.root_run_id,c.executor_epoch,c.fence_version
+		FROM agent_run r JOIN agent_tool_call c ON c.root_run_id=r.id
+		JOIN agent_run owner ON owner.id=c.run_id AND owner.finished_at IS NOT NULL
+		WHERE r.root_run_id IS NULL AND r.settled_at IS NULL AND c.executor_epoch<>?
+		AND c.tool_key IN ('task_output','task_list') AND c.execution_class='read_only' AND c.mcp_binding_id IS NULL
+		AND c.status='outcome_unknown' AND c.reconciled_outcome IS NULL AND c.result_event_seq IS NOT NULL
+		AND c.dispatch_token IS NOT NULL ORDER BY c.id LIMIT ?`, epoch, limit)
+	return rows, err
+}
+
 func (t *agentsTx) DueRoots(now time.Time, limit int) ([]a.RunRow, error) {
 	rows := []a.RunRow{}
 	e := t.tx.SelectContext(t.ctx, &rows, "SELECT "+agentRunColumns+" FROM agent_run WHERE root_run_id IS NULL AND finished_at IS NULL AND (deadline_at<=? OR stop_deadline_at<=? OR EXISTS(SELECT 1 FROM agent_model_call c WHERE c.root_run_id=agent_run.id AND c.status='running' AND c.deadline_at<=?)) ORDER BY id LIMIT ?", now, now, now.Add(-15*time.Second), limit)

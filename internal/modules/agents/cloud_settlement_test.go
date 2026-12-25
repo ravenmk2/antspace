@@ -8,6 +8,31 @@ import (
 	"github.com/ravenmk2/antspace/internal/papi"
 )
 
+func TestCommandReadReconciliationScope(t *testing.T) {
+	token := "issued"
+	cases := []struct {
+		key, class string
+		mcp        *uint64
+		want       bool
+	}{
+		{"task_list", "read_only", nil, true},
+		{"task_output", "read_only", nil, true},
+		{"task_output", "side_effect", nil, false},
+		{"task_output", "read_only", new(uint64(1)), false},
+		{"task_kill", "side_effect", nil, false},
+		{"exec", "side_effect", nil, false},
+		{"exec_cred", "side_effect", nil, false},
+		{papi.CallTool, "read_only", nil, false},
+		{papi.CallTool, "side_effect", nil, false},
+	}
+	for _, tc := range cases {
+		call := ToolCallRow{ToolKey: tc.key, ExecutionClass: tc.class, MCPBindingID: tc.mcp, DispatchToken: &token}
+		if got := isCommandRead(&call); got != tc.want {
+			t.Errorf("command observer %s/%s (MCP=%t): got %v", tc.key, tc.class, tc.mcp != nil, got)
+		}
+	}
+}
+
 func TestUnresolvedToolLeaseRequirement(t *testing.T) {
 	registry, err := papi.New()
 	if err != nil {
