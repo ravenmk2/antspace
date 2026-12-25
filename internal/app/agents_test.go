@@ -10,9 +10,60 @@ import (
 	"github.com/ravenmk2/antspace/internal/agentadapters/mcp"
 	"github.com/ravenmk2/antspace/internal/agentcore"
 	"github.com/ravenmk2/antspace/internal/modelcore"
+	"github.com/ravenmk2/antspace/internal/modules/integrations"
 	"github.com/ravenmk2/antspace/internal/papi"
 	"github.com/ravenmk2/antspace/internal/webaccess"
 )
+
+func TestJenkinsPlatformAPIResults(t *testing.T) {
+	registry, err := papi.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		api, code                 string
+		status                    int
+		before, unknown, executed bool
+	}{
+		{"jenkins.queue.get", "QUEUE_ITEM_NOT_FOUND", 404, false, false, true},
+		{"jenkins.job.get", "JENKINS_ACCESS_DENIED", 403, false, false, true},
+		{"jenkins.build.get", "JENKINS_UNAVAILABLE", 502, false, false, true},
+		{"jenkins.queue.get", "JENKINS_UNAVAILABLE", 0, false, false, true},
+		{"jenkins.job.get", "JENKINS_INVALID_RESPONSE", 0, false, false, true},
+		{"jenkins.job.build", "JENKINS_CANCELLED", 0, true, false, false},
+		{"jenkins.job.build", "JENKINS_ACCESS_DENIED", 403, false, false, false},
+		{"jenkins.job.build", "JENKINS_BUILD_RESULT_UNKNOWN", 502, false, true, false},
+	} {
+		t.Run(tc.api+"/"+tc.code, func(t *testing.T) {
+			grant, ok := registry.Freeze(tc.api, nil)
+			if !ok {
+				t.Fatal("missing grant")
+			}
+			auth, err := registry.Prepare(t.Context(), agentcore.ExecutionContext{PAPIGrants: []agentcore.PAPIGrant{grant}}, papi.DescTool, `{"api":"`+tc.api+`"}`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			failure := &integrations.JenkinsFailure{Code: tc.code, HTTPStatus: tc.status, Unknown: tc.unknown, BeforeSend: tc.before}
+			got := platformAPIResult(registry, auth, nil, failure)
+			if got.Reason != tc.code || got.Diagnostic == nil || got.Diagnostic.Source != "jenkins" || got.Diagnostic.HTTPStatus != tc.status {
+				t.Fatal("lost Jenkins diagnostics", got)
+			}
+			if tc.unknown {
+				if got.Status != "outcome_unknown" || got.Executed != nil {
+					t.Fatal("lost write uncertainty", got)
+				}
+			} else if got.Status != "failed" || got.Executed == nil || *got.Executed != tc.executed {
+				t.Fatal("incorrect known failure", got)
+			}
+			if tc.executed {
+				auth.Fingerprint = "changed"
+				if got := platformAPIResult(registry, auth, nil, failure); got.Status != "outcome_unknown" {
+					t.Fatal("inferred safe read despite changed operation")
+				}
+			}
+		})
+	}
+}
 
 func TestAgentBuiltinSchemasSupportControlAndRejectExtraArguments(t *testing.T) {
 	valid := map[string]string{

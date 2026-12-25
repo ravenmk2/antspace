@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/ravenmk2/antspace/internal/diagnostic"
 )
 
 func validJenkinsName(name string) bool {
@@ -58,13 +60,16 @@ func (j *JenkinsCall) get(ctx context.Context, path, tree, missing string, out a
 	endpoint := j.base + path + "/api/json?" + url.Values{"tree": {tree}}.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return err
+		return jenkinsPreparationFailure(err)
 	}
 	req.SetBasicAuth(j.username, j.token)
 	req.Header.Set("Accept", "application/json")
+	if ctx.Err() != nil {
+		return &JenkinsFailure{Code: "JENKINS_CANCELLED", BeforeSend: true}
+	}
 	res, err := j.client.Do(req)
 	if err != nil {
-		return jenkinsFailure("JENKINS_UNAVAILABLE")
+		return &JenkinsFailure{Code: "JENKINS_UNAVAILABLE", Network: diagnostic.NetworkClass(err)}
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != 200 {
@@ -78,16 +83,16 @@ func (j *JenkinsCall) get(ctx context.Context, path, tree, missing string, out a
 	return nil
 }
 func jenkinsStatus(status int, missing string) error {
+	code := "JENKINS_UNAVAILABLE"
 	switch status {
 	case 401, 403:
-		return jenkinsFailure("JENKINS_ACCESS_DENIED")
+		code = "JENKINS_ACCESS_DENIED"
 	case 404:
-		return jenkinsFailure(missing)
+		code = missing
 	case 400, 409:
-		return jenkinsFailure("JENKINS_REQUEST_REJECTED")
-	default:
-		return jenkinsFailure("JENKINS_UNAVAILABLE")
+		code = "JENKINS_REQUEST_REJECTED"
 	}
+	return &JenkinsFailure{Code: code, HTTPStatus: status}
 }
 
 type jenkinsItem struct {
@@ -213,36 +218,39 @@ func (j *JenkinsCall) build(ctx context.Context) (any, error) {
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, body)
 	if err != nil {
-		return nil, err
+		return nil, jenkinsPreparationFailure(err)
 	}
 	req.SetBasicAuth(j.username, j.token)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 	if ctx.Err() != nil {
-		return nil, jenkinsFailure("JENKINS_CANCELLED")
+		return nil, &JenkinsFailure{Code: "JENKINS_CANCELLED", BeforeSend: true}
 	}
+	unknown := &JenkinsFailure{Code: "JENKINS_BUILD_RESULT_UNKNOWN", Unknown: true}
 	res, err := j.client.Do(req)
 	if err != nil {
-		return nil, jenkinsFailure("JENKINS_BUILD_RESULT_UNKNOWN")
+		unknown.Network = diagnostic.NetworkClass(err)
+		return nil, unknown
 	}
 	defer func() { _ = res.Body.Close() }()
+	unknown.HTTPStatus = res.StatusCode
 	if res.StatusCode >= 400 && res.StatusCode < 500 {
 		return nil, jenkinsStatus(res.StatusCode, "JOB_NOT_FOUND")
 	}
 	if res.StatusCode != http.StatusCreated && res.StatusCode != http.StatusSeeOther {
-		return nil, jenkinsFailure("JENKINS_BUILD_RESULT_UNKNOWN")
+		return nil, unknown
 	}
 	loc, err := res.Location()
 	baseURL := req.URL
 	if err != nil || !strings.EqualFold(loc.Host, baseURL.Host) || loc.Scheme != baseURL.Scheme {
-		return nil, jenkinsFailure("JENKINS_BUILD_RESULT_UNKNOWN")
+		return nil, unknown
 	}
 	configured, _ := url.Parse(j.base)
 	queue, ok := strings.CutPrefix(strings.TrimSuffix(loc.EscapedPath(), "/"), configured.EscapedPath()+"/queue/item/")
 	n, err := strconv.ParseInt(queue, 10, 64)
 	if !ok || err != nil || n <= 0 || strconv.FormatInt(n, 10) != queue {
-		return nil, jenkinsFailure("JENKINS_BUILD_RESULT_UNKNOWN")
+		return nil, unknown
 	}
 	return map[string]string{"queue_id": queue}, nil
 }

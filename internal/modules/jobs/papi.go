@@ -15,6 +15,10 @@ import (
 )
 
 func jobPAPIError(err error) (*jobcore.Error, bool) {
+	var jenkins *integrations.JenkinsFailure
+	if errors.As(err, &jenkins) {
+		return &jobcore.Error{Code: jenkins.Code, Message: "Jenkins 请求未成功"}, true
+	}
 	var failure *papi.Failure
 	if errors.As(err, &failure) {
 		return &jobcore.Error{Code: failure.Code, Message: failure.Content()}, true
@@ -93,7 +97,8 @@ func (h *runHost) papiCall(ctx context.Context, args []json.RawMessage) (any, er
 		if failure, ok := jobPAPIError(err); ok {
 			call.ErrorCode = failure.Code
 		}
-		if call.ErrorCode == "JENKINS_BUILD_RESULT_UNKNOWN" {
+		var failure *integrations.JenkinsFailure
+		if errors.As(err, &failure) && failure.Unknown {
 			call.Outcome = "unknown"
 		}
 	} else if queued, ok := result.(map[string]string); ok && queued["queue_id"] != "" {

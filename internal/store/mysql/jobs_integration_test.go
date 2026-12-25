@@ -172,6 +172,7 @@ func verifyJobs(t *testing.T, db *Store, service *jobs.Service, admin, member, o
 	}
 	admin.call(t, "POST", path+"/clear-debug-state", map[string]any{}, 200, nil)
 	var builds atomic.Int32
+	var loseReceipt atomic.Bool
 	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" || r.URL.Path != "/job/example/buildWithParameters" {
 			t.Errorf("unexpected Jenkins request %s %s", r.Method, r.URL.Path)
@@ -185,6 +186,10 @@ func verifyJobs(t *testing.T, db *Store, service *jobs.Service, admin, member, o
 			return
 		}
 		builds.Add(1)
+		if loseReceipt.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		w.Header().Set("Location", "/queue/item/731/")
 		w.WriteHeader(http.StatusCreated)
 	}))
@@ -239,6 +244,18 @@ func verifyJobs(t *testing.T, db *Store, service *jobs.Service, admin, member, o
 	agentResult, agentErr := service.Jenkins.AgentJenkins(t.Context(), execution, "jenkins.job.build", json.RawMessage(`{"conn":"platform/job-jenkins","job":"example","params":{"flag":"false"}}`))
 	if agentErr != nil || string(agentResult) != `{"queue_id":"731"}` || builds.Load() != 2 {
 		t.Fatal("agent Jenkins build", string(agentResult), agentErr)
+	}
+	lostReceipt := config(`async function main(ctx){
+		try { await ctx.papi.call({api:"jenkins.job.build",args:{conn:"platform/job-jenkins",job:"example",params:{flag:"false"}}}) }
+		catch(e) { return e.code }
+	}`)
+	loseReceipt.Store(true)
+	uncertain := submit(admin, "jenkins-lost-receipt", true, map[string]any{"config": lostReceipt})["run_id"].(string)
+	if result := wait(uncertain, "succeeded")["run"].(map[string]any)["result"]; result != "JENKINS_BUILD_RESULT_UNKNOWN" || builds.Load() != 3 {
+		t.Fatal("lost build receipt or repeated POST", result, builds.Load())
+	}
+	if err := db.db.Get(&actual, "SELECT COUNT(*) FROM job_resource_call WHERE job_run_id=? AND outcome='unknown' AND error_code='JENKINS_BUILD_RESULT_UNKNOWN' AND external_ref IS NULL", uncertain); err != nil || actual != 1 {
+		t.Fatal("lost build uncertainty in audit", err, actual)
 	}
 	paths := config(`async function main(ctx){
 		const request = {target:"example", operation:"build"};

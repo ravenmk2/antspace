@@ -45,6 +45,12 @@ func (op *Operation) MatchesAuthorization(auth Authorization) bool {
 	return op != nil && auth.Code == op.Code && auth.Fingerprint == op.fingerprint
 }
 
+// MatchesJenkinsRead checks the operation frozen at dispatch. A tool label or
+// an HTTP status alone cannot establish that the request was read-only.
+func (op *Operation) MatchesJenkinsRead(auth Authorization) bool {
+	return op.MatchesAuthorization(auth) && op.usesJenkinsConnection() && op.Effect == "read" && !op.RequiresSandbox()
+}
+
 type Failure struct {
 	Code       string `json:"code"`
 	Field      string `json:"field_path,omitempty"`

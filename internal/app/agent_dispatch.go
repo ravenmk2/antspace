@@ -9,6 +9,7 @@ import (
 
 	"github.com/ravenmk2/antspace/internal/agentadapters/mcp"
 	"github.com/ravenmk2/antspace/internal/agentcore"
+	"github.com/ravenmk2/antspace/internal/diagnostic"
 	"github.com/ravenmk2/antspace/internal/modules/agentresources"
 	"github.com/ravenmk2/antspace/internal/modules/agents"
 	"github.com/ravenmk2/antspace/internal/modules/identity"
@@ -162,13 +163,22 @@ func (d *agentToolDispatcher) dispatchPlatformAPI(ctx context.Context, ref agent
 	ctx, cancel := context.WithDeadline(ctx, permit.Deadline)
 	defer cancel()
 	content, err := d.service.PAPI.Dispatch(ctx, execution, permit.Call.Spec.Key, permit.Call.Call.Arguments, *snapshot.Resource, permit.Call.ID)
+	return platformAPIResult(d.service.PAPI, *snapshot.Resource, content, err), nil
+}
+
+func platformAPIResult(registry *papi.Registry, auth papi.Authorization, content json.RawMessage, err error) agentcore.DispatchObservation {
+	no := false
+	var jenkins *integrations.JenkinsFailure
+	if errors.As(err, &jenkins) {
+		return jenkinsObservation(registry.Operation(auth.Code), auth, jenkins)
+	}
 	var failure *papi.Failure
 	if errors.As(err, &failure) {
-		return toolObservation("failed", failure.Code, failure.Content(), &no), nil
+		return toolObservation("failed", failure.Code, failure.Content(), &no)
 	}
 	var opFailure *platformOperationFailure
 	if errors.As(err, &opFailure) {
-		return opFailure.observation, nil
+		return opFailure.observation
 	}
 	var gitLabFailure *integrations.GitLabFailure
 	if errors.As(err, &gitLabFailure) {
@@ -178,16 +188,36 @@ func (d *agentToolDispatcher) dispatchPlatformAPI(ctx context.Context, ref agent
 		}
 		observation := toolFailure(gitLabFailure.Code, executed)
 		observation.Content = gitLabFailure.Code + "\n" + gitLabFailure.Message
-		return observation, nil
+		return observation
 	}
 	if err != nil {
-		return sandboxToolFailure(err), nil
+		return sandboxToolFailure(err)
 	}
 	if !json.Valid(content) {
-		return toolFailure("PAPI_EXECUTION_FAILED", nil), nil
+		return toolFailure("PAPI_EXECUTION_FAILED", nil)
 	}
 	yes := true
-	return toolObservation("succeeded", "", string(content), &yes), nil
+	return toolObservation("succeeded", "", string(content), &yes)
+}
+
+func jenkinsObservation(op *papi.Operation, auth papi.Authorization, failure *integrations.JenkinsFailure) agentcore.DispatchObservation {
+	var executed *bool
+	stage := "execute"
+	switch {
+	case failure.Unknown:
+		// Do not infer that a build failed when its receipt was lost.
+	case failure.BeforeSend:
+		executed = new(false)
+		stage = "prepare"
+	case op.MatchesJenkinsRead(auth):
+		// The adapter attempted the GET. This says nothing about the build.
+		executed = new(true)
+	case op.MatchesAuthorization(auth) && op.Code == "jenkins.job.build" && failure.HTTPStatus >= 400 && failure.HTTPStatus < 500:
+		executed = new(false)
+	}
+	out := toolFailure(failure.Code, executed)
+	out.Diagnostic = &diagnostic.Detail{Source: "jenkins", Stage: stage, Code: failure.Code, HTTPStatus: failure.HTTPStatus, Network: failure.Network}
+	return out
 }
 
 func webToolFailure(err error, attempts []webaccess.Attempt) agentcore.DispatchObservation {

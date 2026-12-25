@@ -1,7 +1,9 @@
 package integrations
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -27,6 +29,11 @@ func TestJenkinsOperations(t *testing.T) {
 		{name: "queue cancelled", api: "jenkins.queue.get", target: "/ci/queue/item/31/api/json", args: JenkinsArgs{Job: job, QueueID: "31"}, response: `{"id":31,"task":{"fullName":"apps/feature%2Ftest"},"cancelled":true}`, want: `{"build_number":null,"reason":null,"status":"cancelled"}`},
 		{name: "queue job mismatch", api: "jenkins.queue.get", target: "/ci/queue/item/31/api/json", args: JenkinsArgs{Job: job, QueueID: "31"}, response: `{"id":31,"task":{"fullName":"unrelated"}}`, errorCode: "QUEUE_ITEM_NOT_FOUND"},
 		{name: "expired queue", api: "jenkins.queue.get", target: "/ci/queue/item/31/api/json", args: JenkinsArgs{Job: job, QueueID: "31"}, status: 404, errorCode: "QUEUE_ITEM_NOT_FOUND"},
+		{name: "access denied", api: "jenkins.job.get", target: path + "/api/json", args: JenkinsArgs{Job: job}, status: 403, errorCode: "JENKINS_ACCESS_DENIED"},
+		{name: "read gateway failure", api: "jenkins.build.get", target: path + "/lastBuild/api/json", args: JenkinsArgs{Job: job}, status: 502, errorCode: "JENKINS_UNAVAILABLE"},
+		{name: "invalid response", api: "jenkins.job.get", target: path + "/api/json", args: JenkinsArgs{Job: job}, response: "not json", errorCode: "JENKINS_INVALID_RESPONSE"},
+		{name: "rejected build", api: "jenkins.job.build", target: path + "/build", args: JenkinsArgs{Job: job}, status: 403, errorCode: "JENKINS_ACCESS_DENIED"},
+		{name: "build gateway failure", api: "jenkins.job.build", target: path + "/build", args: JenkinsArgs{Job: job}, status: 502, errorCode: "JENKINS_BUILD_RESULT_UNKNOWN"},
 		{name: "latest running", api: "jenkins.build.get", target: path + "/lastBuild/api/json", args: JenkinsArgs{Job: job}, response: `{"number":5,"building":true,"result":"FAILURE","duration":0}`, want: `{"build_number":5,"duration_ms":null,"job":"apps/feature%2Ftest","result":null,"status":"running","url":"BASE/job/apps/job/feature%252Ftest/5/"}`},
 		{name: "completed", api: "jenkins.build.get", target: path + "/5/api/json", args: JenkinsArgs{Job: job, BuildNumber: 5}, response: `{"number":5,"building":false,"result":"FAILURE","duration":300}`, want: `{"build_number":5,"duration_ms":300,"job":"apps/feature%2Ftest","result":"FAILURE","status":"completed","url":"BASE/job/apps/job/feature%252Ftest/5/"}`},
 	} {
@@ -60,14 +67,46 @@ func TestJenkinsOperations(t *testing.T) {
 				t.Fatalf("got %d remote calls", calls.Load())
 			}
 			if tc.errorCode != "" {
-				if err == nil || err.Error() != tc.errorCode {
+				var failure *JenkinsFailure
+				if !errors.As(err, &failure) || failure.Code != tc.errorCode || failure.Unknown != (tc.errorCode == "JENKINS_BUILD_RESULT_UNKNOWN") || failure.BeforeSend {
 					t.Fatal(err)
+				}
+				if tc.status >= 400 && failure.HTTPStatus != tc.status {
+					t.Fatal("missing response status", failure.HTTPStatus)
 				}
 				return
 			}
 			body, _ := json.Marshal(value)
 			if err != nil || string(body) != strings.ReplaceAll(tc.want, "BASE", call.base) {
 				t.Fatalf("%s, %v", body, err)
+			}
+		})
+	}
+}
+
+type jenkinsTimeoutTransport struct{ requests int }
+
+func (tr *jenkinsTimeoutTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	tr.requests++
+	return nil, context.DeadlineExceeded
+}
+
+func TestJenkinsTimeoutAndCancellation(t *testing.T) {
+	for _, api := range []string{"jenkins.job.get", "jenkins.job.build"} {
+		t.Run(api, func(t *testing.T) {
+			transport := &jenkinsTimeoutTransport{}
+			call := JenkinsCall{api: api, base: "https://ci.invalid", client: &http.Client{Transport: transport}, args: JenkinsArgs{Job: "test"}}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			_, err := call.Execute(ctx)
+			var failure *JenkinsFailure
+			if !errors.As(err, &failure) || !failure.BeforeSend || failure.Unknown || transport.requests != 0 {
+				t.Fatal("cancelled request reached the transport", err)
+			}
+			_, err = call.Execute(t.Context())
+			if !errors.As(err, &failure) || failure.Network != "timeout" || failure.BeforeSend ||
+				failure.Unknown != (api == "jenkins.job.build") || transport.requests != 1 {
+				t.Fatal("incorrect timeout outcome or replay", err, transport.requests)
 			}
 		})
 	}

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -347,7 +348,7 @@ func (s *Service) AgentJenkins(ctx context.Context, x agentcore.ExecutionContext
 	}
 	store, err := s.Store()
 	if err != nil {
-		return nil, err
+		return nil, jenkinsPreparationFailure(err)
 	}
 	var call *JenkinsCall
 	err = store.Transact(ctx, func(tx identity.Tx) error {
@@ -359,7 +360,7 @@ func (s *Service) AgentJenkins(ctx context.Context, x agentcore.ExecutionContext
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, jenkinsPreparationFailure(err)
 	}
 	result, err := call.Execute(ctx)
 	if err != nil {
@@ -367,4 +368,30 @@ func (s *Service) AgentJenkins(ctx context.Context, x agentcore.ExecutionContext
 	}
 	return json.Marshal(result)
 }
-func jenkinsFailure(code string) error { return httpx.E(502, code, "Jenkins 请求未成功") }
+
+// JenkinsFailure separates a failed lookup or a rejected request from a
+// submitted build whose receipt was lost. Never retain the raw request error.
+type JenkinsFailure struct {
+	Code       string
+	BeforeSend bool
+	Unknown    bool
+	HTTPStatus int
+	Network    string
+}
+
+func (e *JenkinsFailure) Error() string { return e.Code }
+
+func jenkinsFailure(code string) *JenkinsFailure { return &JenkinsFailure{Code: code} }
+
+func jenkinsPreparationFailure(err error) error {
+	var validation *papi.Failure
+	if errors.As(err, &validation) {
+		return err
+	}
+	code := "JENKINS_REQUEST_FAILED"
+	var api *httpx.Error
+	if errors.As(err, &api) {
+		code = api.Code
+	}
+	return &JenkinsFailure{Code: code, BeforeSend: true}
+}
